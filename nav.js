@@ -46,6 +46,7 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Recipes', href: 'receptoverzicht.html', moduleKey: 'recipes' },
       { naam: 'Ingredients', href: 'ingredienten.html', moduleKey: 'ingredients' },
       { naam: 'Packaging', href: 'packaging.html', moduleKey: 'packaging' },
+      { naam: 'Suppliers & brewers', href: 'suppliers.html', moduleKey: 'suppliers' },
   ]},
   { naam: 'Inventory', items: [
       { naam: 'Stock overview', href: 'voorraad-overzicht.html', moduleKey: 'inventory' },

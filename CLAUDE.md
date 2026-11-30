@@ -29,7 +29,7 @@ Working on the digital batch report? Start at `docs/batch-report/README.md`.
 - The company-Claude connector (`supabase/functions/claude-reader-mcp`) logs
   in as `claude_reader_login` and queries as `claude_reader`, which reads all of
   `public` except people data (`users`, `batch_audit_log`,
-  `brew_planning_history_detailed`; security phase 4). New tables get
+  `brew_planning_history_detailed`, `contacts`; security phase 4). New tables get
   `claude_reader` SELECT by default: revoke it for any new table or view with
   people data. Tokens come from `claude_connector.issue_token()` and expire.
   Deploy the function from the repo file with verify_jwt = false.

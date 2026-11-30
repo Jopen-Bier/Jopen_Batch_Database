@@ -15,7 +15,18 @@
   <style>
     .no-access { padding: 40px 0; color: #555; }
     .rl-intro { max-width: 720px; }
-    table.rl-matrix { width: 100%; border-collapse: collapse; background: #fff; margin: 20px 0 32px; }
+    /* Full width, left-aligned (the shared page box is 1000px, centred) */
+    main.rl-main { max-width: none; margin: 0; padding-left: 32px; padding-right: 32px; }
+    .rl-tabs { display: flex; flex-wrap: wrap; gap: 0; margin: 20px 0 0; border-bottom: 2px solid #ddd; }
+    .rl-tabs button { border: none; background: none; padding: 9px 16px; cursor: pointer; font-size: 0.95em; color: #555;
+      border-bottom: 3px solid transparent; margin-bottom: -2px; }
+    .rl-tabs button:hover { color: #222; }
+    .rl-tabs button[aria-selected="true"] { color: #A80016; font-weight: 600; border-bottom-color: #A80016; }
+    .rl-scroll { overflow-x: auto; margin: 0 0 32px; }
+    table.rl-matrix { width: auto; min-width: 640px; border-collapse: separate; border-spacing: 0; background: #fff; }
+    table.rl-matrix th:first-child, table.rl-matrix td:first-child { position: sticky; left: 0; background: #fff; z-index: 1; }
+    table.rl-matrix tr.rl-admin-row td:first-child { background: #fbe4e6; }
+    table.rl-matrix .rl-hidden { display: none; }
     table.rl-matrix th, table.rl-matrix td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eee; vertical-align: middle; }
     table.rl-matrix th { font-size: 0.85em; color: #555; border-bottom: 2px solid #ddd; white-space: nowrap; }
     table.rl-matrix td.rl-role-name { font-weight: 600; white-space: nowrap; }
@@ -38,10 +49,10 @@
 
   <div id="jopen-nav"></div>
 
-  <main class="jopen-pagina">
+  <main class="jopen-pagina rl-main">
     <h1>User Roles</h1>
     <p class="jopen-subtitel rl-intro">
-      What each role can see, edit, and delete per part of the app. Changes save immediately per checkbox.
+      What each role can see, edit, and delete per part of the app; the tabs follow the menu headers. Changes save immediately per checkbox.
       <strong>Admin</strong> always has full access everywhere (locked, to prevent accidentally locking yourself out).
       <strong>User Management</strong> and <strong>Role Management</strong> are always admin-only for the same reason —
       those columns are locked for every other role.
@@ -73,6 +84,21 @@
     // Modules that are one right, not view/edit/delete: one tick ("Allowed").
     // batch_deletion = deleting a whole batch (All batches, Batch creation).
     const RL_SINGLE_RIGHT_MODULES = ['batch_deletion'];
+    // Tabs = the menu headers (nav.js JOPEN_MODULE_GROEPEN): a module is under
+    // the first header that has a page for it. Modules without a menu item
+    // of their own are placed here; anything else lands under "Other".
+    const RL_EXTRA_GROUPS = { batch_deletion: 'Batch reports', product_sheets: 'Databases', user_management: 'Configuration', role_management: 'Configuration' };
+    function moduleGroup(key) {
+      const fromNav = JOPEN_MODULE_GROEPEN.find((g) => g.items.some((i) => i.moduleKey === key));
+      return fromNav ? fromNav.naam : (RL_EXTRA_GROUPS[key] || 'Other');
+    }
+    let rlTab = null;
+    function showTab(group) {
+      rlTab = group;
+      document.querySelectorAll('.rl-tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.group === group)));
+      document.querySelectorAll('table.rl-matrix [data-group]').forEach((el) => el.classList.toggle('rl-hidden', el.dataset.group !== group));
+      history.replaceState(null, '', '#' + encodeURIComponent(group));
+    }
 
     async function loadRoleMatrix() {
       const container = document.getElementById('rl-matrix-container');
@@ -91,7 +117,9 @@
       const permissionMap = {}; // `${role_id}|${module_key}` -> row
       (permissions || []).forEach(p => { permissionMap[`${p.role_id}|${p.module_key}`] = p; });
 
-      const headerHtml = modules.map(m => `<th>${escapeHtml(m.name)}</th>`).join('');
+      const groupOf = Object.fromEntries(modules.map((m) => [m.module_key, moduleGroup(m.module_key)]));
+      const groups = [...JOPEN_MODULE_GROEPEN.map((g) => g.naam), 'Other'].filter((g) => modules.some((m) => groupOf[m.module_key] === g));
+      const headerHtml = modules.map(m => `<th data-group="${escapeHtml(groupOf[m.module_key])}">${escapeHtml(m.name)}</th>`).join('');
 
       const rowsHtml = roles.map(role => {
         const isAdminRole = role.name === 'admin';
@@ -102,7 +130,7 @@
           const disabledAttr = locked ? 'disabled' : '';
           if (RL_SINGLE_RIGHT_MODULES.includes(m.module_key)) {
             return `
-            <td>
+            <td data-group="${escapeHtml(groupOf[m.module_key])}">
               <div class="rl-cell" data-role-id="${role.id}" data-module-key="${escapeHtml(m.module_key)}">
                 <label><input type="checkbox" class="rl-check" data-field="can_delete" ${checked.delete ? 'checked' : ''} ${disabledAttr} /> Allowed</label>
                 <span class="rl-inline-msg"></span>
@@ -110,7 +138,7 @@
             </td>`;
           }
           return `
-            <td>
+            <td data-group="${escapeHtml(groupOf[m.module_key])}">
               <div class="rl-cell" data-role-id="${role.id}" data-module-key="${escapeHtml(m.module_key)}">
                 <label><input type="checkbox" class="rl-check" data-field="can_view" ${checked.view ? 'checked' : ''} ${disabledAttr} /> View</label>
                 <label><input type="checkbox" class="rl-check" data-field="can_edit" ${checked.edit ? 'checked' : ''} ${disabledAttr} /> Edit</label>
@@ -139,10 +167,14 @@
       }).join('');
 
       container.innerHTML = `
-        <table class="rl-matrix">
+        <div class="rl-tabs" role="tablist" aria-label="Part of the app">${groups.map((g) => `<button type="button" role="tab" data-group="${escapeHtml(g)}">${escapeHtml(g)}</button>`).join('')}</div>
+        <div class="rl-scroll"><table class="rl-matrix">
           <thead><tr><th>Role</th><th title="Users with this role must use an authenticator app (6-digit code) after their password">Two-factor</th>${headerHtml}</tr></thead>
           <tbody>${rowsHtml}</tbody>
-        </table>`;
+        </table></div>`;
+      container.querySelectorAll('.rl-tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.group)));
+      const fromHash = decodeURIComponent(location.hash.slice(1));
+      showTab(groups.includes(rlTab) ? rlTab : groups.includes(fromHash) ? fromHash : groups[0]);
 
       container.querySelectorAll('.rl-cell:not(:has(input:disabled))').forEach(cell => {
         cell.querySelectorAll('.rl-check').forEach(cb => {
