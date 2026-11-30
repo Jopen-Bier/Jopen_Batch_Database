@@ -218,6 +218,9 @@ select.br-in { text-align: left; cursor: pointer; }
 .br-in:focus { outline: none; border-color: var(--br-hop); background: #fff; }
 .br-in.dev { background: #fdf1d8; border-color: #e3c48a; color: #7a4f17; font-weight: 700; }
 .br-in.bad { border-color: #b3261e; }
+/* Time fields (text box, 24-hour 'HH:MM'; batch-report-shell.js TIME_INPUT_ATTRS) */
+input[data-time-input] { font-variant-numeric: tabular-nums; }
+input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-tint); }
 .br-in:disabled { background: transparent; color: var(--br-ink); border-color: transparent; }
 .br-added { font-size: 10.5px; font-weight: 700; border-radius: 8px; padding: 1px 6px; background: var(--br-jk-bg); color: var(--br-jk-text); white-space: nowrap; margin-left: 6px; }
 .br-del { border: 0; background: transparent; color: var(--br-faint); width: 30px; height: 30px; border-radius: 15px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; }

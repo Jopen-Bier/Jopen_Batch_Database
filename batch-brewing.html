@@ -421,13 +421,13 @@
       const brewOptions = (selected) => '<option value="">All</option>' + page.brews.map((b) =>
         `<option value="${b.brew_number}"${b.brew_number === selected ? ' selected' : ''}>Brew ${b.brew_number}</option>`).join('');
       const row = (c) => `<tr>
-        <td style="width:96px;"><input class="br-in l" type="time" data-comment="${c.id}" data-field="comment_time" value="${escapeHtml((c.comment_time || '').slice(0, 5))}" aria-label="Time"${dis()}></td>
+        <td style="width:96px;"><input class="br-in l" ${TIME_INPUT_ATTRS} data-comment="${c.id}" data-field="comment_time" value="${escapeHtml((c.comment_time || '').slice(0, 5))}" aria-label="Time"${dis()}></td>
         <td style="width:96px;"><select class="br-in" data-comment="${c.id}" data-field="brew_number" aria-label="Brew"${dis()}>${brewOptions(c.brew_number)}</select></td>
         <td><textarea class="br-in l br-textarea" rows="1" data-comment="${c.id}" data-field="comment" aria-label="Comment" placeholder="What happened, deviations, actions…"${dis()}>${escapeHtml(c.comment)}</textarea></td>
         <td class="small" style="width:46px; text-align:center;">${escapeHtml(page.initialsOf(c.created_by))}</td>
         <td style="width:34px;">${page.canDelete ? `<button class="br-del" type="button" data-delete-comment="${c.id}" aria-label="Delete comment">${TRASH_ICON}</button>` : ''}</td></tr>`;
       const draft = page.commentDraft ? `<tr>
-        <td><input class="br-in l" type="time" id="bw-draft-time" aria-label="Time"></td>
+        <td><input class="br-in l" ${TIME_INPUT_ATTRS} id="bw-draft-time" aria-label="Time"></td>
         <td><select class="br-in" id="bw-draft-brew" aria-label="Brew">${brewOptions(null)}</select></td>
         <td><textarea class="br-in l br-textarea" rows="1" id="bw-draft-comment" aria-label="Comment" placeholder="What happened, deviations, actions… (saved when you leave the field)"></textarea></td>
         <td class="small" style="text-align:center;">${escapeHtml(page.initialsOf(page.user.id))}</td><td></td></tr>` : '';
@@ -550,7 +550,7 @@
       const brew = document.getElementById('bw-draft-brew').value;
       const saved = await insertRow('batch_brew_comments', {
         batch_id: page.ctx.batch.id, comment: text,
-        comment_time: document.getElementById('bw-draft-time').value || null,
+        comment_time: parseTimeInput(document.getElementById('bw-draft-time').value) || null,
         brew_number: brew ? Number(brew) : null,
       }, page.comments);
       page.commentDraft = saved ? false : true;

@@ -208,7 +208,9 @@ async function vulScalaireVelden(writer, bundel, isWP, verschuifCel) {
     const [tabel, kolom] = veld.db_veld.split('.');
     const bron = bundel[tabel];
     if (!bron) { console.warn(`Onbekende tabel in mapping: ${tabel} (${veld.key})`); continue; }
-    const waarde = bron[kolom];
+    // `scale`: a percentage stored as 80 goes into a cell with a % format as 0.80.
+    const waarde = veld.scale && bron[kolom] !== null && bron[kolom] !== undefined && bron[kolom] !== ''
+      ? Number(bron[kolom]) * veld.scale : bron[kolom];
     for (const loc of veld.locaties) await writer.setCelWaarde(verschuifCel(loc), waarde);
   }
 }

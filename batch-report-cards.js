@@ -523,14 +523,14 @@ function openTimeSpanCalculator({ title, onApply }) {
   overlay.innerHTML = `<div class="br-dialog" role="dialog" aria-modal="true" aria-labelledby="bw-span-title">
     <div class="br-dialog-title" id="bw-span-title">${escapeHtml(title)}</div>
     <div class="br-note">Start and end time from the graph; past midnight is fine.</div>
-    <div class="br-field"><label class="br-label" for="bw-span-start">Start</label><input class="br-input" id="bw-span-start" type="time"></div>
-    <div class="br-field"><label class="br-label" for="bw-span-end">End</label><input class="br-input" id="bw-span-end" type="time"></div>
+    <div class="br-field"><label class="br-label" for="bw-span-start">Start</label><input class="br-input" id="bw-span-start" ${TIME_INPUT_ATTRS}></div>
+    <div class="br-field"><label class="br-label" for="bw-span-end">End</label><input class="br-input" id="bw-span-end" ${TIME_INPUT_ATTRS}></div>
     <div class="fl-calc-out"><span class="br-note">Fill in both times.</span></div>
     <div class="br-dialog-buttons">
       <button type="button" class="br-ghost" id="bw-span-close">Close</button>
       <button type="button" class="br-primary" id="bw-span-apply" disabled>Use minutes</button>
     </div></div>`;
-  const minutes = () => minutesBetween(overlay.querySelector('#bw-span-start').value, overlay.querySelector('#bw-span-end').value);
+  const minutes = () => minutesBetween(parseTimeInput(overlay.querySelector('#bw-span-start').value), parseTimeInput(overlay.querySelector('#bw-span-end').value));
   const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });

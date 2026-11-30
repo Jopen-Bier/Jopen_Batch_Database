@@ -553,7 +553,7 @@
         return `<tr>
           <td class="n"><b>${dayText(l.days)}</b></td>
           <td><input class="br-in l" type="date" data-entry="${e.id}" data-field="date" value="${escapeHtml(localDate(e.measured_at))}" aria-label="Date"${isT0(e) ? ' disabled title="Moves with Time 0"' : dis()}></td>
-          <td><input class="br-in l" type="time" data-entry="${e.id}" data-field="time" value="${escapeHtml(hm(e.measured_at))}" aria-label="Time"${isT0(e) ? ' disabled title="Moves with Time 0"' : dis()}></td>
+          <td><input class="br-in l" ${TIME_INPUT_ATTRS} data-entry="${e.id}" data-field="time" value="${escapeHtml(hm(e.measured_at))}" aria-label="Time"${isT0(e) ? ' disabled title="Moves with Time 0"' : dis()}></td>
           <td class="cv">${l.hours === null ? '' : l.hours}</td>
           <td>${input(e, 'extract', 'Plato')}</td><td class="cv">${l.decrease === null ? '' : fmt(l.decrease, 1)}</td>
           <td>${input(e, 'temp_high', 'Temperature high')}</td><td>${input(e, 'temp_low', 'Temperature low')}</td><td>${input(e, 'ph', 'pH')}</td>

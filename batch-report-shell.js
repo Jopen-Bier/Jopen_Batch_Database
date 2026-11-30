@@ -196,6 +196,53 @@ function parseNumberInput(text) {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/**
+ * Time typed into a time field → 'HH:MM' (24-hour). Accepts '14:00', '14.00',
+ * '14h30', '1400', '14', '9', '930' (→ 09:30). null when empty, undefined when
+ * it is not a time of day (also '14:3': minutes after a separator need two digits).
+ */
+function parseTimeInput(text) {
+  const t = String(text ?? '').trim();
+  if (t === '') return null;
+  let h, m;
+  const sep = t.match(/^(\d{1,2})\s*[:.,h]\s*(\d{2})$/i);   // two minute digits: '14:3' is unfinished
+  if (sep) { h = Number(sep[1]); m = Number(sep[2]); }
+  else if (/^\d{1,4}$/.test(t)) {
+    if (t.length <= 2) { h = Number(t); m = 0; }
+    else { h = Number(t.slice(0, t.length - 2)); m = Number(t.slice(-2)); }
+  } else return undefined;
+  if (h > 23 || m > 59) return undefined;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+/**
+ * Attributes of a time field. A text box instead of <input type="time">: the
+ * browser's time box shows 12 or 24 hours after the computer's settings (a
+ * page cannot force 24 hours), and it fires 'change' on the first digit, so
+ * the page saved and redrew it while the time was still being typed. This
+ * box is normalised to 'HH:MM' when it is left (or on Enter), then saved once.
+ */
+const TIME_INPUT_ATTRS = 'type="text" inputmode="numeric" autocomplete="off" placeholder="hh:mm" maxlength="5" data-time-input';
+
+// Normalise a time field before the page's own 'change' handler sees it
+// (capture phase on document runs first). Not a time: marked red, not saved.
+if (typeof document !== 'undefined') {
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (!el || !el.matches || !el.matches('input[data-time-input]')) return;
+    const v = parseTimeInput(el.value);
+    if (v === undefined) {
+      el.classList.add('bad');
+      el.title = 'Not a time: type e.g. 1400 or 14:00';
+      e.stopImmediatePropagation();
+      return;
+    }
+    el.classList.remove('bad');
+    el.removeAttribute('title');
+    el.value = v || '';
+  }, true);
+}
+
 /** Value for a datetime-local input from a timestamptz (local time). */
 function toDateTimeLocal(value) {
   if (!value) return '';
@@ -212,5 +259,5 @@ async function loadUserInitials() {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { batchIdFromUrl, parseNumberInput };
+  module.exports = { batchIdFromUrl, parseNumberInput, parseTimeInput };
 }
