@@ -8,7 +8,7 @@ key,locaties,db_veld,categorie,opmerking
 50L,Afvulverslag!C37,"recipe_verpakking.formaten (bevat ""50L""?)",verpakking-checkbox,
 6x75cl,Afvulverslag!C23,"recipe_verpakking.formaten (bevat ""6x75cl""?)",verpakking-checkbox,
 ADF % +/-,Recept-voorblad!E18; Recept-voorblad!E18,recipe_specificaties.adf_pct_tol,tolerantie,
-"ADF % Spec,",Recept-voorblad!F18; Recept-voorblad!F18,recipe_specificaties.adf_pct,spec-waarde,
+"ADF % Spec,",Recept-voorblad!F18; Recept-voorblad!F18,recipe_specificaties.adf_pct,spec-waarde,"cell format 0%: written as adf_pct × 0.01 (scale in scalar_field_map.json)"
 Alcohol +/-,Recept-voorblad!E14; Recept-voorblad!E14,recipe_specificaties.alcohol_tol,tolerantie,
 "Alcohol Spec,",Recept-voorblad!F14; Recept-voorblad!F14,recipe_specificaties.alcohol,spec-waarde,
 Alkalinity (water),Recept-voorblad!P97,recipe_water.alkalinity,water,

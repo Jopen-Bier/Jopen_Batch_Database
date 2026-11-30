@@ -925,7 +925,9 @@ async function brVulScalaireVelden(writer, bundel, isWP, scalarMap, verschuifCel
     const [tabel, kolom] = veld.db_veld.split('.');
     const bron = bundel[tabel];
     if (!bron) continue;
-    const waarde = bron[kolom];
+    // `scale`: a percentage stored as 80 goes into a cell with a % format as 0.80.
+    const waarde = veld.scale && bron[kolom] !== null && bron[kolom] !== undefined && bron[kolom] !== ''
+      ? Number(bron[kolom]) * veld.scale : bron[kolom];
     for (const loc of veld.locaties) await writer.setCelWaarde(verschuifCel(loc), waarde);
   }
 }

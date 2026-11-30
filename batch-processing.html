@@ -242,7 +242,7 @@
       if (!text || page.commentDraft === 'saving') return;
       page.commentDraft = 'saving';
       const saved = await insertRow('processing_comments', {
-        batch_id: page.ctx.batch.id, comment: text, comment_time: document.getElementById('pr-draft-time').value || null,
+        batch_id: page.ctx.batch.id, comment: text, comment_time: parseTimeInput(document.getElementById('pr-draft-time').value) || null,
       }, page.comments);
       page.commentDraft = saved ? false : true;
       renderSoon();
@@ -423,7 +423,7 @@
       const field = (id, label, inner) => `<div class="br-field pr-field"><label class="br-label" for="${id}">${label}</label>${inner}</div>`;
       const input = (field, type = 'text', extra = '') => `<input class="br-input" id="pr-${field.replace(/_/g, '-')}" data-session-field="${field}" type="${type}" value="${val(type === 'time' ? (s[field] || '').slice(0, 5) : s[field])}"${type === 'text' ? ' inputmode="decimal"' : ''}${extra}${dis()}>`;
       const cell = (field, extra = '') => `<td><input class="br-in${extra}" data-session-field="${field}" value="${val(s[field])}" inputmode="decimal" aria-label="${field}"${dis()}></td>`;
-      const timeCell = (field) => `<td><input class="br-in l" type="time" data-session-field="${field}" value="${val((s[field] || '').slice(0, 5))}" aria-label="${field}"${dis()}></td>`;
+      const timeCell = (field) => `<td><input class="br-in l" ${TIME_INPUT_ATTRS} data-session-field="${field}" value="${val((s[field] || '').slice(0, 5))}" aria-label="${field}"${dis()}></td>`;
       const fromTanks = page.tanks.filter((t) => ['glt', 'lt', 'ckt'].includes(t.tank_type) && (t.is_active || t.id === s.tank_id));
       document.getElementById('pr-session').innerHTML = head + `
         <div class="pr-grid">
@@ -461,11 +461,11 @@
     function renderComments() {
       const recipeNotes = [page.processSteps.processing_comment].filter((x) => String(x || '').trim());
       const row = (c) => `<tr>
-        <td style="width:96px;"><input class="br-in l" type="time" data-comment="${c.id}" data-field="comment_time" value="${val((c.comment_time || '').slice(0, 5))}" aria-label="Time"${dis()}></td>
+        <td style="width:96px;"><input class="br-in l" ${TIME_INPUT_ATTRS} data-comment="${c.id}" data-field="comment_time" value="${val((c.comment_time || '').slice(0, 5))}" aria-label="Time"${dis()}></td>
         <td><textarea class="br-in l br-textarea" rows="1" data-comment="${c.id}" data-field="comment" aria-label="Comment"${dis()}>${escapeHtml(c.comment)}</textarea></td>
         <td class="small" style="width:46px; text-align:center;">${escapeHtml(page.initialsOf(c.created_by))}</td>
         <td style="width:34px;">${page.canDelete ? `<button class="br-del" type="button" data-delete-comment="${c.id}" aria-label="Delete comment">${TRASH_ICON}</button>` : ''}</td></tr>`;
-      const draft = page.commentDraft ? `<tr><td><input class="br-in l" type="time" id="pr-draft-time" aria-label="Time"></td>
+      const draft = page.commentDraft ? `<tr><td><input class="br-in l" ${TIME_INPUT_ATTRS} id="pr-draft-time" aria-label="Time"></td>
         <td><textarea class="br-in l br-textarea" rows="1" id="pr-draft-comment" aria-label="Comment" placeholder="What happened, deviations, actions… (saved when you leave the field)"></textarea></td>
         <td class="small" style="text-align:center;">${escapeHtml(page.initialsOf(page.user.id))}</td><td></td></tr>` : '';
       document.getElementById('pr-comments').innerHTML = `

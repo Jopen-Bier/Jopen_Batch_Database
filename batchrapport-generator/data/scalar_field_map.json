@@ -13,7 +13,8 @@
    "Recipe Sheet!F18"
   ],
   "db_veld": "recipe_specificaties.adf_pct",
-  "categorie": "spec-waarde"
+  "categorie": "spec-waarde",
+  "scale": 0.01
  },
  {
   "key": "Alcohol +/-",

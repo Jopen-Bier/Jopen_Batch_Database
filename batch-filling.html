@@ -330,7 +330,7 @@
       const fields = keg ? KEG_FIELDS : PACK_FIELDS;
       const lim = fillingLimits(page.packaging, page.specs, s.package_format);
       const rows = measurementsOf(s).map((m) => `<tr>
-        <td><input class="br-in l" type="time" data-measurement="${m.id}" data-field="measured_time" value="${val((m.measured_time || '').slice(0, 5))}" aria-label="Time"${dis()}></td>
+        <td><input class="br-in l" ${TIME_INPUT_ATTRS} data-measurement="${m.id}" data-field="measured_time" value="${val((m.measured_time || '').slice(0, 5))}" aria-label="Time"${dis()}></td>
         ${fields.map(([f, label]) => `<td><input class="br-in${outOfSpec(m[f], lim[f]) ? ' bad' : ''}" data-measurement="${m.id}" data-field="${f}" value="${val(m[f])}" inputmode="decimal" aria-label="${label}"${dis()}></td>`).join('')}
         <td>${page.canDelete ? `<button class="br-del" type="button" data-delete-measurement="${m.id}" aria-label="Delete measurement">${TRASH_ICON}</button>` : ''}</td></tr>`).join('');
       return `<div class="br-table-wrap"><table class="br-ing" style="min-width:${keg ? 420 : 860}px;">
@@ -364,8 +364,8 @@
             ${field(`fi-pkg-${s.id}`, 'Package', `<select class="br-input" id="fi-pkg-${s.id}" data-session="${s.id}" data-field="package_format"${dis()}><option value="">Choose</option>
               ${PACKAGE_FORMATS.map(({ code: c }) => `<option value="${c}"${c === s.package_format ? ' selected' : ''}>${formatLabel(c)}${planned.includes(c) ? ' (planned)' : ''}</option>`).join('')}</select>`)}
             ${field(`fi-vol-${s.id}`, 'Volume (hl)', `<input class="br-input" id="fi-vol-${s.id}" inputmode="decimal" data-session="${s.id}" data-field="volume_hl" value="${val(s.volume_hl)}"${dis()}>`)}
-            ${field(`fi-start-${s.id}`, 'Start filling', `<input class="br-input" id="fi-start-${s.id}" type="time" data-session="${s.id}" data-field="start_time" value="${val((s.start_time || '').slice(0, 5))}"${dis()}>`)}
-            ${field(`fi-end-${s.id}`, 'End filling', `<input class="br-input" id="fi-end-${s.id}" type="time" data-session="${s.id}" data-field="end_time" value="${val((s.end_time || '').slice(0, 5))}"${dis()}>`)}
+            ${field(`fi-start-${s.id}`, 'Start filling', `<input class="br-input" id="fi-start-${s.id}" ${TIME_INPUT_ATTRS} data-session="${s.id}" data-field="start_time" value="${val((s.start_time || '').slice(0, 5))}"${dis()}>`)}
+            ${field(`fi-end-${s.id}`, 'End filling', `<input class="br-input" id="fi-end-${s.id}" ${TIME_INPUT_ATTRS} data-session="${s.id}" data-field="end_time" value="${val((s.end_time || '').slice(0, 5))}"${dis()}>`)}
             <div class="br-field pr-field"><span class="br-label">Filled by</span><div class="br-calc-box">${escapeHtml(page.initialsOf(s.created_by) || '—')}</div></div>
             ${field(`fi-sampled-${s.id}`, 'Sampled by', `<select class="br-input" id="fi-sampled-${s.id}" data-session="${s.id}" data-field="sampled_by"${dis()}>${userOptions(s.sampled_by)}</select>`)}
           </div>
