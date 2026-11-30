@@ -246,7 +246,7 @@ function tileLines(row, now = new Date()) {
       progress: null,
     };
   }
-  // Filling and Filled tiles also count the documents of the Filling report.
+  // Filling and Filled tiles also count the documents (Documentation tab).
   const docs = () => {
     const n = row.documentsUploaded || 0, total = BATCH_DOCUMENT_TYPES.length;
     const other = row.otherDocuments ? ` · +${row.otherDocuments} other` : '';
@@ -294,6 +294,7 @@ const BATCH_TABS = [
   { key: 'processing', label: 'Processing', page: 'batch-processing.html' },
   { key: 'filling', label: 'Filling', page: 'batch-filling.html' },
   { key: 'filling-report', label: 'Filling report', page: 'batch-filling-report.html' },
+  { key: 'documentation', label: 'Documentation', page: 'batch-documentation.html' },
 ];
 
 /** Link to a batch tab, e.g. batchTabHref('overview', 12). */
@@ -306,7 +307,7 @@ function batchTabHref(tabKey, batchId) {
 // that tab exists, else the Overview.
 const STAGE_TABS = { brewing: 'brewing', fermentation: 'fermentation', lagering: 'fermentation', barrel: 'fermentation', hbt: 'processing', filling: 'filling', filled: 'filling-report' };
 
-// Documents uploaded on the Filling report (batch_documents.document_type),
+// Documents uploaded on the Documentation tab (batch_documents.document_type),
 // one file each; 'other' documents (any number) come on top.
 const BATCH_DOCUMENT_TYPES = [
   { code: 'production_order', label: 'Production order' },
