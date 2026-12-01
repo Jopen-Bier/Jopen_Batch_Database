@@ -1331,24 +1331,10 @@ async function documentArchiveerOfHerstel(doc, nieuweStatus) {
   await laadIngredientDocumenten(doc.ingredient_id);
 }
 
-// Zet oudere actieve product sheets van hetzelfde ingrediënt op Archived
-// zodra een strikt nieuwere actieve product sheet is geüpload/bewerkt --
-// alleen voor het documenttype product_sheet; CoA's en gelijke/oudere
-// revisiedatums blijven met rust (dan archiveert de gebruiker zelf).
-async function archiveerOudereProductSheets(ingredientId, nieuwDocId, nieuweRevisiedatum) {
-  const psTypeId = productSheetTypeId();
-  const teArchiveren = documentenVoorHuidigIngredient.filter(d =>
-    String(d.ingredient_id) === String(ingredientId) &&
-    String(d.document_type_id) === String(psTypeId) &&
-    d.status === 'active' &&
-    String(d.id) !== String(nieuwDocId) &&
-    d.revisiedatum < nieuweRevisiedatum
-  );
-  if (teArchiveren.length === 0) return;
-  await Promise.all(teArchiveren.map(d =>
-    supabaseClient.from('ingredient_documents').update(toDb('ingredient_documents', { status: 'archived' })).eq('id', d.id)
-  ));
-}
+// No automatic archiving (Jaap, 01-12): a product sheet can consist of
+// several documents that belong together (e.g. specification, allergen
+// statement, certificate), so a newer upload must not archive the others.
+// Archiving is a manual action (Archive / Restore per document).
 
 async function bekijkDocument(doc) {
   if (!doc) return;
@@ -1460,10 +1446,6 @@ document.getElementById('ing-doc-modal-confirm-btn').addEventListener('click', a
       throw insertError;
     }
 
-    // Nieuwere actieve product sheet? Dan oudere actieve product sheets van
-    // dit ingrediënt automatisch archiveren.
-    await archiveerOudereProductSheets(ingredientId, nieuwDoc.id, revisiedatum);
-
     document.getElementById('ing-doc-modal-overlay').style.display = 'none';
     docUploadGekozenBestand = null;
     await laadIngredientDocumenten(ingredientId);
@@ -1509,13 +1491,6 @@ document.getElementById('ing-doc-edit-modal-confirm-btn').addEventListener('clic
       .update(toDb('ingredient_documents', { revisiedatum, document_type_id: documentTypeId }))
       .eq('id', doc.id);
     if (error) throw error;
-
-    // Zelfde auto-archivering als bij upload: als deze bewerking het document
-    // (nog steeds) een actieve product sheet maakt met de nieuwste datum,
-    // archiveer oudere actieve product sheets van dit ingrediënt.
-    if (String(documentTypeId) === String(productSheetTypeId()) && doc.status === 'active') {
-      await archiveerOudereProductSheets(doc.ingredient_id, doc.id, revisiedatum);
-    }
 
     document.getElementById('ing-doc-edit-modal-overlay').style.display = 'none';
     docEditHuidig = null;
