@@ -89,7 +89,7 @@
         supabaseClient.from('tanks').select('id, code, tank_type, number, location, volume_hl, is_active').order('number'),
         supabaseClient.from('packaging_articles').select('*').order('sort_order').order('id'),
         supabaseClient.from('packaging_materials').select('*').order('sort_order').order('id'),
-        supabaseClient.from('packaging_article_materials').select('article_id, material_id, quantity'),
+        supabaseClient.from('packaging_article_materials').select('article_id, material_id, quantity, sort_order').order('sort_order').order('id'),
         byBatch('filling_session_articles').order('id'),
         byBatch('filling_session_materials').order('id'),
         supabaseClient.from('batch_transfers').select(INCOMING_SELECT).eq('to_batch_id', batchId).order('transferred_at').order('id'),
@@ -111,7 +111,13 @@
     const saveRow = (table, row, patch) => saveRowPatch({ table, row, patch, saveStatus: page.save, renderSoon, userId: page.user.id });
     const insertRow = (table, values, list) => insertBatchRow({ table, values, list, saveStatus: page.save, userId: page.user.id });
     const sessionById = (id) => page.sessions.find((s) => s.id === id) || null;
-    const articlesOf = (s) => page.sessionArticles.filter((r) => r.filling_session_id === s.id);
+    // Booked articles in the SKU order of the packaging database, so the book-in
+    // rows and the book-out materials (per SKU in bill-of-materials order) follow it.
+    const inSkuOrder = (rows) => rows.slice().sort((x, y) => {
+      const a = page.articles.get(x.article_id), b = page.articles.get(y.article_id);
+      return a && b ? byOrder(a, b) : 0;
+    });
+    const articlesOf = (s) => inSkuOrder(page.sessionArticles.filter((r) => r.filling_session_id === s.id));
     const materialsOf = (s) => page.sessionMaterials.filter((r) => r.filling_session_id === s.id);
     const bookOf = (s) => sessionBook(articlesOf(s), materialsOf(s), page.articles, page.bom);
 
@@ -162,7 +168,7 @@
     }
 
     function balance() {
-      const total = sessionBook(page.sessionArticles, [], page.articles, page.bom);
+      const total = sessionBook(inSkuOrder(page.sessionArticles), [], page.articles, page.bom);
       const hbtEndTotalHl = page.hbts.reduce((s, h) => {
         const end = hbtEnd(page.readings.filter((r) => r.batch_hbt_id === h.id));
         return s + (Number(end && end.level_hl) || 0);
@@ -268,9 +274,7 @@
     function articleTable(s, book) {
       const booked = new Set(articlesOf(s).map((r) => r.article_id));
       const options = [...page.articles.values()].filter((a) => a.is_active && !booked.has(a.id) && (!s.package_format || a.package_format === s.package_format)).sort(byOrder);
-      // Booked articles in the SKU order of the packaging database (drag to change there).
-      const inOrder = book.articles.slice().sort((x, y) => (x.article && y.article ? byOrder(x.article, y.article) : 0));
-      const rows = inOrder.map(({ row, article, litres }) => `<tr>
+      const rows = book.articles.map(({ row, article, litres }) => `<tr>
         <td><b>${escapeHtml(article ? article.name : '?')}</b>${commentInput('filling_session_articles', row, article)}</td>
         <td><input class="br-in" inputmode="numeric" data-article-row="${row.id}" value="${val(row.quantity)}" aria-label="Count"${dis()}></td>
         <td class="c">${fmt(litres)}</td>
@@ -338,7 +342,7 @@
       document.getElementById('fr-summary')?.remove();
       if (!page.summaryOpen) return;
       const b = balance();
-      const all = sessionBook(page.sessionArticles, page.sessionMaterials, page.articles, page.bom);
+      const all = sessionBook(inSkuOrder(page.sessionArticles), page.sessionMaterials, page.articles, page.bom);
       const skus = articleTotals(page.sessionArticles, page.articles).map((x) => `<tr><td><b>${escapeHtml(x.article.name)}</b></td>
         <td class="small">${formatLabel(x.article.package_format)}</td><td class="n">${fmt(x.count)}</td><td class="n">${fmt(x.litres)}</td></tr>`).join('');
       const splits = page.transfers.map((t) => `<tr><td><b>${t.destination === 'discard' ? 'Discard' : 'To batch ' + escapeHtml(t.to_batch ? t.to_batch.batch_number : '…')}</b></td>
