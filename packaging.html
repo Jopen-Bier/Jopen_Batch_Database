@@ -54,6 +54,7 @@
       background: var(--hop-dark); color: #fff; font-size: 0.75em; font-weight: 700;
       letter-spacing: 0.06em; text-transform: uppercase; padding: 6px 10px;
     }
+    .pk-group-count { font-weight: 400; opacity: 0.8; margin-left: 8px; text-transform: none; letter-spacing: 0; }
     .pk-actions { display: flex; gap: 6px; white-space: nowrap; }
     table.pk-table button { white-space: nowrap; }
     .pk-delete-btn { background: #fff; border: 1px solid #a33f2c; color: #a33f2c; border-radius: 4px; padding: 3px 10px; cursor: pointer; font-size: 0.85em; }
@@ -451,10 +452,16 @@
       // the shown SKUs swap their own places in the order).
       const canDrag = page.canEdit && !page.skuSearch.trim();
       const shown = page.skus.filter(skuMatches).sort((a, b) => skuOrder(a) - skuOrder(b) || a.id - b.id);
-      const rows = shown.map((s) => {
+      // One section per package (heading between them, like the material
+      // categories); an SKU without a known package goes under Other.
+      const formatOf = (s) => (PACKAGE_FORMATS.some(([k]) => k === current('skus', s, 'package_format')) ? current('skus', s, 'package_format') : 'other');
+      const sections = [...PACKAGE_FORMATS, ['other', 'Other']]
+        .map(([k, label]) => ({ k, label, items: shown.filter((s) => formatOf(s) === k) }))
+        .filter((g) => g.items.length);
+      const skuBlock = (s) => {
         const used = page.skuUse.get(s.id) || 0;
         const cls = [current('skus', s, 'is_active') ? '' : 'inactive', page.pending.skus.has(s.id) ? 'pk-dirty' : ''].filter(Boolean).join(' ');
-        return `<tbody class="pk-sku" data-sku-id="${s.id}">
+        return `<tbody class="pk-sku" data-sku-id="${s.id}" data-group="${formatOf(s)}">
         <tr data-id="${s.id}"${cls ? ` class="${cls}"` : ''}>
           <td class="pk-drag"${canDrag ? ' draggable="true" title="Drag to change the order (also in the Filling report)"' : ''}>${canDrag ? '⋮⋮' : ''}</td>
           <td><input type="text" data-field="name" value="${escapeHtml(current('skus', s, 'name'))}" aria-label="Name"${disabled()} /></td>
@@ -467,7 +474,10 @@
             ${page.canDelete && !used ? '<button type="button" class="pk-delete-btn pk-delete">Delete</button>' : ''}</div>` : ''}</td>
         </tr>
         <tr class="pk-bom-row" data-bom-of="${s.id}"><td></td><td colspan="6">${bomBlock(s, canDrag)}</td></tr></tbody>`;
-      }).join('');
+      };
+      const rows = sections.map((g) => `<tbody class="pk-group"><tr class="pk-group-heading"><td colspan="7">${escapeHtml(g.label)}
+          <span class="pk-group-count">${g.items.length} SKU${g.items.length === 1 ? '' : 's'}</span></td></tr></tbody>`
+        + g.items.map(skuBlock).join('')).join('');
       const newRow = page.canEdit ? `<tbody>
         <tr class="pk-new">
           <td></td>
@@ -483,7 +493,7 @@
             <th class="c" style="width:60px;">Active</th><th style="width:110px;">Used</th><th style="width:150px;"></th></tr></thead>
           ${rows || '<tbody><tr><td colspan="7" class="pk-muted">No SKUs match.</td></tr></tbody>'}${newRow}
         </table>
-        ${canDrag ? '<p class="pk-muted" style="margin-top:6px;">Drag ⋮⋮ to change the order; it is also the order of the SKUs in the Filling report. Then click Save changes.</p>' : ''}`;
+        ${canDrag ? '<p class="pk-muted" style="margin-top:6px;">Drag ⋮⋮ to change the order within a package; it is also the order of the SKUs in the Filling report. Then click Save changes.</p>' : ''}`;
       container.querySelectorAll('tr.pk-bom-row').forEach((tr) => { if (open.has(tr.dataset.bomOf)) tr.querySelector('details').open = true; });
 
       container.querySelectorAll('tr[data-id]').forEach((tr) => {
@@ -497,8 +507,17 @@
         tr.querySelector('.pk-bom-add')?.addEventListener('click', () => addBomLine(tr));
       });
       document.getElementById('pk-new-sku-add')?.addEventListener('click', addSku);
+      // A changed package moves the SKU to the end of that section (after
+      // trackEdits stored the edit); its new place is an unsaved change too.
+      container.querySelectorAll('tr[data-id] select[data-field="package_format"]').forEach((sel) => sel.addEventListener('change', () => setTimeout(() => {
+        const sku = page.skus.find((x) => x.id === Number(sel.closest('tr').dataset.id));
+        const others = page.skus.filter((x) => x.id !== sku.id && current('skus', x, 'package_format') === sel.value);
+        if (others.length) setPending('skus', sku.id, 'sort_order', Math.max(...others.map(skuOrder)) + 10);
+        renderSkus();
+        updateSaveBar();
+      }, 0)));
       if (canDrag) {
-        makeSortable(container.querySelector('table.pk-table'), { item: 'tbody.pk-sku', idOf: (el) => el.dataset.skuId, kind: 'skus', order: skuOrder, rerender: renderSkus });
+        makeSortable(container.querySelector('table.pk-table'), { item: 'tbody.pk-sku', idOf: (el) => el.dataset.skuId, groupOf: (el) => el.dataset.group, kind: 'skus', order: skuOrder, rerender: renderSkus });
         // The material lines within each SKU (bill of materials)
         container.querySelectorAll('tbody.pk-bom-lines').forEach((tbody) => makeSortable(tbody,
           { item: 'tr[data-bom-id]', idOf: (el) => el.dataset.bomId, kind: 'bom', order: bomOrder, rerender: renderSkus }));
@@ -625,7 +644,9 @@
     // change (and become unsaved edits, saved with the save bar).
     // Lists can be nested (the material lines inside an SKU block): the inner
     // list handles the drag first and marks the event, the outer one skips it.
-    function makeSortable(box, { item, idOf, kind, order, rerender }) {
+    // With `groupOf`, an item only moves among the items of its own group (an
+    // SKU within its package section) and only that group is renumbered.
+    function makeSortable(box, { item, idOf, groupOf, kind, order, rerender }) {
       let dragged = null;
       box.addEventListener('dragstart', (e) => {
         if (e.pkSortHandled) return;
@@ -644,6 +665,7 @@
         e.dataTransfer.dropEffect = 'move';
         const over = e.target.closest(item);
         if (!over || over === dragged || !box.contains(over) || over.parentNode !== dragged.parentNode) return;
+        if (groupOf && groupOf(over) !== groupOf(dragged)) return;
         const rect = over.getBoundingClientRect();
         over.parentNode.insertBefore(dragged, (e.clientY - rect.top) / rect.height > 0.5 ? over.nextSibling : over);
       });
@@ -651,8 +673,9 @@
       box.addEventListener('dragend', () => {
         if (!dragged) return;
         dragged.classList.remove('pk-dragging');
+        const group = groupOf ? groupOf(dragged) : null;
         dragged = null;
-        const ids = [...box.querySelectorAll(item)].map((el) => Number(idOf(el)));
+        const ids = [...box.querySelectorAll(item)].filter((el) => !groupOf || groupOf(el) === group).map((el) => Number(idOf(el)));
         const rows = ids.map((id) => ROWS[kind]().find((r) => r.id === id));
         const slots = rows.map(order).sort((a, b) => a - b);
         // Equal sort_order values would not keep the new order: spread them.
