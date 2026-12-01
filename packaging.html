@@ -258,6 +258,7 @@
         }
       });
       page.pending.bom.forEach((edit, id) => {
+        if (!('quantity' in edit)) return; // e.g. only the order changed (drag)
         const n = parseNumber(edit.quantity);
         if (!n || n <= 0) problems.push({ kind: 'bom', id, field: 'quantity', text: 'A quantity in a bill of materials must be a number above 0.' });
       });
@@ -347,7 +348,7 @@
       const [skus, materials, bom, bookedSkus, bookedMaterials] = await Promise.all([
         supabaseClient.from('packaging_articles').select('*').order('sort_order').order('id'),
         supabaseClient.from('packaging_materials').select('*').order('sort_order').order('id'),
-        supabaseClient.from('packaging_article_materials').select('id, article_id, material_id, quantity').order('id'),
+        supabaseClient.from('packaging_article_materials').select('id, article_id, material_id, quantity, sort_order').order('sort_order').order('id'),
         fetchAllRows(supabaseClient.from('filling_session_articles').select('article_id').order('id')),
         fetchAllRows(supabaseClient.from('filling_session_materials').select('material_id').order('id')),
       ]);
@@ -413,19 +414,24 @@
       return `${current('skus', s, 'name')} ${bomNames}`.toLowerCase().includes(q);
     }
 
-    function bomBlock(s) {
-      const bom = page.bom.filter((b) => b.article_id === s.id);
+    const bomOrder = (b) => Number(current('bom', b, 'sort_order')) || 0;
+
+    function bomBlock(s, canDrag) {
+      const bom = page.bom.filter((b) => b.article_id === s.id).sort((a, b) => bomOrder(a) - bomOrder(b) || a.id - b.id);
       const inBom = new Set(bom.map((b) => b.material_id));
       const summary = bom.map((b) => `${current('bom', b, 'quantity')} × ${materialName(b.material_id)}`).join(' · ') || 'no materials';
       const choices = page.materials.filter((m) => m.is_active && !inBom.has(m.id));
       return `<details class="pk-bom">
         <summary>Bill of materials · ${escapeHtml(summary)}</summary>
-        <table><tbody>
+        <table><tbody class="pk-bom-lines">
           ${bom.map((b) => `<tr data-bom-id="${b.id}"${page.pending.bom.has(b.id) ? ' class="pk-dirty"' : ''}>
+            <td class="pk-drag"${canDrag && bom.length > 1 ? ' draggable="true" title="Drag to change the order (also in the Filling report)"' : ''}>${canDrag && bom.length > 1 ? '⋮⋮' : ''}</td>
             <td>${escapeHtml(materialName(b.material_id))}</td>
             <td><input type="text" data-field="quantity" value="${escapeHtml(asText(current('bom', b, 'quantity')))}" inputmode="decimal" aria-label="Quantity per SKU"${disabled()} /></td>
             <td>${page.canDelete ? '<button type="button" class="pk-delete-btn pk-bom-delete">Delete</button>' : ''}</td></tr>`).join('')}
+          </tbody><tbody>
           ${page.canEdit ? `<tr>
+            <td></td>
             <td><select class="pk-bom-new-material" aria-label="Material"><option value="">+ Material…</option>
               ${MATERIAL_CATEGORIES.map(([k, l]) => {
                 const inCat = choices.filter((m) => m.category === k);
@@ -460,7 +466,7 @@
             <button type="button" class="pk-copy" title="New SKU with the same bill of materials">Copy</button>
             ${page.canDelete && !used ? '<button type="button" class="pk-delete-btn pk-delete">Delete</button>' : ''}</div>` : ''}</td>
         </tr>
-        <tr class="pk-bom-row" data-bom-of="${s.id}"><td></td><td colspan="6">${bomBlock(s)}</td></tr></tbody>`;
+        <tr class="pk-bom-row" data-bom-of="${s.id}"><td></td><td colspan="6">${bomBlock(s, canDrag)}</td></tr></tbody>`;
       }).join('');
       const newRow = page.canEdit ? `<tbody>
         <tr class="pk-new">
@@ -491,7 +497,12 @@
         tr.querySelector('.pk-bom-add')?.addEventListener('click', () => addBomLine(tr));
       });
       document.getElementById('pk-new-sku-add')?.addEventListener('click', addSku);
-      if (canDrag) makeSortable(container.querySelector('table.pk-table'), { item: 'tbody.pk-sku', idOf: (el) => el.dataset.skuId, kind: 'skus', order: skuOrder, rerender: renderSkus });
+      if (canDrag) {
+        makeSortable(container.querySelector('table.pk-table'), { item: 'tbody.pk-sku', idOf: (el) => el.dataset.skuId, kind: 'skus', order: skuOrder, rerender: renderSkus });
+        // The material lines within each SKU (bill of materials)
+        container.querySelectorAll('tbody.pk-bom-lines').forEach((tbody) => makeSortable(tbody,
+          { item: 'tr[data-bom-id]', idOf: (el) => el.dataset.bomId, kind: 'bom', order: bomOrder, rerender: renderSkus }));
+      }
     }
 
     async function addSku() {
@@ -519,7 +530,7 @@
         liters_per_unit: source.liters_per_unit, sort_order: (source.sort_order || 0) + 1,
       }).select('id').single();
       if (error) return write('skus', Promise.resolve({ error }));
-      const lines = page.bom.filter((b) => b.article_id === id).map((b) => ({ article_id: data.id, material_id: b.material_id, quantity: b.quantity }));
+      const lines = page.bom.filter((b) => b.article_id === id).map((b) => ({ article_id: data.id, material_id: b.material_id, quantity: b.quantity, sort_order: b.sort_order }));
       const ok = await write('skus', lines.length ? supabaseClient.from('packaging_article_materials').insert(lines) : Promise.resolve({ error: null }),
         `Copied to "${name.trim()}" with ${lines.length} materials.`);
       if (ok) openBom(data.id);
@@ -537,8 +548,10 @@
       const quantity = parseNumber(tr.querySelector('.pk-bom-new-qty').value);
       if (!materialId) return showMessage('skus', 'Choose a material.', 'fout');
       if (!quantity || quantity <= 0) return showMessage('skus', 'Quantity must be a number above 0.', 'fout');
+      const articleId = Number(tr.dataset.bomOf);
+      const sortOrder = nextSortOrder(page.bom.filter((b) => b.article_id === articleId)); // at the end
       return write('skus', supabaseClient.from('packaging_article_materials')
-        .insert({ article_id: Number(tr.dataset.bomOf), material_id: materialId, quantity }), 'Material added.');
+        .insert({ article_id: articleId, material_id: materialId, quantity, sort_order: sortOrder }), 'Material added.');
     }
 
     // ----------------------------------------------------------------
@@ -610,11 +623,15 @@
     // within the SKU table. On drop, the moved items' existing sort_order
     // values are handed out again in the new order, so only the moved items
     // change (and become unsaved edits, saved with the save bar).
+    // Lists can be nested (the material lines inside an SKU block): the inner
+    // list handles the drag first and marks the event, the outer one skips it.
     function makeSortable(box, { item, idOf, kind, order, rerender }) {
       let dragged = null;
       box.addEventListener('dragstart', (e) => {
+        if (e.pkSortHandled) return;
         const handle = e.target.closest('td.pk-drag');
         if (!handle) { e.preventDefault(); return; }
+        e.pkSortHandled = true;
         dragged = handle.closest(item);
         dragged.classList.add('pk-dragging');
         e.dataTransfer.effectAllowed = 'move';
