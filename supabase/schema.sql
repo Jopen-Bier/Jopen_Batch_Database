@@ -2324,6 +2324,48 @@ ALTER TABLE public.cellar_plan_parts ALTER COLUMN id ADD GENERATED ALWAYS AS IDE
 
 
 --
+-- Name: contacts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.contacts (
+    id bigint NOT NULL,
+    supplier_id bigint,
+    brewery_id bigint,
+    name text NOT NULL,
+    email text,
+    phone text,
+    sort_order integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT contacts_company_check CHECK ((num_nonnulls(supplier_id, brewery_id) = 1)),
+    CONSTRAINT contacts_name_check CHECK ((btrim(name) <> ''::text))
+);
+
+
+--
+-- Name: TABLE contacts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.contacts IS 'Contact people of a supplier or a (contract) brewery; exactly one of supplier_id / brewery_id. People data.';
+
+
+--
+-- Name: contacts_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.contacts ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.contacts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: contract_line_status; Type: VIEW; Schema: public; Owner: -
 --
 
@@ -2972,8 +3014,16 @@ CREATE TABLE public.packaging_article_materials (
     created_by uuid DEFAULT auth.uid(),
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by uuid,
+    sort_order integer DEFAULT 0 NOT NULL,
     CONSTRAINT packaging_article_materials_quantity_check CHECK ((quantity > (0)::numeric))
 );
+
+
+--
+-- Name: COLUMN packaging_article_materials.sort_order; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.packaging_article_materials.sort_order IS 'Order of the material lines within an SKU (Packaging, drag and drop; Filling report book-out list).';
 
 
 --
@@ -3665,8 +3715,16 @@ CREATE TABLE public.suppliers (
     name text NOT NULL,
     is_active boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    product text,
     CONSTRAINT suppliers_name_check CHECK ((btrim(name) <> ''::text))
 );
+
+
+--
+-- Name: COLUMN suppliers.product; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.suppliers.product IS 'What the supplier delivers, e.g. Hops, Malt (free text).';
 
 
 --
@@ -4030,6 +4088,14 @@ ALTER TABLE ONLY public.cellar_plan_parts
 
 ALTER TABLE ONLY public.cellar_plan_parts
     ADD CONSTRAINT cellar_plan_parts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: contacts contacts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contacts
+    ADD CONSTRAINT contacts_pkey PRIMARY KEY (id);
 
 
 --
@@ -4856,6 +4922,20 @@ CREATE INDEX idx_cellar_plan_parts_tag_id ON public.cellar_plan_parts USING btre
 
 
 --
+-- Name: idx_contacts_brewery_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_contacts_brewery_id ON public.contacts USING btree (brewery_id);
+
+
+--
+-- Name: idx_contacts_supplier_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_contacts_supplier_id ON public.contacts USING btree (supplier_id);
+
+
+--
 -- Name: idx_contract_lines_ingredient; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5376,6 +5456,13 @@ CREATE TRIGGER trg_cellar_action_tags_updated_at BEFORE UPDATE ON public.cellar_
 --
 
 CREATE TRIGGER trg_cellar_plan_parts_updated_at BEFORE UPDATE ON public.cellar_plan_parts FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: contacts trg_contacts_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_contacts_updated_at BEFORE UPDATE ON public.contacts FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
@@ -6091,6 +6178,38 @@ ALTER TABLE ONLY public.cellar_plan_parts
 
 ALTER TABLE ONLY public.cellar_plan_parts
     ADD CONSTRAINT cellar_plan_parts_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: contacts contacts_brewery_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contacts
+    ADD CONSTRAINT contacts_brewery_id_fkey FOREIGN KEY (brewery_id) REFERENCES public.breweries(id) ON DELETE CASCADE;
+
+
+--
+-- Name: contacts contacts_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contacts
+    ADD CONSTRAINT contacts_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: contacts contacts_supplier_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contacts
+    ADD CONSTRAINT contacts_supplier_id_fkey FOREIGN KEY (supplier_id) REFERENCES public.suppliers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: contacts contacts_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.contacts
+    ADD CONSTRAINT contacts_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
 
 --
@@ -7438,14 +7557,14 @@ ALTER TABLE public.breweries ENABLE ROW LEVEL SECURITY;
 -- Name: breweries breweries_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY breweries_delete ON public.breweries FOR DELETE TO authenticated USING (( SELECT public.can_delete('settings'::text) AS can_delete));
+CREATE POLICY breweries_delete ON public.breweries FOR DELETE TO authenticated USING ((( SELECT public.can_delete('settings'::text) AS can_delete) OR ( SELECT public.can_delete('suppliers'::text) AS can_delete)));
 
 
 --
 -- Name: breweries breweries_insert; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY breweries_insert ON public.breweries FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('settings'::text) AS can_edit));
+CREATE POLICY breweries_insert ON public.breweries FOR INSERT TO authenticated WITH CHECK ((( SELECT public.can_edit('settings'::text) AS can_edit) OR ( SELECT public.can_edit('suppliers'::text) AS can_edit)));
 
 
 --
@@ -7459,7 +7578,7 @@ CREATE POLICY breweries_select ON public.breweries FOR SELECT TO authenticated U
 -- Name: breweries breweries_update; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY breweries_update ON public.breweries FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings'::text) AS can_edit));
+CREATE POLICY breweries_update ON public.breweries FOR UPDATE TO authenticated USING ((( SELECT public.can_edit('settings'::text) AS can_edit) OR ( SELECT public.can_edit('suppliers'::text) AS can_edit))) WITH CHECK ((( SELECT public.can_edit('settings'::text) AS can_edit) OR ( SELECT public.can_edit('suppliers'::text) AS can_edit)));
 
 
 --
@@ -7528,6 +7647,40 @@ CREATE POLICY cellar_plan_parts_select ON public.cellar_plan_parts FOR SELECT TO
 --
 
 CREATE POLICY cellar_plan_parts_update ON public.cellar_plan_parts FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings'::text) AS can_edit));
+
+
+--
+-- Name: contacts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.contacts ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: contacts contacts_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY contacts_delete ON public.contacts FOR DELETE TO authenticated USING (( SELECT public.can_delete('suppliers'::text) AS can_delete));
+
+
+--
+-- Name: contacts contacts_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY contacts_insert ON public.contacts FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('suppliers'::text) AS can_edit));
+
+
+--
+-- Name: contacts contacts_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY contacts_select ON public.contacts FOR SELECT TO authenticated USING (( SELECT public.can_view('suppliers'::text) AS can_view));
+
+
+--
+-- Name: contacts contacts_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY contacts_update ON public.contacts FOR UPDATE TO authenticated USING (( SELECT public.can_edit('suppliers'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('suppliers'::text) AS can_edit));
 
 
 --
@@ -8843,14 +8996,14 @@ ALTER TABLE public.suppliers ENABLE ROW LEVEL SECURITY;
 -- Name: suppliers suppliers_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY suppliers_delete ON public.suppliers FOR DELETE TO authenticated USING (( SELECT public.can_delete('settings'::text) AS can_delete));
+CREATE POLICY suppliers_delete ON public.suppliers FOR DELETE TO authenticated USING ((( SELECT public.can_delete('settings'::text) AS can_delete) OR ( SELECT public.can_delete('suppliers'::text) AS can_delete)));
 
 
 --
 -- Name: suppliers suppliers_insert; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY suppliers_insert ON public.suppliers FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('settings'::text) AS can_edit));
+CREATE POLICY suppliers_insert ON public.suppliers FOR INSERT TO authenticated WITH CHECK ((( SELECT public.can_edit('settings'::text) AS can_edit) OR ( SELECT public.can_edit('suppliers'::text) AS can_edit)));
 
 
 --
@@ -8864,7 +9017,7 @@ CREATE POLICY suppliers_select ON public.suppliers FOR SELECT TO authenticated U
 -- Name: suppliers suppliers_update; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY suppliers_update ON public.suppliers FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings'::text) AS can_edit));
+CREATE POLICY suppliers_update ON public.suppliers FOR UPDATE TO authenticated USING ((( SELECT public.can_edit('settings'::text) AS can_edit) OR ( SELECT public.can_edit('suppliers'::text) AS can_edit))) WITH CHECK ((( SELECT public.can_edit('settings'::text) AS can_edit) OR ( SELECT public.can_edit('suppliers'::text) AS can_edit)));
 
 
 --
@@ -9751,6 +9904,22 @@ GRANT SELECT ON TABLE public.cellar_plan_parts TO claude_reader;
 
 GRANT SELECT,USAGE ON SEQUENCE public.cellar_plan_parts_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.cellar_plan_parts_id_seq TO service_role;
+
+
+--
+-- Name: TABLE contacts; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.contacts TO authenticated;
+GRANT ALL ON TABLE public.contacts TO service_role;
+
+
+--
+-- Name: SEQUENCE contacts_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.contacts_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.contacts_id_seq TO service_role;
 
 
 --
