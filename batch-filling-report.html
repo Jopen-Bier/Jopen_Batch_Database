@@ -268,7 +268,9 @@
     function articleTable(s, book) {
       const booked = new Set(articlesOf(s).map((r) => r.article_id));
       const options = [...page.articles.values()].filter((a) => a.is_active && !booked.has(a.id) && (!s.package_format || a.package_format === s.package_format)).sort(byOrder);
-      const rows = book.articles.map(({ row, article, litres }) => `<tr>
+      // Booked articles in the SKU order of the packaging database (drag to change there).
+      const inOrder = book.articles.slice().sort((x, y) => (x.article && y.article ? byOrder(x.article, y.article) : 0));
+      const rows = inOrder.map(({ row, article, litres }) => `<tr>
         <td><b>${escapeHtml(article ? article.name : '?')}</b>${commentInput('filling_session_articles', row, article)}</td>
         <td><input class="br-in" inputmode="numeric" data-article-row="${row.id}" value="${val(row.quantity)}" aria-label="Count"${dis()}></td>
         <td class="c">${fmt(litres)}</td>
