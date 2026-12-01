@@ -90,7 +90,7 @@
     /* Drag handle for the material order (within a category) */
     td.pk-drag { width: 22px; cursor: grab; color: #999; text-align: center; user-select: none; }
     td.pk-drag:active { cursor: grabbing; }
-    tr.pk-dragging { opacity: 0.4; }
+    tr.pk-dragging, tbody.pk-dragging { opacity: 0.4; }
 
     @media (max-width: 699px) {
       main.pk-main { padding: 16px; }
@@ -441,12 +441,16 @@
       renderFormatFilters();
       const container = document.getElementById('pk-sku-list');
       const open = new Set([...container.querySelectorAll('tr.pk-bom-row details[open]')].map((d) => d.closest('tr').dataset.bomOf));
-      const shown = page.skus.filter(skuMatches);
+      // Dragging only makes sense without a text search (a package filter is fine:
+      // the shown SKUs swap their own places in the order).
+      const canDrag = page.canEdit && !page.skuSearch.trim();
+      const shown = page.skus.filter(skuMatches).sort((a, b) => skuOrder(a) - skuOrder(b) || a.id - b.id);
       const rows = shown.map((s) => {
         const used = page.skuUse.get(s.id) || 0;
         const cls = [current('skus', s, 'is_active') ? '' : 'inactive', page.pending.skus.has(s.id) ? 'pk-dirty' : ''].filter(Boolean).join(' ');
-        return `
+        return `<tbody class="pk-sku" data-sku-id="${s.id}">
         <tr data-id="${s.id}"${cls ? ` class="${cls}"` : ''}>
+          <td class="pk-drag"${canDrag ? ' draggable="true" title="Drag to change the order (also in the Filling report)"' : ''}>${canDrag ? '⋮⋮' : ''}</td>
           <td><input type="text" data-field="name" value="${escapeHtml(current('skus', s, 'name'))}" aria-label="Name"${disabled()} /></td>
           <td><select data-field="package_format" aria-label="Package"${disabled()}>${options(PACKAGE_FORMATS, current('skus', s, 'package_format'))}</select></td>
           <td><input type="text" data-field="liters_per_unit" value="${escapeHtml(asText(current('skus', s, 'liters_per_unit')))}" inputmode="decimal" aria-label="Litres per SKU" style="max-width:80px;"${disabled()} /></td>
@@ -456,22 +460,24 @@
             <button type="button" class="pk-copy" title="New SKU with the same bill of materials">Copy</button>
             ${page.canDelete && !used ? '<button type="button" class="pk-delete-btn pk-delete">Delete</button>' : ''}</div>` : ''}</td>
         </tr>
-        <tr class="pk-bom-row" data-bom-of="${s.id}"><td colspan="6">${bomBlock(s)}</td></tr>`;
+        <tr class="pk-bom-row" data-bom-of="${s.id}"><td></td><td colspan="6">${bomBlock(s)}</td></tr></tbody>`;
       }).join('');
-      const newRow = page.canEdit ? `
+      const newRow = page.canEdit ? `<tbody>
         <tr class="pk-new">
+          <td></td>
           <td><input type="text" id="pk-new-sku-name" placeholder="New SKU, e.g. 'Box 24x33cl'…" aria-label="New SKU name" /></td>
           <td><select id="pk-new-sku-format" aria-label="Package">${options(PACKAGE_FORMATS, page.formatFilter || 'bottle')}</select></td>
           <td><input type="text" id="pk-new-sku-litres" placeholder="Litres" inputmode="decimal" aria-label="Litres per SKU" style="max-width:80px;" /></td>
           <td colspan="2" class="pk-muted" style="white-space:normal;">Added straight away; then add its materials below it.</td>
           <td><button type="button" id="pk-new-sku-add">Add SKU</button></td>
-        </tr>` : '';
+        </tr></tbody>` : '';
       container.innerHTML = `
         <table class="pk-table">
-          <thead><tr><th class="pk-name-col">Name</th><th style="width:110px;">Package</th><th style="width:90px;">Litres</th>
+          <thead><tr><th style="width:22px;"></th><th class="pk-name-col">Name</th><th style="width:110px;">Package</th><th style="width:90px;">Litres</th>
             <th class="c" style="width:60px;">Active</th><th style="width:110px;">Used</th><th style="width:150px;"></th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="6" class="pk-muted">No SKUs match.</td></tr>'}${newRow}</tbody>
-        </table>`;
+          ${rows || '<tbody><tr><td colspan="7" class="pk-muted">No SKUs match.</td></tr></tbody>'}${newRow}
+        </table>
+        ${canDrag ? '<p class="pk-muted" style="margin-top:6px;">Drag ⋮⋮ to change the order; it is also the order of the SKUs in the Filling report. Then click Save changes.</p>' : ''}`;
       container.querySelectorAll('tr.pk-bom-row').forEach((tr) => { if (open.has(tr.dataset.bomOf)) tr.querySelector('details').open = true; });
 
       container.querySelectorAll('tr[data-id]').forEach((tr) => {
@@ -485,6 +491,7 @@
         tr.querySelector('.pk-bom-add')?.addEventListener('click', () => addBomLine(tr));
       });
       document.getElementById('pk-new-sku-add')?.addEventListener('click', addSku);
+      if (canDrag) makeSortable(container.querySelector('table.pk-table'), { item: 'tbody.pk-sku', idOf: (el) => el.dataset.skuId, kind: 'skus', order: skuOrder, rerender: renderSkus });
     }
 
     async function addSku() {
@@ -543,6 +550,7 @@
     }
 
     const effectiveOrder = (m) => Number(current('materials', m, 'sort_order')) || 0;
+    const skuOrder = (s) => Number(current('skus', s, 'sort_order')) || 0;
 
     function renderMaterials() {
       const container = document.getElementById('pk-material-list');
@@ -593,44 +601,47 @@
         tr.querySelector('.pk-delete')?.addEventListener('click', () => deleteRow('materials', 'packaging_materials', tr.dataset.id, 'material'));
       });
       document.getElementById('pk-new-material-add')?.addEventListener('click', addMaterial);
-      if (canDrag) container.querySelectorAll('tbody[data-category]').forEach(makeSortable);
+      if (canDrag) container.querySelectorAll('tbody[data-category]').forEach((tbody) => makeSortable(tbody,
+        { item: 'tr[data-id]', idOf: (el) => el.dataset.id, kind: 'materials', order: effectiveOrder, rerender: renderMaterials }));
     }
 
-    // Drag a material row by its handle within its category; on drop, the
-    // category's existing sort_order values are handed out again in the new
-    // order, so only the moved rows change (and become unsaved edits).
-    function makeSortable(tbody) {
+    // Drag an item by its handle (td.pk-drag) within `box`: a material row
+    // within its category, or an SKU block (its row + bill of materials)
+    // within the SKU table. On drop, the moved items' existing sort_order
+    // values are handed out again in the new order, so only the moved items
+    // change (and become unsaved edits, saved with the save bar).
+    function makeSortable(box, { item, idOf, kind, order, rerender }) {
       let dragged = null;
-      tbody.addEventListener('dragstart', (e) => {
+      box.addEventListener('dragstart', (e) => {
         const handle = e.target.closest('td.pk-drag');
         if (!handle) { e.preventDefault(); return; }
-        dragged = handle.closest('tr');
+        dragged = handle.closest(item);
         dragged.classList.add('pk-dragging');
         e.dataTransfer.effectAllowed = 'move';
-        try { e.dataTransfer.setData('text/plain', dragged.dataset.id); } catch (err) { /* Firefox needs setData */ }
-        try { e.dataTransfer.setDragImage(dragged, 10, 10); } catch (err) { /* not critical */ }
+        try { e.dataTransfer.setData('text/plain', idOf(dragged)); } catch (err) { /* Firefox needs setData */ }
+        try { e.dataTransfer.setDragImage(dragged.querySelector('tr') || dragged, 10, 10); } catch (err) { /* not critical */ }
       });
-      tbody.addEventListener('dragover', (e) => {
+      box.addEventListener('dragover', (e) => {
         if (!dragged) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
-        const over = e.target.closest('tr[data-id]');
-        if (!over || over === dragged || !tbody.contains(over)) return;
+        const over = e.target.closest(item);
+        if (!over || over === dragged || !box.contains(over) || over.parentNode !== dragged.parentNode) return;
         const rect = over.getBoundingClientRect();
-        tbody.insertBefore(dragged, (e.clientY - rect.top) / rect.height > 0.5 ? over.nextSibling : over);
+        over.parentNode.insertBefore(dragged, (e.clientY - rect.top) / rect.height > 0.5 ? over.nextSibling : over);
       });
-      tbody.addEventListener('drop', (e) => e.preventDefault());
-      tbody.addEventListener('dragend', () => {
+      box.addEventListener('drop', (e) => e.preventDefault());
+      box.addEventListener('dragend', () => {
         if (!dragged) return;
         dragged.classList.remove('pk-dragging');
         dragged = null;
-        const ids = [...tbody.querySelectorAll('tr[data-id]')].map((tr) => Number(tr.dataset.id));
-        const rows = ids.map((id) => page.materials.find((m) => m.id === id));
-        const slots = rows.map(effectiveOrder).sort((a, b) => a - b);
+        const ids = [...box.querySelectorAll(item)].map((el) => Number(idOf(el)));
+        const rows = ids.map((id) => ROWS[kind]().find((r) => r.id === id));
+        const slots = rows.map(order).sort((a, b) => a - b);
         // Equal sort_order values would not keep the new order: spread them.
         for (let i = 1; i < slots.length; i++) if (slots[i] <= slots[i - 1]) slots[i] = slots[i - 1] + 1;
-        rows.forEach((m, i) => setPending('materials', m.id, 'sort_order', slots[i]));
-        renderMaterials();
+        rows.forEach((r, i) => setPending(kind, r.id, 'sort_order', slots[i]));
+        rerender();
         updateSaveBar();
       });
     }
