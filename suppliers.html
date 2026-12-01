@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Suppliers & brewers</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <style>
+    /* ------------------------------------------------------------------
+       Suppliers & brewers (Databases): the companies Jopen buys from
+       (suppliers) and brews with (breweries), with their contact people
+       (contacts). Rights: module 'suppliers' (contacts are people data).
+       ------------------------------------------------------------------ */
+    :root { --hop-dark: #33473a; --line: #e4e1d8; --paper: #f6f4ee; }
+    main.sp-main { max-width: 1400px; margin: 0 auto; padding: 24px; }
+    .sp-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 16px 0; }
+    .sp-toolbar input[type="search"] { flex: 1; min-width: 200px; max-width: 360px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 0.95em; }
+    .sp-toolbar label { font-size: 0.9em; color: #444; display: flex; align-items: center; gap: 6px; }
+    .sp-spacer { flex: 1; }
+    .sp-tabs { display: inline-flex; border: 1px solid #bbb; border-radius: 6px; overflow: hidden; }
+    .sp-tabs button { border: none; background: #fff; padding: 7px 14px; cursor: pointer; font-size: 0.92em; }
+    .sp-tabs button + button { border-left: 1px solid #bbb; }
+    .sp-tabs button[aria-pressed="true"] { background: var(--hop-dark); color: #fff; font-weight: 600; }
+    .sp-btn { padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 0.95em; border: 1px solid #bbb; background: #fff; }
+    .sp-btn-primary { background: var(--hop-dark); border-color: var(--hop-dark); color: #fff; font-weight: 600; }
+    .sp-btn-small { padding: 3px 10px; font-size: 0.85em; }
+    .sp-btn-danger { border-color: #a33f2c; color: #a33f2c; }
+
+    .sp-wrap { background: #fff; border: 1px solid #ddd; border-radius: 8px; overflow-x: auto; }
+    table.sp-list { width: 100%; border-collapse: collapse; }
+    table.sp-list th, table.sp-list td { padding: 8px 10px; border-bottom: 1px solid #eee; text-align: left; font-size: 0.9em; vertical-align: middle; }
+    table.sp-list th { font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.04em; color: #666; background: #fff; }
+    table.sp-list tr.sp-row { cursor: pointer; }
+    table.sp-list tr.sp-row:hover td { background: #faf9f5; }
+    table.sp-list tr.sp-row.inactive td { color: #999; }
+    table.sp-list td.sp-company { font-weight: 600; white-space: nowrap; }
+    table.sp-list td.n, table.sp-list th.n { text-align: right; white-space: nowrap; color: #555; }
+    .sp-more { font-size: 0.8em; color: #666; background: var(--paper); border-radius: 10px; padding: 1px 7px; margin-left: 6px; }
+    .sp-pill { font-size: 0.72em; font-weight: 700; padding: 1px 7px; border-radius: 10px; background: #ece8dc; color: #6b6355; margin-left: 6px; text-transform: uppercase; }
+    tr.sp-detail > td { background: var(--paper); padding: 10px 14px 14px 30px; }
+    table.sp-contacts { border-collapse: collapse; font-size: 0.92em; margin-bottom: 8px; }
+    table.sp-contacts td { padding: 4px 14px 4px 0; border-bottom: 1px solid var(--line); }
+    .sp-detail-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .sp-muted { color: #777; font-size: 0.88em; }
+    .sp-empty { color: #666; padding: 30px 16px; }
+    .sp-no-access { padding: 40px 0; color: #555; }
+
+    /* Add / edit dialog */
+    .sp-overlay { position: fixed; inset: 0; background: rgba(28,43,38,.35); display: flex; align-items: flex-start; justify-content: center; z-index: 100; overflow-y: auto; padding: 40px 16px; }
+    .sp-dialog { background: #fff; border-radius: 10px; padding: 20px 22px; width: 100%; max-width: 860px; box-shadow: 0 12px 40px rgba(0,0,0,.2); }
+    .sp-dialog h2 { margin: 0 0 14px; font-size: 1.15em; }
+    .sp-dialog h3 { font-size: 0.95em; margin: 18px 0 6px; }
+    .sp-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; align-items: end; }
+    .sp-form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.82em; color: #555; }
+    .sp-form-grid label.sp-check { flex-direction: row; align-items: center; gap: 6px; font-size: 0.9em; padding-bottom: 6px; }
+    .sp-dialog input[type="text"], .sp-dialog input[type="email"], .sp-dialog input[type="tel"] { padding: 6px 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 0.95em; width: 100%; box-sizing: border-box; font-family: inherit; }
+    table.sp-edit-contacts { width: 100%; border-collapse: collapse; }
+    table.sp-edit-contacts th { font-size: 0.75em; text-transform: uppercase; color: #666; text-align: left; padding: 4px; }
+    table.sp-edit-contacts td { padding: 3px 4px; }
+    .sp-dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    .sp-dialog .sp-msg { color: #b3261e; font-size: 0.9em; min-height: 1.2em; margin-top: 8px; }
+
+    @media (max-width: 699px) {
+      main.sp-main { padding: 16px; }
+      table.sp-list .sp-hide-narrow { display: none; }
+      tr.sp-detail > td { padding-left: 14px; }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="jopen-nav"></div>
+
+  <main class="jopen-pagina sp-main">
+    <h1>Suppliers & brewers</h1>
+    <p class="jopen-subtitel">The companies we buy from and brew with, and who to contact there. Click a row for all contacts and where the company is used.</p>
+
+    <div id="sp-no-access" class="sp-no-access" style="display:none;">You do not have access to Suppliers & brewers. Ask an admin for view rights on "Suppliers & brewers".</div>
+
+    <div id="sp-content" style="display:none;">
+      <div class="sp-toolbar">
+        <div class="sp-tabs" role="group" aria-label="List">
+          <button type="button" data-tab="suppliers" aria-pressed="true">Suppliers</button>
+          <button type="button" data-tab="breweries" aria-pressed="false">Brewers</button>
+        </div>
+        <input type="search" id="sp-search" placeholder="Search company, product or contact…" aria-label="Search" />
+        <label><input type="checkbox" id="sp-show-inactive" /> Show inactive</label>
+        <span class="sp-spacer"></span>
+        <button type="button" class="sp-btn sp-btn-primary" id="sp-add" style="display:none;">+ Add supplier</button>
+      </div>
+      <div id="sp-list"><p class="jopen-subtitel">Loading…</p></div>
+      <p id="sp-message" class="jopen-form-melding"></p>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="nav.js"></script>
+  <script>
+    const page = {
+      canEdit: false, canDelete: false, tab: 'suppliers',
+      suppliers: [], breweries: [], contacts: [], open: new Set(),
+    };
+    const TABS = {
+      suppliers: { table: 'suppliers', fk: 'supplier_id', one: 'supplier', add: '+ Add supplier' },
+      breweries: { table: 'breweries', fk: 'brewery_id', one: 'brewer', add: '+ Add brewer' },
+    };
+    const byName = (a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const telHref = (phone) => 'tel:' + String(phone).replace(/\(0\)/g, '').replace(/[^\d+]/g, '');
+    const companies = () => page[page.tab];
+    const contactsOf = (c) => page.contacts.filter((x) => x[TABS[page.tab].fk] === c.id).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+
+    function showMessage(text, kind) {
+      const el = document.getElementById('sp-message');
+      el.textContent = text;
+      el.className = 'jopen-form-melding' + (kind ? ' ' + kind : '');
+    }
+
+    // ----------------------------------------------------------------
+    // Loading: companies, contacts and where each company is used
+    // ----------------------------------------------------------------
+    async function loadAll() {
+      const [suppliers, breweries, contacts, ingredients, lots, contracts, recipes] = await Promise.all([
+        supabaseClient.from('suppliers').select('id, name, product, is_active').order('name'),
+        supabaseClient.from('breweries').select('id, name, sort_order, is_active').order('sort_order').order('name'),
+        supabaseClient.from('contacts').select('id, supplier_id, brewery_id, name, email, phone, sort_order').order('sort_order').order('id'),
+        fetchAllRows(supabaseClient.from('ingredients').select('id, supplier, supplier_2, supplier_3, version_status').order('id')),
+        fetchAllRows(supabaseClient.from('lots').select('id, supplier').order('id')),
+        supabaseClient.from('contracts').select('id, supplier'),
+        fetchAllRows(supabaseClient.from('recipes').select('id, brewery_id').order('id')),
+      ]);
+      const failed = [suppliers, breweries, contacts, ingredients, lots, contracts, recipes].find((r) => r.error);
+      if (failed) {
+        document.getElementById('sp-list').innerHTML = `<p class="jopen-form-melding fout">Could not load: ${escapeHtml(failed.error.message)}</p>`;
+        return;
+      }
+      // Use counts: current ingredients, book-ins, contracts; any ingredient
+      // row (also an old version) blocks a delete, like the foreign keys do.
+      const counter = () => new Map();
+      const add = (m, k) => { if (k !== null && k !== undefined) m.set(k, (m.get(k) || 0) + 1); };
+      const current = counter(), anyVersion = counter(), lotUse = counter(), contractUse = counter(), recipeUse = counter();
+      ingredients.data.forEach((i) => [...new Set([i.supplier, i.supplier_2, i.supplier_3])].forEach((s) => {
+        add(anyVersion, s);
+        if (i.version_status === 'current') add(current, s);
+      }));
+      lots.data.forEach((l) => add(lotUse, l.supplier));
+      (contracts.data || []).forEach((c) => add(contractUse, c.supplier));
+      recipes.data.forEach((r) => add(recipeUse, r.brewery_id));
+      page.suppliers = (suppliers.data || []).map((s) => {
+        const u = { ingredients: current.get(s.name) || 0, bookIns: lotUse.get(s.name) || 0, contracts: contractUse.get(s.name) || 0 };
+        return { ...s, uses: u, inUse: (anyVersion.get(s.name) || 0) + u.bookIns + u.contracts > 0 };
+      });
+      page.breweries = (breweries.data || []).map((b) => ({ ...b, uses: { recipes: recipeUse.get(b.id) || 0 }, inUse: (recipeUse.get(b.id) || 0) > 0 }));
+      page.contacts = contacts.data || [];
+      render();
+    }
+
+    // ----------------------------------------------------------------
+    // List
+    // ----------------------------------------------------------------
+    function usedText(c) {
+      if (page.tab === 'breweries') return plural(c.uses.recipes, 'recipe');
+      return [plural(c.uses.contracts, 'contract'), plural(c.uses.ingredients, 'ingredient'), plural(c.uses.bookIns, 'book-in')].join(' · ');
+    }
+
+    function matches(c, q) {
+      if (!q) return true;
+      const hay = [c.name, c.product, ...contactsOf(c).flatMap((x) => [x.name, x.email, x.phone])].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    }
+
+    function render() {
+      document.querySelectorAll('.sp-tabs button').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b.dataset.tab === page.tab));
+        const n = page[b.dataset.tab].filter((c) => c.is_active).length;
+        b.textContent = `${b.dataset.tab === 'suppliers' ? 'Suppliers' : 'Brewers'} (${n})`;
+      });
+      document.getElementById('sp-add').textContent = TABS[page.tab].add;
+      const q = document.getElementById('sp-search').value.trim().toLowerCase();
+      const showInactive = document.getElementById('sp-show-inactive').checked;
+      const suppliersTab = page.tab === 'suppliers';
+      const list = companies().filter((c) => (showInactive || c.is_active) && matches(c, q))
+        .sort(suppliersTab ? byName : (a, b) => (a.sort_order || 0) - (b.sort_order || 0) || byName(a, b));
+      const el = document.getElementById('sp-list');
+      const cols = suppliersTab ? 7 : 6;
+      const rows = list.map((c) => {
+        const contacts = contactsOf(c);
+        const main = contacts[0];
+        const open = page.open.has(`${page.tab}:${c.id}`);
+        return `<tr class="sp-row${c.is_active ? '' : ' inactive'}" data-id="${c.id}" aria-expanded="${open}">
+            <td class="sp-company">${open ? '▾' : '▸'} ${escapeHtml(c.name)}${c.is_active ? '' : '<span class="sp-pill">inactive</span>'}</td>
+            ${suppliersTab ? `<td class="sp-hide-narrow">${escapeHtml(c.product || '')}</td>` : ''}
+            <td>${main ? escapeHtml(main.name) : '<span class="sp-muted">—</span>'}${contacts.length > 1 ? `<span class="sp-more" title="${contacts.length - 1} more contact${contacts.length > 2 ? 's' : ''}">+${contacts.length - 1}</span>` : ''}</td>
+            <td class="sp-hide-narrow">${main && main.email ? `<a href="mailto:${escapeHtml(main.email)}">${escapeHtml(main.email)}</a>` : ''}</td>
+            <td class="sp-hide-narrow" style="white-space:nowrap;">${main && main.phone ? `<a href="${escapeHtml(telHref(main.phone))}">${escapeHtml(main.phone)}</a>` : ''}</td>
+            <td class="n sp-hide-narrow">${escapeHtml(usedText(c))}</td>
+          </tr>${open ? detailRow(c, contacts, cols) : ''}`;
+      }).join('');
+      el.innerHTML = list.length ? `<div class="sp-wrap"><table class="sp-list">
+          <thead><tr><th>${suppliersTab ? 'Supplier' : 'Brewery'}</th>${suppliersTab ? '<th class="sp-hide-narrow">Product</th>' : ''}<th>Main contact</th><th class="sp-hide-narrow">Email</th><th class="sp-hide-narrow">Phone</th><th class="n sp-hide-narrow">Used</th></tr></thead>
+          <tbody>${rows}</tbody></table></div>`
+        : `<div class="sp-wrap"><div class="sp-empty">${companies().length ? 'Nothing matches.' : 'None yet.'}</div></div>`;
+      el.querySelectorAll('tr.sp-row').forEach((tr) => tr.addEventListener('click', (e) => {
+        if (e.target.closest('a')) return; // a mail / phone link, not a toggle
+        const key = `${page.tab}:${tr.dataset.id}`;
+        if (page.open.has(key)) page.open.delete(key); else page.open.add(key);
+        render();
+      }));
+      el.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openDialog(companies().find((c) => c.id === Number(b.dataset.edit)))));
+      el.querySelectorAll('[data-delete]').forEach((b) => b.addEventListener('click', () => deleteCompany(companies().find((c) => c.id === Number(b.dataset.delete)))));
+    }
+
+    function detailRow(c, contacts, cols) {
+      const people = contacts.length ? `<table class="sp-contacts"><tbody>${contacts.map((x, i) => `<tr>
+          <td><b>${escapeHtml(x.name)}</b>${i === 0 ? ' <span class="sp-muted">main</span>' : ''}</td>
+          <td>${x.email ? `<a href="mailto:${escapeHtml(x.email)}">${escapeHtml(x.email)}</a>` : '<span class="sp-muted">no email</span>'}</td>
+          <td style="white-space:nowrap;">${x.phone ? `<a href="${escapeHtml(telHref(x.phone))}">${escapeHtml(x.phone)}</a>` : '<span class="sp-muted">no phone</span>'}</td></tr>`).join('')}</tbody></table>`
+        : '<p class="sp-muted" style="margin:0 0 8px;">No contacts yet.</p>';
+      return `<tr class="sp-detail"><td colspan="${cols}">
+        ${page.tab === 'suppliers' && c.product ? `<div class="sp-muted" style="margin-bottom:6px;">Product: ${escapeHtml(c.product)}</div>` : ''}
+        ${people}
+        <div class="sp-detail-foot">
+          <span class="sp-muted">Used in: ${escapeHtml(usedText(c))}</span>
+          ${page.canEdit ? `<button type="button" class="sp-btn sp-btn-small" data-edit="${c.id}">Edit</button>` : ''}
+          ${page.canDelete && !c.inUse ? `<button type="button" class="sp-btn sp-btn-small sp-btn-danger" data-delete="${c.id}">Delete</button>` : ''}
+        </div></td></tr>`;
+    }
+
+    // ----------------------------------------------------------------
+    // Add / edit: the company and its contacts in one dialog
+    // ----------------------------------------------------------------
+    function contactRow(x) {
+      return `<tr data-contact-id="${x.id || ''}">
+        <td><input type="text" class="sp-c-name" value="${escapeHtml(x.name || '')}" aria-label="Name" placeholder="Name or e.g. Sales" /></td>
+        <td><input type="email" class="sp-c-email" value="${escapeHtml(x.email || '')}" aria-label="Email" /></td>
+        <td style="width:190px;"><input type="tel" class="sp-c-phone" value="${escapeHtml(x.phone || '')}" aria-label="Phone" /></td>
+        <td style="width:84px; white-space:nowrap;">
+          <button type="button" class="sp-btn sp-btn-small sp-c-up" aria-label="Move up" title="Move up (the first is the main contact)">↑</button>
+          <button type="button" class="sp-btn sp-btn-small sp-c-remove" aria-label="Remove contact">×</button></td>
+      </tr>`;
+    }
+
+    function openDialog(company) {
+      const t = TABS[page.tab];
+      const editing = !!company;
+      const c = company || { name: '', product: '', is_active: true, sort_order: Math.max(0, ...page.breweries.map((b) => b.sort_order || 0)) + 1 };
+      const contacts = editing ? contactsOf(c) : [];
+      const overlay = document.createElement('div');
+      overlay.className = 'sp-overlay';
+      overlay.innerHTML = `<div class="sp-dialog" role="dialog" aria-modal="true" aria-labelledby="sp-dialog-title">
+        <h2 id="sp-dialog-title">${editing ? `Edit ${escapeHtml(c.name)}` : `Add ${t.one}`}</h2>
+        <div class="sp-form-grid">
+          <label>Name *<input type="text" id="sp-f-name" value="${escapeHtml(c.name)}" /></label>
+          ${page.tab === 'suppliers'
+            ? `<label>Product<input type="text" id="sp-f-product" value="${escapeHtml(c.product || '')}" placeholder="e.g. Hops, Malt" /></label>`
+            : `<label>Order in lists<input type="text" id="sp-f-order" inputmode="numeric" value="${c.sort_order ?? ''}" /></label>`}
+          <label class="sp-check"><input type="checkbox" id="sp-f-active"${c.is_active ? ' checked' : ''} /> Active</label>
+        </div>
+        <h3>Contacts <span class="sp-muted" style="font-weight:400;">· the first one is the main contact</span></h3>
+        <table class="sp-edit-contacts">
+          <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th></th></tr></thead>
+          <tbody id="sp-f-contacts">${contacts.map(contactRow).join('')}</tbody>
+        </table>
+        <button type="button" class="sp-btn sp-btn-small" id="sp-f-add-contact" style="margin-top:6px;">+ Contact</button>
+        <div class="sp-msg" id="sp-f-msg"></div>
+        <div class="sp-dialog-buttons">
+          <button type="button" class="sp-btn" id="sp-f-cancel">Cancel</button>
+          <button type="button" class="sp-btn sp-btn-primary" id="sp-f-save">${editing ? 'Save' : `Add ${t.one}`}</button>
+        </div>
+      </div>`;
+      const $ = (sel) => overlay.querySelector(sel);
+      const body = $('#sp-f-contacts');
+      const wire = (tr) => {
+        tr.querySelector('.sp-c-remove').addEventListener('click', () => tr.remove());
+        tr.querySelector('.sp-c-up').addEventListener('click', () => { if (tr.previousElementSibling) body.insertBefore(tr, tr.previousElementSibling); });
+      };
+      body.querySelectorAll('tr').forEach(wire);
+      $('#sp-f-add-contact').addEventListener('click', () => {
+        body.insertAdjacentHTML('beforeend', contactRow({}));
+        wire(body.lastElementChild);
+        body.lastElementChild.querySelector('.sp-c-name').focus();
+      });
+      const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+      const onKey = (e) => { if (e.key === 'Escape') close(); };
+      $('#sp-f-cancel').addEventListener('click', close);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+      $('#sp-f-save').addEventListener('click', () => saveDialog(overlay, editing ? c : null, close));
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(overlay);
+      $('#sp-f-name').focus();
+    }
+
+    async function saveDialog(overlay, existing, close) {
+      const t = TABS[page.tab];
+      const $ = (sel) => overlay.querySelector(sel);
+      const msg = (text) => { $('#sp-f-msg').textContent = text; };
+      const head = { name: $('#sp-f-name').value.trim(), is_active: $('#sp-f-active').checked };
+      if (!head.name) return msg('Fill in the name.');
+      if (page.tab === 'suppliers') head.product = $('#sp-f-product').value.trim() || null;
+      else {
+        const order = Number($('#sp-f-order').value.trim());
+        if (!Number.isInteger(order)) return msg('Order must be a whole number.');
+        head.sort_order = order;
+      }
+      const rows = [...overlay.querySelectorAll('#sp-f-contacts tr')].map((tr, i) => ({
+        id: Number(tr.dataset.contactId) || null,
+        name: tr.querySelector('.sp-c-name').value.trim(),
+        email: tr.querySelector('.sp-c-email').value.trim() || null,
+        phone: tr.querySelector('.sp-c-phone').value.trim() || null,
+        sort_order: i,
+      })).filter((r) => r.id || r.name || r.email || r.phone); // an untouched new row is ignored
+      if (rows.some((r) => !r.name)) return msg('Every contact needs a name (e.g. "Sales" for a general address).');
+      if (rows.some((r) => r.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email))) return msg('An email address is not valid.');
+      // A supplier name is referenced by ingredients, book-ins and contracts
+      // (ON UPDATE CASCADE): a rename applies there too.
+      if (existing && page.tab === 'suppliers' && head.name !== existing.name && existing.inUse
+        && !confirm(`Rename "${existing.name}" to "${head.name}"? It changes on ${usedText(existing)} as well.`)) return;
+
+      $('#sp-f-save').disabled = true;
+      msg('Saving…');
+      const fail = (error) => {
+        $('#sp-f-save').disabled = false;
+        msg(error.code === '23505' ? `"${head.name}" already exists.` : 'Save failed: ' + error.message);
+      };
+      let id = existing ? existing.id : null;
+      if (existing) {
+        const { error } = await supabaseClient.from(t.table).update(head).eq('id', id);
+        if (error) return fail(error);
+      } else {
+        const { data, error } = await supabaseClient.from(t.table).insert(head).select('id').single();
+        if (error) return fail(error);
+        id = data.id;
+      }
+      const before = existing ? contactsOf(existing) : [];
+      for (const gone of before.filter((b) => !rows.some((r) => r.id === b.id))) {
+        const { error } = await supabaseClient.from('contacts').delete().eq('id', gone.id);
+        if (error) return fail(error);
+      }
+      for (const r of rows) {
+        const values = { name: r.name, email: r.email, phone: r.phone, sort_order: r.sort_order };
+        const { error } = r.id
+          ? await supabaseClient.from('contacts').update(values).eq('id', r.id)
+          : await supabaseClient.from('contacts').insert({ ...values, [t.fk]: id });
+        if (error) return fail(error);
+      }
+      close();
+      page.open.add(`${page.tab}:${id}`);
+      showMessage(existing ? `Saved ${head.name}.` : `Added ${head.name}.`, 'ok');
+      await loadAll();
+    }
+
+    async function deleteCompany(c) {
+      if (!confirm(`Delete ${c.name} and its contacts? This cannot be undone.`)) return;
+      const { error } = await supabaseClient.from(TABS[page.tab].table).delete().eq('id', c.id);
+      if (error) return showMessage(error.code === '23503' ? `Could not delete ${c.name}: it is in use. Make it inactive instead.` : 'Delete failed: ' + error.message, 'fout');
+      showMessage(`Deleted ${c.name}.`, 'ok');
+      await loadAll();
+    }
+
+    // ----------------------------------------------------------------
+    // Start. suppliers.html#brewers opens the Brewers tab.
+    // ----------------------------------------------------------------
+    async function initSuppliersPage() {
+      const user = await getCurrentUser();
+      if (!user) return; // nav.js redirects to login
+      if (!(await magBekijkenModule('suppliers'))) {
+        document.getElementById('sp-no-access').style.display = 'block';
+        return;
+      }
+      page.canEdit = await magBewerkenModule('suppliers');
+      page.canDelete = await magVerwijderenModule('suppliers');
+      if (location.hash === '#brewers') page.tab = 'breweries';
+      document.getElementById('sp-content').style.display = 'block';
+      const add = document.getElementById('sp-add');
+      if (page.canEdit) {
+        add.style.display = '';
+        add.addEventListener('click', () => openDialog(null));
+      }
+      document.querySelectorAll('.sp-tabs button').forEach((b) => b.addEventListener('click', () => {
+        page.tab = b.dataset.tab;
+        history.replaceState(null, '', page.tab === 'breweries' ? '#brewers' : location.pathname);
+        render();
+      }));
+      document.getElementById('sp-search').addEventListener('input', render);
+      document.getElementById('sp-show-inactive').addEventListener('change', render);
+      await loadAll();
+    }
+
+    document.addEventListener('DOMContentLoaded', initSuppliersPage);
+  </script>
+</body>
+</html>
