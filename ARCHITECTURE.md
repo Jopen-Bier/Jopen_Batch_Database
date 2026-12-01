@@ -43,6 +43,7 @@ jopen-utils.js             shared generic helpers (escapeHtml, fetchAllRows, …
 db-legacy-names.js         translation layer for not-yet-translated pages (generated; §6a)
 waterzouten.js             water-salts calculation (shared module, has a test)
 brew-calculations.js       hop utilization, EBU, malt color (shared module, has a test)
+product-sheets.js          product-sheet validity light; the oldest active product sheet decides (ingredients + QA overview, has a test)
 recipe-values.js           recipe value lists (codes -> labels, colours, report text; has a test)
 report-comments.js         recipe comments -> Brew Sheet comment rows of the Excel batch report (has a test)
 pallet-labels.js           printable pallet labels from the Filling page (has a test)

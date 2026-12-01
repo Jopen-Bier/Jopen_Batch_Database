@@ -168,6 +168,7 @@
 <script src="config.js"></script>
 <script src="jopen-utils.js"></script>
 <script src="nav.js"></script>
+<script src="product-sheets.js"></script>
 <script>
 // ============================================================================
 // analytics.html — dashboards per afdeling.
@@ -214,25 +215,16 @@ let geselecteerdeStatussen = new Set(ST_ING_STATUSSEN.filter(s => s.standaard).m
 const gekozenSegment = { productsheets: null, allergenen: null };
 
 // ---------------------------------------------------------------------------
-// Product sheet-regels: 1-op-1 gelijk aan ingredienten.html, zodat het
-// dashboard en het stoplicht op de ingrediëntkaart nooit iets anders zeggen.
+// Product sheet rules: product-sheets.js, shared with ingredienten.html so
+// the dashboard and the light on the ingredient card never disagree. The
+// oldest active product sheet of an ingredient decides (Jaap, 01-12).
 // ---------------------------------------------------------------------------
 function productSheetVervaldatum(revisiedatum) {
-  const d = new Date(revisiedatum);
-  d.setFullYear(d.getFullYear() + 3);
-  return d;
+  return productSheetExpiryDate(revisiedatum);
 }
-function productSheetWaarschuwingsdatum(revisiedatum) {
-  const d = productSheetVervaldatum(revisiedatum);
-  d.setMonth(d.getMonth() - 3);
-  return d;
-}
+// 'groen' | 'oranje' | 'rood' | 'leeg' (no active product sheet).
 function productSheetDotStatus(revisiedatum) {
-  if (!revisiedatum) return 'leeg';
-  const nu = new Date();
-  if (nu >= productSheetVervaldatum(revisiedatum)) return 'rood';
-  if (nu >= productSheetWaarschuwingsdatum(revisiedatum)) return 'oranje';
-  return 'groen';
+  return { green: 'groen', orange: 'oranje', red: 'rood' }[productSheetLight(revisiedatum)] || 'leeg';
 }
 
 // null = niet beoordeeld, [] = bewust geen allergenen, [..] = bevat allergenen.
@@ -275,15 +267,11 @@ async function laadData() {
   if (ingRes.error) throw ingRes.error;
   if (docRes.error) throw docRes.error;
 
-  // Nieuwste actieve product sheet per ingrediënt.
-  const nieuwste = {};
-  (docRes.data || []).forEach(d => {
-    if (d.ingredient_id == null || !d.revisiedatum) return;
-    if (!nieuwste[d.ingredient_id] || d.revisiedatum > nieuwste[d.ingredient_id]) nieuwste[d.ingredient_id] = d.revisiedatum;
-  });
+  // Oldest active product sheet per ingredient decides (product-sheets.js).
+  const oudste = oldestRevisionDatePerIngredient(docRes.data, 'revisiedatum');
 
   alleIngredienten = (ingRes.data || []).map(i => {
-    const rd = nieuwste[i.id] || null;
+    const rd = oudste[i.id] || null;
     return {
       ...i,
       categorieNaam: i.ingredient_categories?.name || i.categorie || '',
