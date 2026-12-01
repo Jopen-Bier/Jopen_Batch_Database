@@ -346,6 +346,7 @@
     padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; font-family: var(--serif);
     font-size: 13px; background: #fff;
   }
+  .ing-doc-status-welke { color: #777; font-size: 0.92em; }
   .ing-doc-type-pill, .ing-doc-status-pill {
     font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em;
     padding: 2px 7px; border-radius: 20px; display: inline-block; margin-right: 6px;
@@ -510,6 +511,7 @@
 <script src="jopen-utils.js"></script>
 <script src="db-legacy-names.js"></script>
 <script src="nav.js"></script>
+<script src="product-sheets.js"></script>
 <script>
 let alleIngredienten = [];
 let alleCategorieen = [];
@@ -700,44 +702,31 @@ function statusLabel(status) {
   return labels[status] || status || 'Unknown';
 }
 
-// -- Product sheet-stoplicht: geldig tot revisiedatum + 3 jaar. --
+// -- Product sheet-stoplicht: rules in product-sheets.js (shared with the
+// QA overview): valid 3 years from the revision date, orange 3 months
+// before; the OLDEST active product sheet decides (Jaap, 01-12). --
 function productSheetTypeId() {
   return alleDocumenttypen.find(t => t.code === 'product_sheet')?.id;
 }
 
 function productSheetVervaldatum(revisiedatum) {
-  const d = new Date(revisiedatum);
-  d.setFullYear(d.getFullYear() + 3);
-  return d;
+  return productSheetExpiryDate(revisiedatum);
 }
 
-// Waarschuwingsgrens: 3 maanden vóór de vervaldatum wordt het bolletje oranje.
-function productSheetWaarschuwingsdatum(revisiedatum) {
-  const d = productSheetVervaldatum(revisiedatum);
-  d.setMonth(d.getMonth() - 3);
-  return d;
-}
-
-// Geeft 'groen' | 'oranje' | 'rood' | null (geen datum) terug voor één document.
+// 'groen' | 'oranje' | 'rood' (the CSS classes of the dot) | null (no date).
 function productSheetDotStatus(revisiedatum) {
-  if (!revisiedatum) return null;
-  const nu = new Date();
-  if (nu >= productSheetVervaldatum(revisiedatum)) return 'rood';
-  if (nu >= productSheetWaarschuwingsdatum(revisiedatum)) return 'oranje';
-  return 'groen';
+  return { green: 'groen', orange: 'oranje', red: 'rood' }[productSheetLight(revisiedatum)] || null;
 }
 
-// Bepaalt de status voor een lijst documenten van één ingrediënt: kijkt
-// alleen naar actieve product sheets, neemt bij meerdere de nieuwste
-// revisiedatum. Retourneert { status: 'groen'|'oranje'|'rood'|null, revisiedatum }.
+// Status of one ingredient's documents: the oldest active product sheet
+// decides (several documents together form the product sheet; the first to
+// expire counts). Returns { status, revisiedatum, bestandsnaam, aantal }.
 function actieveProductSheetStatus(documenten) {
   const psTypeId = productSheetTypeId();
-  const actieveSheets = (documenten || [])
-    .filter(d => String(d.document_type_id) === String(psTypeId) && d.status === 'active')
-    .sort((a, b) => (b.revisiedatum || '').localeCompare(a.revisiedatum || ''));
-  if (actieveSheets.length === 0) return { status: null, revisiedatum: null };
-  const nieuwste = actieveSheets[0];
-  return { status: productSheetDotStatus(nieuwste.revisiedatum), revisiedatum: nieuwste.revisiedatum };
+  const doc = governingProductSheet(documenten, psTypeId, 'revisiedatum');
+  if (!doc) return { status: null, revisiedatum: null, bestandsnaam: null, aantal: 0 };
+  const aantal = (documenten || []).filter(d => String(d.document_type_id) === String(psTypeId) && d.status === 'active').length;
+  return { status: productSheetDotStatus(doc.revisiedatum), revisiedatum: doc.revisiedatum, bestandsnaam: doc.bestandsnaam, aantal };
 }
 
 function productSheetDotTitel(status) {
@@ -887,13 +876,10 @@ async function laadIngredienten() {
 
   // Nieuwste actieve product sheet-revisiedatum per ingrediënt, voor het
   // stoplicht in de "Product Sheet"-kolom.
-  const productSheetDatumPerIngredient = {};
+  // Oldest active product sheet per ingredient decides the light (product-sheets.js).
+  let productSheetDatumPerIngredient = {};
   if (!productSheetResult.error) {
-    (productSheetResult.data || []).forEach(rij => {
-      if (rij.ingredient_id == null || !rij.revisiedatum) return;
-      const huidig = productSheetDatumPerIngredient[rij.ingredient_id];
-      if (!huidig || rij.revisiedatum > huidig) productSheetDatumPerIngredient[rij.ingredient_id] = rij.revisiedatum;
-    });
+    productSheetDatumPerIngredient = oldestRevisionDatePerIngredient(productSheetResult.data, 'revisiedatum');
   } else {
     console.error('Could not load ingredient product sheet status:', productSheetResult.error);
   }
@@ -1230,11 +1216,11 @@ function vulDocumentTypeSelecten() {
 }
 
 // Traffic light-samenvatting bovenaan het Documents-blok: groen/rood/geen
-// bolletje op basis van de nieuwste actieve product sheet.
+// bolletje op basis van de oudste actieve product sheet (expires first).
 function renderDocumentStatusSamenvatting() {
   const houder = document.getElementById('ing-doc-status-samenvatting');
   if (!houder) return;
-  const { status, revisiedatum } = actieveProductSheetStatus(documentenVoorHuidigIngredient);
+  const { status, revisiedatum, bestandsnaam, aantal } = actieveProductSheetStatus(documentenVoorHuidigIngredient);
   if (!status) {
     houder.innerHTML = `<span>No active product sheet uploaded.</span>`;
     return;
@@ -1245,7 +1231,9 @@ function renderDocumentStatusSamenvatting() {
     : status === 'oranje'
       ? `Product sheet expires soon — valid until ${vervaldatum}`
       : `Product sheet valid until ${vervaldatum}`;
-  houder.innerHTML = `<span class="ps-dot ${status}"></span><span>${tekst}</span>`;
+  // Several active product sheets: name the one that expires first (it decides).
+  const welke = aantal > 1 ? ` <span class="ing-doc-status-welke">(${escapeHtml(bestandsnaam || '')} expires first)</span>` : '';
+  houder.innerHTML = `<span class="ps-dot ${status}"></span><span>${tekst}${welke}</span>`;
 }
 
 function gefilterdeDocumenten() {
@@ -1331,24 +1319,10 @@ async function documentArchiveerOfHerstel(doc, nieuweStatus) {
   await laadIngredientDocumenten(doc.ingredient_id);
 }
 
-// Zet oudere actieve product sheets van hetzelfde ingrediënt op Archived
-// zodra een strikt nieuwere actieve product sheet is geüpload/bewerkt --
-// alleen voor het documenttype product_sheet; CoA's en gelijke/oudere
-// revisiedatums blijven met rust (dan archiveert de gebruiker zelf).
-async function archiveerOudereProductSheets(ingredientId, nieuwDocId, nieuweRevisiedatum) {
-  const psTypeId = productSheetTypeId();
-  const teArchiveren = documentenVoorHuidigIngredient.filter(d =>
-    String(d.ingredient_id) === String(ingredientId) &&
-    String(d.document_type_id) === String(psTypeId) &&
-    d.status === 'active' &&
-    String(d.id) !== String(nieuwDocId) &&
-    d.revisiedatum < nieuweRevisiedatum
-  );
-  if (teArchiveren.length === 0) return;
-  await Promise.all(teArchiveren.map(d =>
-    supabaseClient.from('ingredient_documents').update(toDb('ingredient_documents', { status: 'archived' })).eq('id', d.id)
-  ));
-}
+// No automatic archiving (Jaap, 01-12): a product sheet can consist of
+// several documents that belong together (e.g. specification, allergen
+// statement, certificate), so a newer upload must not archive the others.
+// Archiving is a manual action (Archive / Restore per document).
 
 async function bekijkDocument(doc) {
   if (!doc) return;
@@ -1460,10 +1434,6 @@ document.getElementById('ing-doc-modal-confirm-btn').addEventListener('click', a
       throw insertError;
     }
 
-    // Nieuwere actieve product sheet? Dan oudere actieve product sheets van
-    // dit ingrediënt automatisch archiveren.
-    await archiveerOudereProductSheets(ingredientId, nieuwDoc.id, revisiedatum);
-
     document.getElementById('ing-doc-modal-overlay').style.display = 'none';
     docUploadGekozenBestand = null;
     await laadIngredientDocumenten(ingredientId);
@@ -1509,13 +1479,6 @@ document.getElementById('ing-doc-edit-modal-confirm-btn').addEventListener('clic
       .update(toDb('ingredient_documents', { revisiedatum, document_type_id: documentTypeId }))
       .eq('id', doc.id);
     if (error) throw error;
-
-    // Zelfde auto-archivering als bij upload: als deze bewerking het document
-    // (nog steeds) een actieve product sheet maakt met de nieuwste datum,
-    // archiveer oudere actieve product sheets van dit ingrediënt.
-    if (String(documentTypeId) === String(productSheetTypeId()) && doc.status === 'active') {
-      await archiveerOudereProductSheets(doc.ingredient_id, doc.id, revisiedatum);
-    }
 
     document.getElementById('ing-doc-edit-modal-overlay').style.display = 'none';
     docEditHuidig = null;
