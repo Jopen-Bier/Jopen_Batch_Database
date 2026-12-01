@@ -59,6 +59,7 @@ recipe-base-beer.js        Base beer block of the recipe editor (source beer by 
 filling.js                 Filling tab: spec limits, Cpk / process capability, HBT filling status, day number (has a test)
 dosing-checks.js           tick boxes for additions per brew / per HBT: which brews apply, tick, progress (has a test)
 filling-report.js          Filling report tab: book in / out per session (BOM expected, loss), volume balance, pie chart (has a test)
+filling-overview.js        Filling overview: one row per filling session from the articles booked in, package-size columns (variants grouped), checks, ISO weeks, totals (has a test)
 recipe-losses.js           Recipe analytics › Losses: loss per closed batch from view batch_volume_balance, data checks, pooled loss per recipe, groupByRecipe() (has a test)
 brewhouse-efficiency.js    Recipe analytics › Brewhouse efficiency: wort extract vs malt potential per brew, brewhouse sugar taken out, steps Filtration / Boil / Whirlpool, data checks (has a test)
 batch-report-shell.js      shared frame of the batch tabs: header, tabs, autosave, confirm dialog, undo toast
@@ -240,6 +241,7 @@ Agreed table and column names per table: `supabase/rename-map.json`.
 | `verbruiksprognose.html` | brewing_planning (via menu) | ingredients, brew_planning, recipe_ingredients (via `voorraad-forecast.js`) |
 | `batchcreation.html` | batches; delete: batch_deletion | batches, recipes, recipe_fermentation (+ batch report via `batchrapport-vullen.js`); delete via `batch-delete.js` |
 | `all-batches.html` | batches; delete: batch_deletion | batches, recipes, batch_stages (view); delete a whole batch via `batch-delete.js` (+ storage bucket `batch-documents`) |
+| `filling-overview.html` | batches (view) | filling_sessions, filling_session_articles, batches, recipes, breweries, packaging_articles, users, batch_hbts, tanks; read-only, per ISO week; Excel export (via `filling-overview.js`) |
 | `active-batches.html` | batches | batches, recipes, tanks, batch_stages (view) |
 | `batch-filling-report.html` | batches | batches, filling_sessions, filling_session_articles, filling_session_materials, packaging_articles/_materials/_article_materials, batch_hbts, hbt_readings, batch_transfers, batch_brews, tanks, incoming batch_transfers, `split_batch()` (Split / transfer popup), recipes, recipe_ingredients / batch_ingredients of the receiving batch (documents: Documentation tab) |
 | `batch-documentation.html` | batches | batch_documents + storage bucket `batch-documents` (Production order, Filling order, Filling report: one file each; Other: any number). All three uploaded = batch Closed (view `batch_stages`) |

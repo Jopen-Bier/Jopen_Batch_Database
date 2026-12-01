@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Filling overview</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <link rel="stylesheet" href="batch-report.css" />
+  <style>
+    /* Package colours of the overview (chart, split bars) */
+    :root { --fo-bottle: #c58a1b; --fo-can: #4c6b4f; --fo-keg: #244766; --fo-tank: #a89f8e; }
+    .fo-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+    .fo-kpi { padding: 12px 14px; }
+    .fo-kpi small { display: block; font-size: 12px; color: var(--br-muted); }
+    .fo-kpi b { font-size: 26px; font-variant-numeric: tabular-nums; color: var(--br-ink); white-space: nowrap; }
+    .fo-kpi em { font-style: normal; font-size: 12px; color: var(--br-muted); margin-left: 6px; }
+    .fo-kpi.alert b { color: var(--br-alert-text); }
+    .fo-grid { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: 10px; }
+    @media (max-width: 900px) { .fo-grid { grid-template-columns: minmax(0, 1fr); } }
+    .fo-card { padding: 12px 16px; }
+    .fo-card h2 { font-size: 15px; margin: 0; }
+    .fo-card p { font-size: 12px; color: var(--br-muted); margin: 2px 0 8px; }
+    .fo-chart { position: relative; height: 260px; }
+    .fo-chart svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .fo-chart text { font: 11px Arial, sans-serif; fill: var(--br-muted); }
+    .fo-chart rect.bar { cursor: pointer; }
+    .fo-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--br-muted); margin-top: 6px; }
+    .fo-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+    .fo-split h3 { font-size: 12px; font-weight: normal; color: var(--br-muted); margin: 10px 0 4px; }
+    .fo-split-row { display: grid; grid-template-columns: 7.5em minmax(0, 1fr) max-content; gap: 8px; align-items: center; font-size: 12.5px; margin: 4px 0; }
+    .fo-split-row div { height: 10px; border-radius: 2px; }
+    .fo-split-row b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .fo-table { min-width: 0; font-size: 12.5px; }
+    .fo-table th { text-align: right; vertical-align: bottom; }
+    .fo-table th.l { text-align: left; }
+    .fo-table th.grp { border-bottom: 0; text-align: center; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--br-muted); padding: 8px 4px 0; }
+    .fo-table th button { padding: 8px 6px; }
+    .fo-table td { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; height: 32px; padding: 4px 6px; }
+    .fo-table td.l { text-align: left; }
+    .fo-table td.beer { white-space: normal; min-width: 11em; }
+    .fo-table td.zero { color: var(--br-line); }
+    .fo-table td.note { white-space: normal; min-width: 12em; text-align: left; color: var(--br-muted); }
+    .fo-table tr.week td { background: var(--br-paper); font-weight: 700; color: var(--br-hop-dark); border-bottom: 1px solid var(--br-line); }
+    .fo-table tr.warn td { background: #fdf6ef; }
+    .fo-table tr.history td.batch { font-weight: normal; color: var(--br-muted); }
+    .fo-ok { color: #2f7a3d; font-weight: 700; }
+    .fo-open { color: var(--br-alert-text); font-weight: 700; }
+    .fo-tip { position: relative; cursor: help; }
+    .fo-tip:hover::after, .fo-tip:focus::after {
+      content: attr(data-tip); position: absolute; right: 0; top: 100%; z-index: 5; white-space: pre; text-align: left;
+      background: var(--br-ink); color: #fff; font-weight: normal; font-size: 12px; padding: 6px 9px; border-radius: 6px; margin-top: 4px;
+    }
+    .fo-warn { color: var(--br-alert); margin-right: 4px; }
+    .fo-chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--br-muted); }
+  </style>
+</head>
+<body class="br-page">
+  <div id="jopen-nav"></div>
+  <main class="br-main">
+    <div class="br-head">
+      <div>
+        <div class="br-crumb"><a href="index.html">Home</a> › Batch reports</div>
+        <div class="br-title">
+          <h1>Filling overview</h1>
+          <span id="fo-count"></span>
+        </div>
+      </div>
+      <button class="br-ghost" type="button" id="fo-export" disabled>Export (.xlsx)</button>
+    </div>
+
+    <div id="fo-content" style="display:none; flex-direction:column; gap:12px;">
+      <div class="br-toolbar">
+        <select class="br-select" id="fo-year" aria-label="Year"></select>
+        <select class="br-select" id="fo-from" aria-label="From week"></select>
+        <select class="br-select" id="fo-to" aria-label="To week"></select>
+        <select class="br-select" id="fo-client" aria-label="Client"></select>
+        <input class="br-search" type="search" id="fo-search" placeholder="Search beer or batch" aria-label="Search beer or batch">
+        <div class="br-seg" id="fo-format" role="group" aria-label="Package">
+          <button type="button" class="on" data-format="">All</button>
+          <button type="button" data-format="bottle">Bottle</button>
+          <button type="button" data-format="can">Can</button>
+          <button type="button" data-format="keg">Keg</button>
+          <button type="button" data-format="tank">Tank</button>
+        </div>
+        <label class="fo-chk"><input type="checkbox" id="fo-attention"> Only rows with missing data</label>
+      </div>
+
+      <div class="fo-kpis" id="fo-kpis"></div>
+
+      <div class="fo-grid">
+        <div class="br-card fo-card">
+          <h2>HL filled per week</h2>
+          <p>Stacked by package. Click a week to show only that week; click it again to show the whole range.</p>
+          <div class="fo-chart" id="fo-chart"></div>
+          <div class="fo-legend" id="fo-legend"></div>
+        </div>
+        <div class="br-card fo-card fo-split">
+          <h2>Split</h2>
+          <p>HL per package size and per client in the selection.</p>
+          <div id="fo-split"></div>
+        </div>
+      </div>
+
+      <div class="br-card" style="padding: 4px 12px 10px;">
+        <div class="br-table-wrap">
+          <table class="br-table fo-table" id="fo-table"></table>
+        </div>
+        <div class="br-message" id="fo-empty" style="display:none;">No fillings match these filters.</div>
+        <div class="br-note" style="padding-top:8px;">
+          Volume = the articles booked in on the filling report. Variants of one size (KeyKeg, GdV keg, printed can, blanco) share a column and are named in the note.
+          Client = brewery of the recipe. Reported by = who booked the articles in. Checks = the checks on the Filling tab.
+        </div>
+      </div>
+    </div>
+
+    <div class="br-message" id="fo-message">Loading fillings…</div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="nav.js"></script>
+  <script src="filling-overview.js"></script>
+  <script>
+    const FORMAT_COLORS = { bottle: 'var(--fo-bottle)', can: 'var(--fo-can)', keg: 'var(--fo-keg)', tank: 'var(--fo-tank)' };
+    const formatLabel = (code) => (OVERVIEW_FORMATS.find((f) => f.code === code) || { label: code || '—' }).label;
+    const hlText = (v, digits = 1) => Number(v).toLocaleString('en-GB', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    const dayText = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
+
+    // Sortable columns (besides the package columns); default: date, newest first, grouped per week.
+    const SORTS = {
+      date: (r) => r.date + String(r.sessionId).padStart(9, '0'),
+      batch: (r) => r.batchNumber,
+      beer: (r) => r.beer.toLowerCase(),
+      client: (r) => (r.client || '').toLowerCase(),
+      hl: (r) => r.hl,
+      checks: (r) => r.missingChecks.length,
+      reported: (r) => (r.reportedBy || '').toLowerCase(),
+    };
+
+    let allRows = [];
+    const view = { year: null, from: 1, to: 53, week: null, client: '', q: '', format: '', attention: false, sort: 'date', dir: -1 };
+
+    function showMessage(text, isError) {
+      const el = document.getElementById('fo-message');
+      el.textContent = text;
+      el.className = 'br-message' + (isError ? ' error' : '');
+      el.style.display = text ? '' : 'none';
+    }
+
+    async function loadRows() {
+      const q = (table, cols) => fetchAllRows(supabaseClient.from(table).select(cols).order('id'));
+      const res = await Promise.all([
+        q('filling_sessions', 'id, batch_id, filling_date, batch_hbt_id, package_format, is_first_package_checked, is_fill_tube_checked_first, is_fill_tube_checked_end, are_burst_bottles_controlled'),
+        q('filling_session_articles', 'id, filling_session_id, article_id, quantity, comment, created_by'),
+        q('batches', 'id, batch_number, name, recipe_id, mdrank_processed_at'),
+        q('recipes', 'id, name, brewery_id'),
+        q('breweries', 'id, name'),
+        q('packaging_articles', 'id, code, name, package_format, liters_per_unit'),
+        q('users', 'id, name, initials'),
+        q('batch_hbts', 'id, tank_id'),
+        q('tanks', 'id, code, number'),
+      ]);
+      const failed = res.find((r) => r.error);
+      if (failed) throw failed.error;
+      const [sessions, lines, batches, recipes, breweries, articles, users, hbts, tanks] = res.map((r) => r.data);
+      const byId = (list) => new Map(list.map((x) => [x.id, x]));
+      return buildSessionRows(sessions.filter((s) => s.filling_date), lines, {
+        articles: byId(articles), batches: byId(batches), recipes: byId(recipes), breweries: byId(breweries),
+        users: byId(users), hbts: byId(hbts), tanks: byId(tanks),
+      });
+    }
+
+    // Rows of the selected year and week range (the chart shows these), then the other filters.
+    function rangeRows() {
+      return allRows.filter((r) => r.year === view.year && r.week >= view.from && r.week <= view.to);
+    }
+    function filteredRows(ignoreWeek) {
+      const q = view.q.trim().toLowerCase();
+      return rangeRows().filter((r) => (ignoreWeek || !view.week || r.week === view.week)
+        && (!view.client || (r.client || '—') === view.client)
+        && (!view.format || r.litresByFormat[view.format] > 0 || (!r.hl && r.format === view.format))
+        && (!q || r.beer.toLowerCase().includes(q) || r.batchNumber.includes(q))
+        && (!view.attention || r.warnings.length > 0));
+    }
+
+    function renderKpis(rows) {
+      const s = summarise(rows);
+      const cards = [
+        ['Filled', `${hlText(s.hl, 0)} HL`, '', false],
+        ['Filling sessions', s.sessions, `${s.batches} batches`, false],
+        ['Filling days', s.days, s.days ? `${hlText(s.hl / s.days, 0)} HL / day` : '', false],
+        ['Checks open', s.checksOpen, 'sessions', s.checksOpen > 0],
+        ['Need attention', s.withWarnings, 'missing data', s.withWarnings > 0],
+      ];
+      document.getElementById('fo-kpis').innerHTML = cards.map(([label, value, sub, alert]) =>
+        `<div class="br-card fo-kpi${alert ? ' alert' : ''}"><small>${label}</small><b>${escapeHtml(String(value))}</b><em>${escapeHtml(sub)}</em></div>`).join('');
+      return s;
+    }
+
+    function renderChart() {
+      const box = document.getElementById('fo-chart');
+      const weeksAll = summarise(filteredRows(true)).weeks;
+      const byKey = new Map(weeksAll.map((w) => [w.week, w]));
+      const weeks = [];
+      for (let w = view.from; w <= view.to; w++) weeks.push(w);
+      const W = box.clientWidth || 600, H = box.clientHeight || 260, L = 38, R = 6, T = 10, B = 22;
+      const max = Math.max(50, ...weeksAll.map((w) => w.hl));
+      const step = max > 600 ? 200 : max > 200 ? 100 : 50;
+      const top = Math.ceil(max / step) * step;
+      const y = (v) => T + (H - T - B) * (1 - v / top);
+      const bw = (W - L - R) / Math.max(1, weeks.length);
+      let svg = '';
+      for (let v = 0; v <= top; v += step) {
+        svg += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e1d4"/><text x="${L - 5}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+      }
+      const labelEvery = Math.max(1, Math.ceil(weeks.length / Math.max(1, Math.floor((W - L) / 34))));
+      weeks.forEach((wk, i) => {
+        const w = byKey.get(wk);
+        const on = !view.week || view.week === wk;
+        let acc = 0;
+        if (w) {
+          OVERVIEW_FORMATS.forEach(({ code }) => {
+            const v = w.byFormat[code] || 0;
+            if (!v) return;
+            const y0 = y(acc), y1 = y(acc + v);
+            acc += v;
+            svg += `<rect x="${L + i * bw + 1}" y="${y1}" width="${Math.max(1, bw - 2)}" height="${y0 - y1}" fill="${FORMAT_COLORS[code]}" opacity="${on ? 1 : 0.3}"></rect>`;
+          });
+        }
+        // full-height hit area per week, with the week total as tooltip
+        svg += `<rect class="bar" data-week="${wk}" x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent"><title>Week ${wk}: ${w ? hlText(w.hl) : '0.0'} HL${w ? '\n' + OVERVIEW_FORMATS.filter((f) => w.byFormat[f.code]).map((f) => `${f.label} ${hlText(w.byFormat[f.code])}`).join('\n') : ''}</title></rect>`;
+        if (i % labelEvery === 0) svg += `<text x="${L + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${wk}</text>`;
+      });
+      box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="HL filled per week">${svg}</svg>`;
+      document.getElementById('fo-legend').innerHTML = OVERVIEW_FORMATS.map((f) =>
+        `<span><i style="background:${FORMAT_COLORS[f.code]}"></i>${f.label}</span>`).join('') + '<span>· x-axis: ISO week</span>';
+    }
+
+    function renderSplit(s) {
+      const total = s.hl || 1;
+      const cols = usedColumns(filteredRows(false));
+      const pack = cols.map((c) => [`${formatLabel(c.format)} ${c.label}`, s.byColumn[c.key] || 0, FORMAT_COLORS[c.format]]).sort((a, b) => b[1] - a[1]);
+      const clients = new Map();
+      filteredRows(false).forEach((r) => clients.set(r.client || '—', (clients.get(r.client || '—') || 0) + r.hl));
+      const cl = [...clients.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+      const row = (label, v, color, max) => `<div class="fo-split-row"><span>${escapeHtml(label)}</span><div style="width:${max ? (100 * v / max) : 0}%; background:${color};"></div><b>${hlText(v, 0)} HL · ${Math.round(100 * v / total)}%</b></div>`;
+      document.getElementById('fo-split').innerHTML =
+        '<h3>Package</h3>' + (pack.map((p) => row(p[0], p[1], p[2], pack[0][1])).join('') || '<p>No fillings.</p>')
+        + '<h3>Client</h3>' + cl.map((c) => row(c[0], c[1], 'var(--br-hop-dark)', cl[0][1])).join('');
+    }
+
+    function sortedRows(rows) {
+      const key = SORTS[view.sort] || ((r) => r.units[view.sort] || 0);
+      return rows.slice().sort((a, b) => {
+        const ka = key(a), kb = key(b);
+        return (ka < kb ? -1 : ka > kb ? 1 : 0) * view.dir || (b.date.localeCompare(a.date));
+      });
+    }
+
+    function renderTable(rows) {
+      const cols = usedColumns(rows);
+      const groups = OVERVIEW_FORMATS.map((f) => ({ ...f, n: cols.filter((c) => c.format === f.code).length })).filter((g) => g.n);
+      const th = (key, label, left) => {
+        const on = view.sort === key;
+        return `<th class="${left ? 'l' : ''}"><button type="button" class="${on ? 'on' : ''}" data-sort="${key}">${label}<span aria-hidden="true">${on ? (view.dir > 0 ? ' ▲' : ' ▼') : ''}</span></button></th>`;
+      };
+      let html = `<thead><tr><th class="grp" colspan="5"></th>${groups.map((g) => `<th class="grp" colspan="${g.n}">${g.label}</th>`).join('')}<th class="grp" colspan="5"></th></tr><tr>`
+        + th('date', 'Date', true) + th('batch', 'Batch', true) + th('beer', 'Beer', true) + th('client', 'Client', true) + '<th class="l"><button type="button" disabled>HBT</button></th>'
+        + cols.map((c) => th(c.key, c.label)).join('')
+        + th('hl', 'Total HL') + th('checks', 'Checks') + '<th><button type="button" disabled>MD01</button></th>' + th('reported', 'Reported by', true) + '<th class="l"><button type="button" disabled>Note</button></th></tr></thead><tbody>';
+      const ncols = 5 + cols.length + 5;
+      const list = sortedRows(rows);
+      const grouped = view.sort === 'date';
+      let lastWeek = null;
+      list.forEach((r) => {
+        if (grouped && r.weekKey !== lastWeek) {
+          lastWeek = r.weekKey;
+          const wk = rows.filter((x) => x.weekKey === r.weekKey);
+          const whl = wk.reduce((s, x) => s + x.hl, 0);
+          html += `<tr class="week"><td class="l" colspan="${5 + cols.length}">Week ${r.week} · ${wk.length} filling${wk.length === 1 ? '' : 's'} · ${new Set(wk.map((x) => x.date)).size} day${new Set(wk.map((x) => x.date)).size === 1 ? '' : 's'}</td><td>${hlText(whl)}</td><td colspan="4"></td></tr>`;
+        }
+        const warn = r.warnings.length ? `<span class="fo-warn fo-tip" tabindex="0" data-tip="${escapeHtml(r.warnings.join('\n'))}" aria-label="${escapeHtml(r.warnings.join('; '))}">⚠</span>` : '';
+        const checks = r.checksDone
+          ? '<span class="fo-ok" title="All checks done">✓</span>'
+          : `<span class="fo-open fo-tip" tabindex="0" data-tip="${escapeHtml('Not done:\n' + r.missingChecks.join('\n'))}">${r.missingChecks.length} open</span>`;
+        html += `<tr class="${r.warnings.length ? 'warn' : ''}">`
+          + `<td class="l">${warn}${escapeHtml(dayText(r.date))}</td>`
+          + `<td class="l batch"><a href="batch-filling-report.html?id=${encodeURIComponent(r.batchId)}" target="_blank" rel="noopener">${escapeHtml(r.batchNumber)}</a></td>`
+          + `<td class="l beer">${escapeHtml(r.beer)}</td>`
+          + `<td class="l">${escapeHtml(r.client || '—')}</td>`
+          + `<td class="l">${r.tank != null ? escapeHtml(String(r.tank)) : '—'}</td>`
+          + cols.map((c) => {
+            const u = r.units[c.key];
+            if (!u) return '<td class="zero">·</td>';
+            return `<td>${c.format === 'tank' ? hlText(u) : u.toLocaleString('en-GB')}</td>`;
+          }).join('')
+          + `<td><b>${hlText(r.hl)}</b></td><td>${checks}</td>`
+          + `<td>${r.mdrankDone ? '<span class="fo-ok" title="MD01 processed for this batch">✓</span>' : '<span class="br-note">—</span>'}</td>`
+          + `<td class="l" title="${escapeHtml(r.reportedByName || '')}">${escapeHtml(r.reportedBy || '—')}</td>`
+          + `<td class="note">${escapeHtml(r.note)}</td></tr>`;
+      });
+      document.getElementById('fo-table').innerHTML = html + '</tbody>';
+      document.getElementById('fo-empty').style.display = rows.length ? 'none' : '';
+      if (!rows.length) document.getElementById('fo-table').innerHTML = '';
+      return ncols;
+    }
+
+    function render() {
+      const rows = filteredRows(false);
+      const s = renderKpis(rows);
+      renderChart();
+      renderSplit(s);
+      renderTable(rows);
+      const range = view.week ? `week ${view.week}` : `weeks ${view.from}–${view.to}`;
+      document.getElementById('fo-count').textContent = `${rows.length} filling${rows.length === 1 ? '' : 's'} · ${view.year} ${range}`;
+      document.getElementById('fo-export').disabled = rows.length === 0;
+    }
+
+    function fillFilters() {
+      const years = [...new Set(allRows.map((r) => r.year))].sort((a, b) => b - a);
+      view.year = years[0] || new Date().getFullYear();
+      document.getElementById('fo-year').innerHTML = years.map((y) => `<option value="${y}">${y}</option>`).join('');
+      fillWeeks();
+      const clients = [...new Set(allRows.map((r) => r.client || '—'))].sort();
+      document.getElementById('fo-client').innerHTML = '<option value="">All clients</option>'
+        + clients.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    }
+    function fillWeeks() {
+      const weeks = allRows.filter((r) => r.year === view.year).map((r) => r.week);
+      const last = weeks.length ? Math.max(...weeks) : 52;
+      const first = weeks.length ? Math.min(...weeks) : 1;
+      const opts = (prefix) => Array.from({ length: last }, (_, i) => `<option value="${i + 1}">${prefix} ${i + 1}</option>`).join('');
+      document.getElementById('fo-from').innerHTML = opts('From week');
+      document.getElementById('fo-to').innerHTML = opts('To week');
+      view.from = first;
+      view.to = last;
+      view.week = null;
+      document.getElementById('fo-from').value = String(first);
+      document.getElementById('fo-to').value = String(last);
+    }
+
+    async function exportToExcel() {
+      const rows = sortedRows(filteredRows(false));
+      const cols = usedColumns(rows);
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet('Fillings');
+      const toDate = (iso) => new Date(iso + 'T00:00:00Z');
+      sheet.addTable({
+        name: 'Fillings',
+        ref: 'A1',
+        headerRow: true,
+        style: { theme: 'TableStyleLight15', showRowStripes: true },
+        columns: [{ name: 'Date' }, { name: 'Week' }, { name: 'Batch' }, { name: 'HBT' }, { name: 'Beer' }, { name: 'Client' }]
+          .concat(cols.map((c) => ({ name: `${formatLabel(c.format)} ${c.label}` })))
+          .concat([{ name: 'Total HL' }, { name: 'Checks open' }, { name: 'MD01' }, { name: 'Reported by' }, { name: 'Note' }, { name: 'Attention' }]),
+        rows: rows.map((r) => [toDate(r.date), r.week, r.batchNumber, r.tank ?? '', r.beer, r.client || '']
+          .concat(cols.map((c) => r.units[c.key] || null))
+          .concat([Math.round(r.hl * 10000) / 10000, r.missingChecks.join(', '), r.mdrankDone ? 'yes' : '', r.reportedByName || '', r.note, r.warnings.join(', ')])),
+      });
+      sheet.getColumn(1).numFmt = 'dd-mm-yyyy';
+      sheet.getColumn(7 + cols.length).numFmt = '0.00';
+      [12, 7, 9, 6, 32, 16].concat(cols.map(() => 9)).concat([10, 30, 7, 18, 40, 30]).forEach((w, i) => { sheet.getColumn(i + 1).width = w; });
+
+      const perWeek = workbook.addWorksheet('Per week');
+      const s = summarise(rows);
+      perWeek.addTable({
+        name: 'PerWeek',
+        ref: 'A1',
+        headerRow: true,
+        style: { theme: 'TableStyleLight15', showRowStripes: true },
+        columns: [{ name: 'Year' }, { name: 'Week' }].concat(OVERVIEW_FORMATS.map((f) => ({ name: `${f.label} HL` }))).concat([{ name: 'Total HL' }]),
+        rows: s.weeks.map((w) => [w.year, w.week].concat(OVERVIEW_FORMATS.map((f) => Math.round((w.byFormat[f.code] || 0) * 100) / 100)).concat([Math.round(w.hl * 100) / 100])),
+      });
+
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `Filling overview ${view.year} wk${view.week || view.from + '-' + view.to}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(link.href);
+    }
+
+    function bindControls() {
+      const byId = (id) => document.getElementById(id);
+      byId('fo-year').addEventListener('change', (e) => { view.year = Number(e.target.value); fillWeeks(); render(); });
+      byId('fo-from').addEventListener('change', (e) => { view.from = Math.min(Number(e.target.value), view.to); view.week = null; render(); });
+      byId('fo-to').addEventListener('change', (e) => { view.to = Math.max(Number(e.target.value), view.from); view.week = null; render(); });
+      byId('fo-client').addEventListener('change', (e) => { view.client = e.target.value; render(); });
+      byId('fo-search').addEventListener('input', (e) => { view.q = e.target.value; render(); });
+      byId('fo-attention').addEventListener('change', (e) => { view.attention = e.target.checked; render(); });
+      byId('fo-format').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-format]');
+        if (!btn) return;
+        view.format = btn.dataset.format;
+        document.querySelectorAll('#fo-format button').forEach((b) => b.classList.toggle('on', b === btn));
+        render();
+      });
+      byId('fo-chart').addEventListener('click', (e) => {
+        const bar = e.target.closest('rect[data-week]');
+        if (!bar) return;
+        const wk = Number(bar.dataset.week);
+        view.week = view.week === wk ? null : wk;
+        render();
+      });
+      byId('fo-table').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-sort]');
+        if (!btn) return;
+        const key = btn.dataset.sort;
+        view.dir = view.sort === key ? -view.dir : (key === 'beer' || key === 'client' || key === 'reported' ? 1 : -1);
+        view.sort = key;
+        render();
+      });
+      byId('fo-export').addEventListener('click', exportToExcel);
+      let resizeTimer = null;
+      window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderChart, 150); });
+    }
+
+    async function initFillingOverviewPage() {
+      const user = await getCurrentUser();
+      if (!user) return; // nav.js redirects to login
+      if (!(await magBekijkenModule('batches'))) {
+        showMessage('You do not have access to batch reports. Ask an admin for view rights on "Batches & batch reports".');
+        return;
+      }
+      try {
+        allRows = await loadRows();
+      } catch (err) {
+        showMessage('Could not load fillings: ' + (err.message || err), true);
+        return;
+      }
+      if (!allRows.length) { showMessage('No filling sessions yet.'); return; }
+      showMessage('');
+      document.getElementById('fo-content').style.display = 'flex';
+      fillFilters();
+      bindControls();
+      render();
+    }
+
+    document.addEventListener('DOMContentLoaded', initFillingOverviewPage);
+  </script>
+</body>
+</html>
