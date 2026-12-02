@@ -150,6 +150,12 @@
     <table class="status-table" id="table-batches"><tbody><tr><td class="skeleton">loading...</td></tr></tbody></table>
   </section>
 
+  <section class="block">
+    <h2>Ingredient versions</h2>
+    <p class="sub" id="version-drift-summary">Recipes (active and draft), stock lots and contract lines should use the current version of each ingredient.</p>
+    <table class="status-table" id="table-version-drift"><tbody><tr><td class="skeleton">loading...</td></tr></tbody></table>
+  </section>
+
   <p class="footnote">
     This screen reads live through your logged-in session and counts/groups client-side — so it only shows
     what the current RLS policies allow. For RLS status itself, column checks (versie_major/versie_minor,
@@ -272,6 +278,8 @@
         ['Role', 'Count']
       );
 
+      await loadVersionDrift();
+
       connStatus.textContent = 'updated ' + new Date().toLocaleTimeString('en-GB');
     } catch (err) {
       connStatus.textContent = 'failed to load';
@@ -282,6 +290,34 @@
     } finally {
       refreshBtn.disabled = false;
     }
+  }
+
+  // Rows that still point at an archived ingredient version (view
+  // ingredient_version_drift). The database keeps them on the current version;
+  // anything listed here slipped through and needs a look.
+  async function loadVersionDrift() {
+    const summary = document.getElementById('version-drift-summary');
+    const { data, error } = await supabaseClient
+      .from('ingredient_version_drift')
+      .select('kind, row_id, context, ingredient_id, ingredient, version')
+      .order('kind');
+    if (error) {
+      summary.textContent = 'Could not run the ingredient version check: ' + error.message;
+      renderTable('table-version-drift', [], ['Check']);
+      return;
+    }
+    if (!data.length) {
+      summary.textContent = 'OK: everything uses the current ingredient version.';
+      renderTable('table-version-drift', [['All recipe lines, lots and contract lines are on the current version.']], ['Check']);
+      return;
+    }
+    summary.textContent = `${data.length} row(s) still use an archived ingredient version.`;
+    renderTable(
+      'table-version-drift',
+      data.map(r => [escapeHtml(r.kind), escapeHtml(r.context ?? ''), escapeHtml(r.ingredient ?? ''),
+        escapeHtml(r.version ? 'v' + r.version : ''), r.ingredient_id ?? '']),
+      ['What', 'Where', 'Ingredient', 'Version', 'Ingredient id']
+    );
   }
 
   refreshBtn.addEventListener('click', loadAll);
