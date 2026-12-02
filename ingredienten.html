@@ -2115,51 +2115,37 @@ async function slaIngredientOp(i, soort, wijziging) {
     return;
   }
 
-  // soort === 'groot': huidige rij archiveren, nieuwe rij aanmaken met
-  // versie_major + 1, zelfde ingredient_group_id -- zelfde patroon als
-  // recept-invoer.html's major-version-opslaan.
-  const { error: archiveerErr } = await supabaseClient
-    .from('ingredients')
-    .update(toDb('ingredients', { versie_status: 'archived', gewijzigd_door: gebruikerId }))
-    .eq('id', i.id);
-
-  if (archiveerErr) {
-    melding.textContent = 'Could not archive current version: ' + archiveerErr.message;
-    melding.className = 'ing-melding fout';
-    return;
-  }
-
+  // soort === 'groot': archive the current row and create version major + 1
+  // in the same ingredient_group_id. One database call (one transaction): if
+  // anything fails, nothing is archived and the current version stays as is.
+  // The database moves recipe lines, lots and contract lines to the new version.
   const nieuweMajor = (i.versie_major ?? 1) + 1;
 
-  const { data: nieuw, error: insertErr } = await supabaseClient
-    .from('ingredients')
-    .insert(toDb('ingredients', {
-      ...basis,
-      versie_major: nieuweMajor,
-      versie_minor: 0,
-      versie_status: 'current',
-      ingredient_group_id: i.ingredient_group_id,
-      aangemaakt_door: gebruikerId,
-      gewijzigd_door: gebruikerId,
-    }))
-    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
-    .single();
+  const { data: newId, error: versionErr } = await supabaseClient.rpc('create_ingredient_major_version', {
+    p_ingredient_id: i.id,
+    p_changes: toDb('ingredients', basis),
+    p_change_description: wijziging,
+    p_changed_by_name: huidigeGebruiker?.name ?? null,
+  });
 
-  if (insertErr) {
-    melding.textContent = 'Failed to create new version: ' + insertErr.message;
+  if (versionErr || newId == null) {
+    melding.textContent = 'Failed to create new version (nothing was changed): ' + (versionErr?.message || 'no id returned');
     melding.className = 'ing-melding fout';
     return;
   }
 
-  await supabaseClient.from('ingredient_revisions').insert(toDb('ingredient_revisions', {
-    ingredient_id: nieuw.id,
-    versie_major: nieuweMajor,
-    versie_minor: 0,
-    datum: vandaag,
-    door: huidigeGebruiker?.name,
-    wijziging: `Major revision from v${i.versie_major ?? 1}.${i.versie_minor ?? 0}: ${wijziging}`,
-    gebruiker_id: gebruikerId,
-  }));
+  const { data: nieuw, error: loadErr } = await supabaseClient
+    .from('ingredients')
+    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
+    .eq('id', newId)
+    .single();
+
+  if (loadErr || !nieuw) {
+    // The new version is saved; only refreshing this view failed.
+    melding.textContent = `Saved as new version v${nieuweMajor}.0. Reload the page to see it.`;
+    melding.className = 'ing-melding ok';
+    return;
+  }
 
   melding.textContent = `Saved as new version v${nieuweMajor}.0.`;
   melding.className = 'ing-melding ok';
