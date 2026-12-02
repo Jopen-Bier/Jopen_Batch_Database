@@ -2084,28 +2084,22 @@ async function slaIngredientOp(i, soort, wijziging) {
   }
 
   if (soort === 'klein') {
-    const nieuweMinor = (i.versie_minor ?? 0) + 1;
+    // One database call (one transaction): update the ingredient, raise the
+    // minor version and write the revision entry, or nothing at all. Refused
+    // when someone else saved this ingredient since the page loaded it.
+    const { data: nieuweMinor, error } = await supabaseClient.rpc('create_ingredient_minor_version', {
+      p_ingredient_id: i.id,
+      p_changes: toDb('ingredients', basis),
+      p_change_description: wijziging,
+      p_changed_by_name: huidigeGebruiker?.name ?? null,
+      p_expected_minor: i.versie_minor ?? 0,
+    });
 
-    const { error } = await supabaseClient
-      .from('ingredients')
-      .update(toDb('ingredients', { ...basis, versie_minor: nieuweMinor, gewijzigd_door: gebruikerId }))
-      .eq('id', i.id);
-
-    if (error) {
-      melding.textContent = 'Save failed: ' + error.message;
+    if (error || nieuweMinor == null) {
+      melding.textContent = 'Save failed (nothing was changed): ' + (error?.message || 'no version returned');
       melding.className = 'ing-melding fout';
       return;
     }
-
-    await supabaseClient.from('ingredient_revisions').insert(toDb('ingredient_revisions', {
-      ingredient_id: i.id,
-      versie_major: i.versie_major ?? 1,
-      versie_minor: nieuweMinor,
-      datum: vandaag,
-      door: huidigeGebruiker?.name,
-      wijziging,
-      gebruiker_id: gebruikerId,
-    }));
 
     melding.textContent = `Saved as v${i.versie_major ?? 1}.${nieuweMinor}.`;
     melding.className = 'ing-melding ok';
