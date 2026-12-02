@@ -51,7 +51,7 @@ function renderBaseBeer() {
       <thead><tr><th>Beer (all versions)</th><th>Share %</th><th>Note</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
       <tfoot><tr><td>Total</td><td class="${Math.abs(total - 100) > 1e-9 ? 're-bb-off' : ''}">${total.toLocaleString('en-GB', { maximumFractionDigits: 2 })} %</td><td colspan="2"></td></tr></tfoot>
-    </table>` : '<div class="re-leeg">No base beer: the recipe is brewed. Add one for a recipe made from a split of another beer.</div>';
+    </table>` : '<div class="re-empty">No base beer: the recipe is brewed. Add one for a recipe made from a split of another beer.</div>';
 }
 
 /** Problem text before saving, or '' (each line a beer and a share above 0 up to 100). */

@@ -11,7 +11,7 @@
 //
 // Page hooks: fillBrewhouseDesign(brewingSpecs) after the brewing parameters
 // are rendered, readBrewhouseDesign() into the recipe_brewing_specs upsert,
-// bindBrewhouseDesignEvents() once. Needs alleIngredientenLijst with
+// bindBrewhouseDesignEvents() once. Needs allIngredientsList with
 // extract_pct and malt_equivalent per ingredient.
 // ============================================================================
 
@@ -25,20 +25,20 @@ const BREWHOUSE_DESIGN_INPUTS = [
 
 // Brewing parameters the card reads (and fills in when empty on Apply): page field key, default
 const BREWHOUSE_SHARED = {
-  waterGristRatio: ['beslag_dikte', BREWHOUSE_DEFAULTS.waterGristRatio, 'Mash thickness', 'l/kg'],
-  mashInTemp: ['mash_inmaischen_temp', BREWHOUSE_DEFAULTS.mashInTemp, 'Mash-in temp', '°C'],
-  evaporationPct: ['gewenste_verdamping', BREWHOUSE_DEFAULTS.evaporationPct, 'Desired evaporation', '%'],
-  chambers: ['kamers_mashfilter', BREWHOUSE_DEFAULTS.chambers, 'Mash filter chambers', ''],
+  waterGristRatio: ['mash_thickness', BREWHOUSE_DEFAULTS.waterGristRatio, 'Mash thickness', 'l/kg'],
+  mashInTemp: ['mash_in_temp', BREWHOUSE_DEFAULTS.mashInTemp, 'Mash-in temp', '°C'],
+  evaporationPct: ['target_evaporation', BREWHOUSE_DEFAULTS.evaporationPct, 'Desired evaporation', '%'],
+  chambers: ['mash_filter_chambers', BREWHOUSE_DEFAULTS.chambers, 'Mash filter chambers', ''],
 };
 
 // Apply: result → brewing parameter field (page key), decimals
 const BREWHOUSE_APPLY = [
-  ['mashWaterHl', 'maischwater', 1, 'Mash water'],
-  ['spargeWaterHl', 'cumm_sparging_vol', 1, 'Cumm. sparging volume'],
-  ['boilStartHl', 'volume_kook', 1, 'Boil volume'],
-  ['boilStartPlato', 'verwacht_extract_begin_kook', 1, 'Expected extract at start of boil'],
-  ['dilutionHl', 'volume_water_additie_terugkoeling', 1, 'Water addition volume (back-cooling)'],
-  ['toGltHl', 'eindvolume_brouwsel', 1, 'Final brew volume'],
+  ['mashWaterHl', 'mash_water', 1, 'Mash water'],
+  ['spargeWaterHl', 'cumulative_sparge_volume', 1, 'Cumm. sparging volume'],
+  ['boilStartHl', 'boil_volume', 1, 'Boil volume'],
+  ['boilStartPlato', 'expected_extract_boil_start', 1, 'Expected extract at start of boil'],
+  ['dilutionHl', 'water_addition_volume_cooling', 1, 'Water addition volume (back-cooling)'],
+  ['toGltHl', 'brew_final_volume', 1, 'Final brew volume'],
 ];
 
 const bhd = { values: {}, message: '' };
@@ -49,17 +49,17 @@ function bhdNumber(text) {
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
 }
-const bhdField = (key) => document.getElementById('veld-' + key);
+const bhdField = (key) => document.getElementById('field-' + key);
 const bhdFmt = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : v.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }));
 
 /** The malt rows of the Malt & Grains table: kg, share of the grist (%) and ingredient data. */
 function bhdMaltRows() {
-  const byId = new Map((typeof alleIngredientenLijst !== 'undefined' ? alleIngredientenLijst : []).map((i) => [i.id, i]));
-  return Array.from(document.querySelectorAll('#re-ing-mout-tbody tr')).map((tr) => {
+  const byId = new Map((typeof allIngredientsList !== 'undefined' ? allIngredientsList : []).map((i) => [i.id, i]));
+  return Array.from(document.querySelectorAll('#re-ing-malt-tbody tr')).map((tr) => {
     const id = bhdNumber(tr.querySelector('.re-ing-ingredient')?.value);
     const ing = byId.get(id) || {};
     return {
-      tr, name: ing.naam || '(no ingredient)', kg: bhdNumber(tr.querySelector('.re-ing-hoeveelheid')?.value) || 0,
+      tr, name: ing.name || '(no ingredient)', kg: bhdNumber(tr.querySelector('.re-ing-quantity')?.value) || 0,
       pct: bhdNumber(tr.querySelector('.re-ing-pct')?.value) || 0, pctTyped: !!tr.dataset.pctTyped,
       labYield: ing.extract_pct === null || ing.extract_pct === undefined ? null : Number(ing.extract_pct) / 100,
       meFactor: ing.malt_equivalent === null || ing.malt_equivalent === undefined ? 1 : Number(ing.malt_equivalent),
@@ -73,8 +73,8 @@ const bhdMissingYield = (rows) => rows.filter((g) => g.labYield === null).map((g
 function bhdState() {
   const rows = bhdMaltRows();
   const grist = rows.filter((g) => g.kg > 0);
-  const targetHl = bhdNumber(bhdField('brouwsel_hl')?.value);
-  const originalExtract = bhdNumber(bhdField('origineel_extract')?.value);
+  const targetHl = bhdNumber(bhdField('brew_volume_hl')?.value);
+  const originalExtract = bhdNumber(bhdField('original_extract')?.value);
   const shared = {};
   Object.entries(BREWHOUSE_SHARED).forEach(([opt, [key, def]]) => {
     const v = bhdNumber(bhdField(key)?.value);
@@ -124,7 +124,7 @@ function renderBrewhouseDesign() {
     </div>
     <div class="re-bhd-actions">
       <button type="button" class="re-btn" id="bhd-calc" disabled></button>
-      <button type="button" class="re-btn secundair" id="bhd-apply" disabled>Apply to brewing parameters</button>
+      <button type="button" class="re-btn secondary" id="bhd-apply" disabled>Apply to brewing parameters</button>
       <span class="re-bhd-msg" id="bhd-msg"></span>
     </div>`;
   updateBrewhouseDesign();
@@ -218,11 +218,11 @@ function bhdCalculateKg() {
   const f = gristFactorForVolume(grist, st.options, st.targetHl);
   st.rows.forEach((g) => {
     delete g.tr.dataset.pctTyped;
-    const el = g.tr.querySelector('.re-ing-hoeveelheid');
+    const el = g.tr.querySelector('.re-ing-quantity');
     el.value = g.pct > 0 ? Math.round(g.pct * f) : '';
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  herberekenMoutTotalen();
+  recalculateMaltTotals();
   const total = st.pctRows.reduce((t, g) => t + Math.round(g.pct * f), 0);
   bhd.message = `Malt kg calculated from the % for ${bhdFmt(st.targetHl)} hl: ${total} kg in total. Round off where needed; save the recipe to keep them.`;
   updateBrewhouseDesign();
@@ -234,14 +234,14 @@ function bindBrewhouseDesignEvents() {
   document.addEventListener('input', (e) => {
     const el = e.target;
     if (el.dataset && el.dataset.bhd) { bhd.values[el.dataset.bhd] = bhdNumber(el.value); bhd.message = ''; return soon(); }
-    if (el.closest && (el.closest('#re-ing-mout-tbody') || ['veld-brouwsel_hl', 'veld-origineel_extract'].includes(el.id)
-      || Object.values(BREWHOUSE_SHARED).some(([key]) => el.id === 'veld-' + key))) soon();
+    if (el.closest && (el.closest('#re-ing-malt-tbody') || ['field-brew_volume_hl', 'field-original_extract'].includes(el.id)
+      || Object.values(BREWHOUSE_SHARED).some(([key]) => el.id === 'field-' + key))) soon();
   });
   // a malt picked or removed in the table changes the grist without an input event
-  document.addEventListener('change', (e) => { if (e.target.closest && e.target.closest('#re-ing-mout-tbody')) soon(); });
+  document.addEventListener('change', (e) => { if (e.target.closest && e.target.closest('#re-ing-malt-tbody')) soon(); });
   document.addEventListener('click', (e) => {
     if (e.target.closest('#bhd-apply')) return bhdApply();
     if (e.target.closest('#bhd-calc')) return bhdCalculateKg();
-    if (e.target.closest('#re-ing-mout-tbody')) soon();
+    if (e.target.closest('#re-ing-malt-tbody')) soon();
   });
 }

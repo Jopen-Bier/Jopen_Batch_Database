@@ -47,9 +47,9 @@ const BEER_RISK_REPORT_TEXT = { standard: 'Standaard', dangerous: 'Gevaarlijk', 
 const BEER_STATUS_REPORT_TEXT = { standard: 'Standaard', npi: 'NPI', to_improve: 'Te verbeteren' };
 
 // recipe_ingredients.timing of a dry hop: 'warm' or 'cold_<°C>' (e.g. 'cold_16',
-// 'cold_2.5'); legacy '16c' / '0c' and plain 'cold' still occur. The same
-// parsing exists as ontleedDryHopTijdstip() in recept-invoer.html,
-// receptoverzicht.html and both batch report generators.
+// 'cold_2.5'); legacy '16c' / '0c' and plain 'cold' still occur. Used by
+// recept-invoer.html; the same parsing still exists as ontleedDryHopTijdstip()
+// in receptoverzicht.html and both batch report generators.
 function parseDryHopTiming(timing) {
   if (timing === 'warm') return { kind: 'warm', tempC: null };
   if (timing === 'cold') return { kind: 'cold', tempC: null };
