@@ -180,6 +180,130 @@ $$;
 
 
 --
+-- Name: create_ingredient_major_version(bigint, jsonb, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.create_ingredient_major_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text) RETURNS bigint
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+declare
+  v_old public.ingredients;
+  v_data jsonb;
+  v_cols text;
+  v_new_id bigint;
+begin
+  select * into v_old from public.ingredients where id = p_ingredient_id for update;
+  if not found then
+    -- FOR UPDATE only sees rows the caller may edit (RLS), so tell the two apart.
+    if exists (select 1 from public.ingredients where id = p_ingredient_id) then
+      raise exception 'You do not have permission to edit ingredients';
+    end if;
+    raise exception 'Ingredient % not found', p_ingredient_id;
+  end if;
+  if v_old.version_status <> 'current' then
+    raise exception 'Ingredient % is no longer the current version; reload the page', p_ingredient_id;
+  end if;
+
+  update public.ingredients
+  set version_status = 'archived', updated_by = auth.uid()
+  where id = p_ingredient_id;
+
+  v_data := (coalesce(p_changes, '{}'::jsonb)
+             - array['id', 'version_major', 'version_minor', 'version_status', 'ingredient_group_id',
+                     'created_at', 'updated_at', 'created_by', 'updated_by'])
+            || jsonb_build_object(
+                 'version_major', v_old.version_major + 1,
+                 'version_minor', 0,
+                 'version_status', 'current',
+                 'ingredient_group_id', v_old.ingredient_group_id,
+                 'created_by', auth.uid(),
+                 'updated_by', auth.uid(),
+                 'created_at', now(),
+                 'updated_at', now());
+
+  -- All columns except identity/generated ones, so new columns are copied too.
+  select string_agg(quote_ident(attname), ', ' order by attnum) into v_cols
+  from pg_attribute
+  where attrelid = 'public.ingredients'::regclass
+    and attnum > 0 and not attisdropped and attidentity = '' and attgenerated = '';
+
+  execute format('insert into public.ingredients (%1$s) select %1$s from jsonb_populate_record($1, $2) returning id', v_cols)
+    using v_old, v_data into v_new_id;
+
+  insert into public.ingredient_revisions
+    (ingredient_id, version_major, version_minor, date, changed_by_name, change_description, user_id)
+  values
+    (v_new_id, v_old.version_major + 1, 0, current_date, p_changed_by_name,
+     format('Major revision from v%s.%s: %s', v_old.version_major, v_old.version_minor, coalesce(p_change_description, '')),
+     auth.uid());
+
+  return v_new_id;
+end;
+$_$;
+
+
+--
+-- Name: create_ingredient_minor_version(bigint, jsonb, text, text, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.create_ingredient_minor_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text, p_expected_minor integer) RETURNS integer
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+declare
+  v_old public.ingredients;
+  v_data jsonb;
+  v_cols text;
+  v_new_minor integer;
+begin
+  select * into v_old from public.ingredients where id = p_ingredient_id for update;
+  if not found then
+    -- FOR UPDATE only sees rows the caller may edit (RLS), so tell the two apart.
+    if exists (select 1 from public.ingredients where id = p_ingredient_id) then
+      raise exception 'You do not have permission to edit ingredients';
+    end if;
+    raise exception 'Ingredient % not found', p_ingredient_id;
+  end if;
+  if v_old.version_status <> 'current' then
+    raise exception 'Ingredient % is no longer the current version; reload the page', p_ingredient_id;
+  end if;
+  if p_expected_minor is not null and coalesce(v_old.version_minor, 0) <> p_expected_minor then
+    raise exception 'Ingredient % was changed by someone else (now v%.%); reload the page',
+      p_ingredient_id, v_old.version_major, v_old.version_minor;
+  end if;
+
+  v_new_minor := coalesce(v_old.version_minor, 0) + 1;
+
+  v_data := (coalesce(p_changes, '{}'::jsonb)
+             - array['id', 'version_major', 'version_minor', 'version_status', 'ingredient_group_id',
+                     'created_at', 'updated_at', 'created_by', 'updated_by'])
+            || jsonb_build_object(
+                 'version_minor', v_new_minor,
+                 'updated_by', auth.uid());
+
+  -- All columns except identity/generated ones; fields not in p_changes keep
+  -- their current value (jsonb_populate_record starts from the current row).
+  select string_agg(quote_ident(attname), ', ' order by attnum) into v_cols
+  from pg_attribute
+  where attrelid = 'public.ingredients'::regclass
+    and attnum > 0 and not attisdropped and attidentity = '' and attgenerated = '';
+
+  execute format('update public.ingredients set (%1$s) = (select %1$s from jsonb_populate_record($1, $2)) where id = $3', v_cols)
+    using v_old, v_data, p_ingredient_id;
+
+  insert into public.ingredient_revisions
+    (ingredient_id, version_major, version_minor, date, changed_by_name, change_description, user_id)
+  values
+    (p_ingredient_id, v_old.version_major, v_new_minor, current_date, p_changed_by_name,
+     coalesce(p_change_description, ''), auth.uid());
+
+  return v_new_minor;
+end;
+$_$;
+
+
+--
 -- Name: current_role_id(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -674,6 +798,104 @@ CREATE FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id uuid) 
                                                                                                                                                                                          order by version_major desc, version_minor desc
                                                                                                                                                                                            limit 1
                                                                                                                                                                                            $$;
+
+
+--
+-- Name: recipe_line_use_current_ingredient(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.recipe_line_use_current_ingredient() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_current bigint;
+begin
+  if new.ingredient_id is not null
+     and exists (select 1 from public.recipes r
+                 where r.id = new.recipe_id and r.status in ('active', 'draft')) then
+    select cur.id into v_current
+    from public.ingredients i
+    join public.ingredients cur
+      on cur.ingredient_group_id = i.ingredient_group_id and cur.version_status = 'current'
+    where i.id = new.ingredient_id and i.version_status = 'archived'
+    limit 1;
+    if v_current is not null then
+      new.ingredient_id := v_current;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+
+--
+-- Name: recipe_lines_follow_current_ingredient(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.recipe_lines_follow_current_ingredient() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  if new.version_status = 'current' and new.ingredient_group_id is not null then
+    update public.recipe_ingredients ri
+    set ingredient_id = new.id
+    from public.ingredients prev, public.recipes r
+    where ri.ingredient_id = prev.id
+      and prev.ingredient_group_id = new.ingredient_group_id
+      and prev.id <> new.id
+      and r.id = ri.recipe_id
+      and r.status in ('active', 'draft');
+
+    update public.lots l
+    set ingredient_id = new.id
+    from public.ingredients prev
+    where l.ingredient_id = prev.id
+      and prev.ingredient_group_id = new.ingredient_group_id
+      and prev.id <> new.id;
+
+    -- Skip a line when its contract has another line in the same ingredient
+    -- group: moving both would break contract_lines_key (contract_id, ingredient_id).
+    update public.contract_lines cl
+    set ingredient_id = new.id
+    from public.ingredients prev
+    where cl.ingredient_id = prev.id
+      and prev.ingredient_group_id = new.ingredient_group_id
+      and prev.id <> new.id
+      and not exists (
+        select 1
+        from public.contract_lines other
+        join public.ingredients oi on oi.id = other.ingredient_id
+        where other.contract_id = cl.contract_id
+          and other.id <> cl.id
+          and oi.ingredient_group_id = new.ingredient_group_id);
+  end if;
+  return null;
+end;
+$$;
+
+
+--
+-- Name: recipe_reactivated_use_current_ingredients(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.recipe_reactivated_use_current_ingredients() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  update public.recipe_ingredients ri
+  set ingredient_id = cur.id
+  from public.ingredients old_version, public.ingredients cur
+  where ri.recipe_id = new.id
+    and ri.ingredient_id = old_version.id
+    and old_version.version_status = 'archived'
+    and cur.ingredient_group_id = old_version.ingredient_group_id
+    and cur.version_status = 'current';
+  return null;
+end;
+$$;
 
 
 --
@@ -2884,58 +3106,6 @@ COMMENT ON COLUMN public.ingredients.malt_equivalent IS 'Mash filter load per kg
 
 
 --
--- Name: ingredients_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-ALTER TABLE public.ingredients ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.ingredients_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
--- Name: inventory_audit_log; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.inventory_audit_log (
-    id bigint NOT NULL,
-    table_name text NOT NULL,
-    row_id text NOT NULL,
-    action text NOT NULL,
-    old_data jsonb,
-    new_data jsonb,
-    changed_by uuid DEFAULT auth.uid(),
-    changed_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT inventory_audit_log_action_check CHECK ((action = ANY (ARRAY['insert'::text, 'update'::text, 'delete'::text])))
-);
-
-
---
--- Name: TABLE inventory_audit_log; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.inventory_audit_log IS 'Who changed what in lots and stock_movements (security phase 6). Written only by log_inventory_change(); append-only.';
-
-
---
--- Name: inventory_audit_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-ALTER TABLE public.inventory_audit_log ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.inventory_audit_log_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
 -- Name: lots; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2985,6 +3155,106 @@ COMMENT ON COLUMN public.lots.order_number IS 'Order number at the supplier (Boo
 --
 
 COMMENT ON COLUMN public.lots.contract_line_id IS 'Contract line this book-in counts against; set on insert by lots_pick_contract_line().';
+
+
+--
+-- Name: ingredient_version_drift; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.ingredient_version_drift WITH (security_invoker='true') AS
+ SELECT 'recipe line'::text AS kind,
+    ri.id AS row_id,
+    r.name AS context,
+    i.id AS ingredient_id,
+    i.name AS ingredient,
+    ((i.version_major || '.'::text) || i.version_minor) AS version
+   FROM ((public.recipe_ingredients ri
+     JOIN public.recipes r ON ((r.id = ri.recipe_id)))
+     JOIN public.ingredients i ON ((i.id = ri.ingredient_id)))
+  WHERE ((r.status = ANY (ARRAY['active'::text, 'draft'::text])) AND (i.version_status = 'archived'::text))
+UNION ALL
+ SELECT 'lot'::text AS kind,
+    l.id AS row_id,
+    l.lot_code AS context,
+    i.id AS ingredient_id,
+    i.name AS ingredient,
+    ((i.version_major || '.'::text) || i.version_minor) AS version
+   FROM (public.lots l
+     JOIN public.ingredients i ON ((i.id = l.ingredient_id)))
+  WHERE (i.version_status = 'archived'::text)
+UNION ALL
+ SELECT 'contract line'::text AS kind,
+    cl.id AS row_id,
+    c.contract_number AS context,
+    i.id AS ingredient_id,
+    i.name AS ingredient,
+    ((i.version_major || '.'::text) || i.version_minor) AS version
+   FROM ((public.contract_lines cl
+     JOIN public.contracts c ON ((c.id = cl.contract_id)))
+     JOIN public.ingredients i ON ((i.id = cl.ingredient_id)))
+  WHERE (i.version_status = 'archived'::text)
+UNION ALL
+ SELECT 'ingredient without current version'::text AS kind,
+    NULL::bigint AS row_id,
+    NULL::text AS context,
+    min(i.id) AS ingredient_id,
+    min(i.name) AS ingredient,
+    NULL::text AS version
+   FROM public.ingredients i
+  GROUP BY i.ingredient_group_id
+ HAVING (count(*) FILTER (WHERE (i.version_status = 'current'::text)) = 0);
+
+
+--
+-- Name: ingredients_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.ingredients ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.ingredients_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: inventory_audit_log; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.inventory_audit_log (
+    id bigint NOT NULL,
+    table_name text NOT NULL,
+    row_id text NOT NULL,
+    action text NOT NULL,
+    old_data jsonb,
+    new_data jsonb,
+    changed_by uuid DEFAULT auth.uid(),
+    changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT inventory_audit_log_action_check CHECK ((action = ANY (ARRAY['insert'::text, 'update'::text, 'delete'::text])))
+);
+
+
+--
+-- Name: TABLE inventory_audit_log; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.inventory_audit_log IS 'Who changed what in lots and stock_movements (security phase 6). Written only by log_inventory_change(); append-only.';
+
+
+--
+-- Name: inventory_audit_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.inventory_audit_log ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.inventory_audit_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
 
 
 --
@@ -5631,6 +5901,27 @@ CREATE TRIGGER trg_processing_sessions_updated_at BEFORE UPDATE ON public.proces
 --
 
 CREATE TRIGGER trg_recipe_cellar_steps_updated_at BEFORE UPDATE ON public.recipe_cellar_steps FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: recipe_ingredients trg_recipe_line_use_current_ingredient; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_recipe_line_use_current_ingredient BEFORE INSERT OR UPDATE OF ingredient_id ON public.recipe_ingredients FOR EACH ROW EXECUTE FUNCTION public.recipe_line_use_current_ingredient();
+
+
+--
+-- Name: ingredients trg_recipe_lines_follow_current_ingredient; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_recipe_lines_follow_current_ingredient AFTER INSERT OR UPDATE OF version_status ON public.ingredients FOR EACH ROW WHEN ((new.version_status = 'current'::text)) EXECUTE FUNCTION public.recipe_lines_follow_current_ingredient();
+
+
+--
+-- Name: recipes trg_recipe_reactivated_use_current_ingredients; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_recipe_reactivated_use_current_ingredients AFTER UPDATE OF status ON public.recipes FOR EACH ROW WHEN (((new.status = ANY (ARRAY['active'::text, 'draft'::text])) AND (old.status IS DISTINCT FROM new.status))) EXECUTE FUNCTION public.recipe_reactivated_use_current_ingredients();
 
 
 --
@@ -9236,6 +9527,24 @@ GRANT ALL ON FUNCTION public.convert_quantity(q numeric, p_from text, p_to text)
 
 
 --
+-- Name: FUNCTION create_ingredient_major_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.create_ingredient_major_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.create_ingredient_major_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text) TO service_role;
+GRANT ALL ON FUNCTION public.create_ingredient_major_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text) TO authenticated;
+
+
+--
+-- Name: FUNCTION create_ingredient_minor_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text, p_expected_minor integer); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.create_ingredient_minor_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text, p_expected_minor integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.create_ingredient_minor_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text, p_expected_minor integer) TO service_role;
+GRANT ALL ON FUNCTION public.create_ingredient_minor_version(p_ingredient_id bigint, p_changes jsonb, p_change_description text, p_changed_by_name text, p_expected_minor integer) TO authenticated;
+
+
+--
 -- Name: FUNCTION current_role_id(); Type: ACL; Schema: public; Owner: -
 --
 
@@ -9341,6 +9650,33 @@ REVOKE ALL ON FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id
 GRANT ALL ON FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id uuid) TO service_role;
 GRANT ALL ON FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id uuid) TO authenticated;
 GRANT ALL ON FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id uuid) TO claude_reader;
+
+
+--
+-- Name: FUNCTION recipe_line_use_current_ingredient(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.recipe_line_use_current_ingredient() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.recipe_line_use_current_ingredient() TO service_role;
+GRANT ALL ON FUNCTION public.recipe_line_use_current_ingredient() TO authenticated;
+
+
+--
+-- Name: FUNCTION recipe_lines_follow_current_ingredient(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.recipe_lines_follow_current_ingredient() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.recipe_lines_follow_current_ingredient() TO service_role;
+GRANT ALL ON FUNCTION public.recipe_lines_follow_current_ingredient() TO authenticated;
+
+
+--
+-- Name: FUNCTION recipe_reactivated_use_current_ingredients(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.recipe_reactivated_use_current_ingredients() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.recipe_reactivated_use_current_ingredients() TO service_role;
+GRANT ALL ON FUNCTION public.recipe_reactivated_use_current_ingredients() TO authenticated;
 
 
 --
@@ -10153,6 +10489,24 @@ GRANT SELECT ON TABLE public.ingredients TO claude_reader;
 
 
 --
+-- Name: TABLE lots; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lots TO authenticated;
+GRANT ALL ON TABLE public.lots TO service_role;
+GRANT SELECT ON TABLE public.lots TO claude_reader;
+
+
+--
+-- Name: TABLE ingredient_version_drift; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.ingredient_version_drift TO authenticated;
+GRANT ALL ON TABLE public.ingredient_version_drift TO service_role;
+GRANT SELECT ON TABLE public.ingredient_version_drift TO claude_reader;
+
+
+--
 -- Name: SEQUENCE ingredients_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
@@ -10174,15 +10528,6 @@ GRANT SELECT ON TABLE public.inventory_audit_log TO authenticated;
 
 GRANT SELECT,USAGE ON SEQUENCE public.inventory_audit_log_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.inventory_audit_log_id_seq TO service_role;
-
-
---
--- Name: TABLE lots; Type: ACL; Schema: public; Owner: -
---
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lots TO authenticated;
-GRANT ALL ON TABLE public.lots TO service_role;
-GRANT SELECT ON TABLE public.lots TO claude_reader;
 
 
 --
