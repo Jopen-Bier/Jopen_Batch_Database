@@ -2651,48 +2651,16 @@ async function createNewRecipe() {
   message.textContent = 'Saving…';
   message.className = 're-message';
 
-  const { data: { session } } = await supabaseClient.auth.getSession();
-  const userId = session?.user?.id ?? null;
-
-  const { data: newRecipe, error: recipeErr } = await supabaseClient
-    .from('recipes')
-    .insert({
-      ...baseData,
-      version_major: 1,
-      version_minor: 0,
-      created_by: userId,
-      updated_by: userId,
-    })
-    .select()
-    .single();
-
-  if (recipeErr) {
-    message.textContent = 'Could not create recipe: ' + recipeErr.message;
+  const { data: saved, error } = await saveRecipeAtomic('new', null, baseData, null, null);
+  if (error || !saved) {
+    message.textContent = 'Could not create recipe (nothing was saved): ' + (error?.message || 'no result');
     message.className = 're-message fout';
     return;
   }
-
-  const newId = newRecipe.id;
-  const error = await writeRelatedData(newId);
-  if (error) {
-    message.textContent = 'Recipe created, but: ' + error;
-    message.className = 're-message fout';
-    return;
-  }
-
-  await supabaseClient.from('recipe_revisions').insert({
-    recipe_id: newId,
-    version_major: 1,
-    version_minor: 0,
-    date: new Date().toISOString().slice(0, 10),
-    changed_by_name: currentUser.name,
-    change_description: 'Initial version',
-    user_id: userId,
-  });
 
   message.textContent = 'Recipe created!';
   message.className = 're-message ok';
-  stayInRecipe(newId, 'Recipe created (v1.0).');
+  stayInRecipe(saved.id, 'Recipe created (v1.0).');
 }
 
 // -- Save bar (always visible at the bottom) + save popup --
@@ -2745,7 +2713,7 @@ function closeSaveModal() {
 }
 
 // Prevents double or overlapping save cycles: a double click (or a slow
-// connection plus an impatient second click) used to run writeRelatedData()
+// connection plus an impatient second click) used to run the save
 // two or three times at once, and the cycles could interleave. A simple
 // boolean lock plus disabling the buttons while saving makes a second
 // simultaneous cycle impossible.
@@ -2826,129 +2794,37 @@ async function saveExistingRecipe(mode) {
   message.textContent = 'Saving…';
   message.className = 're-message';
 
-  const { data: { session } } = await supabaseClient.auth.getSession();
-  const userId = session?.user?.id ?? null;
-  const today = new Date().toISOString().slice(0, 10);
-
-  if (mode === 'overwrite') {
-    // Unregistered correction: only update the data itself. No change to the
-    // version number or updated_by/updated_at on the recipe, and the revision
-    // log is not touched -- meant for quickly fixing small mistakes, not for
-    // anything that belongs in the history.
-    const { error: updateErr } = await supabaseClient
-      .from('recipes')
-      .update({ ...baseData })
-      .eq('id', existingRecipe.id);
-
-    if (updateErr) {
-      message.textContent = 'Save failed: ' + updateErr.message;
-      message.className = 're-message fout';
-      return;
-    }
-
-    const error = await writeRelatedData(existingRecipe.id);
-    if (error) {
-      message.textContent = 'Recipe updated, but: ' + error;
-      message.className = 're-message fout';
-      return;
-    }
-
-    message.textContent = `Saved (v${existingRecipe.version_major}.${existingRecipe.version_minor}, unregistered correction).`;
-    message.className = 're-message ok';
-    stayInRecipe(existingRecipe.id, `Saved (v${existingRecipe.version_major}.${existingRecipe.version_minor}, unregistered correction).`);
-    return;
-  }
-
-  if (mode === 'minor') {
-    const newMinor = (existingRecipe.version_minor ?? 0) + 1;
-
-    const { error: updateErr } = await supabaseClient
-      .from('recipes')
-      .update({ ...baseData, version_minor: newMinor, updated_by: userId })
-      .eq('id', existingRecipe.id);
-
-    if (updateErr) {
-      message.textContent = 'Save failed: ' + updateErr.message;
-      message.className = 're-message fout';
-      return;
-    }
-
-    const error = await writeRelatedData(existingRecipe.id);
-    if (error) {
-      message.textContent = 'Recipe updated, but: ' + error;
-      message.className = 're-message fout';
-      return;
-    }
-
-    await supabaseClient.from('recipe_revisions').insert({
-      recipe_id: existingRecipe.id,
-      version_major: existingRecipe.version_major,
-      version_minor: newMinor,
-      date: today,
-      changed_by_name: currentUser.name,
-      change_description,
-      user_id: userId,
-    });
-
-    message.textContent = `Saved as v${existingRecipe.version_major}.${newMinor}.`;
-    message.className = 're-message ok';
-    stayInRecipe(existingRecipe.id, `Saved as v${existingRecipe.version_major}.${newMinor}.`);
-    return;
-  }
-
-  const { error: archiveErr } = await supabaseClient
-    .from('recipes')
-    .update({ status: 'archived', updated_by: userId })
-    .eq('id', existingRecipe.id);
-
-  if (archiveErr) {
-    message.textContent = 'Could not archive current version: ' + archiveErr.message;
+  const dbMode = mode === 'overwrite' ? 'correction' : mode;
+  const { data: saved, error } = await saveRecipeAtomic(dbMode, existingRecipe.id, baseData, change_description, existingRecipe);
+  if (error || !saved) {
+    message.textContent = 'Save failed (nothing was changed): ' + (error?.message || 'no result');
     message.className = 're-message fout';
     return;
   }
 
-  const newMajor = (existingRecipe.version_major ?? 1) + 1;
-
-  const { data: newRecipe, error: recipeErr } = await supabaseClient
-    .from('recipes')
-    .insert({
-      ...baseData,
-      version_major: newMajor,
-      version_minor: 0,
-      recipe_group_id: existingRecipe.recipe_group_id,
-      created_by: userId,
-      updated_by: userId,
-    })
-    .select()
-    .single();
-
-  if (recipeErr) {
-    message.textContent = 'Failed to create new version: ' + recipeErr.message;
-    message.className = 're-message fout';
-    return;
-  }
-
-  const newId = newRecipe.id;
-  const error = await writeRelatedData(newId);
-  if (error) {
-    message.textContent = 'New version created, but: ' + error;
-    message.className = 're-message fout';
-    return;
-  }
-
-  await supabaseClient.from('recipe_revisions').insert({
-    recipe_id: newId,
-    version_major: newMajor,
-    version_minor: 0,
-    date: today,
-    changed_by_name: currentUser.name,
-    change_description: `Major revision from v${existingRecipe.version_major}.${existingRecipe.version_minor}: ${change_description}`,
-    user_id: userId,
-  });
-
-  message.textContent = `Saved as new version v${newMajor}.0.`;
+  const text = mode === 'overwrite'
+    ? `Saved (v${saved.version_major}.${saved.version_minor}, unregistered correction).`
+    : mode === 'minor'
+      ? `Saved as v${saved.version_major}.${saved.version_minor}.`
+      : `Saved as new version v${saved.version_major}.0.`;
+  message.textContent = text;
   message.className = 're-message ok';
-  stayInRecipe(newRecipe.id, `Saved as new version v${newMajor}.0.`);
+  stayInRecipe(saved.id, text);
+}
+
+// Saves the whole recipe in one database transaction (save_recipe): the
+// recipe row, the related tables, ingredient lines, cellar plan and revision
+// entry are all saved, or nothing is. Returns { data, error }.
+async function saveRecipeAtomic(mode, recipeId, baseData, changeDescription, expected) {
+  return supabaseClient.rpc('save_recipe', {
+    p_recipe_id: recipeId,
+    p_mode: mode,
+    p_data: { recipe: baseData, ...collectRelatedData() },
+    p_change_description: changeDescription || null,
+    p_changed_by_name: currentUser?.name ?? null,
+    p_expected_major: expected ? expected.version_major ?? null : null,
+    p_expected_minor: expected ? (expected.version_minor ?? 0) : null,
+  });
 }
 
 // Total WP hop / Total dry hop: separate totals next to the per-hop totals
@@ -2968,7 +2844,9 @@ function calculateHopTotals() {
   return { totalWpHop, totalDryHop };
 }
 
-async function writeRelatedData(recipeId) {
+// Everything the form holds besides the recipe row, as the p_data parts of
+// save_recipe(). Reads the form only; nothing is written here.
+function collectRelatedData() {
   const specs = readParamGrid(SPECS_FIELDS);
   const ferm = readParamGrid(FERM_FIELDS);
   const brewing = readFieldsGrid(BREWING_FIELDS);
@@ -3003,47 +2881,20 @@ async function writeRelatedData(recipeId) {
   const comments = commentsText ? [commentsText] : [];
   const ingredientLines = readAllIngredientLines();
 
-  const { error: specsErr } = await supabaseClient.from('recipe_specs').upsert({ recipe_id: recipeId, ...specs });
-  if (specsErr) return 'end product specifications: ' + specsErr.message;
-
-  const { error: fermErr } = await supabaseClient.from('recipe_fermentation').upsert({ recipe_id: recipeId, ...ferm });
-  if (fermErr) return 'process parameters: ' + fermErr.message;
-
-  const { error: brewingErr } = await supabaseClient.from('recipe_brewing_specs').upsert({ recipe_id: recipeId, ...brewing, ...readBrewhouseDesign() });
-  if (brewingErr) return 'brewing parameters: ' + brewingErr.message;
-
-  const { error: waterErr } = await supabaseClient.from('recipe_water').upsert({ recipe_id: recipeId, ...water });
-  if (waterErr) return 'target water profile: ' + waterErr.message;
-
-  const { error: packagingErr } = await supabaseClient.from('recipe_packaging').upsert({ recipe_id: recipeId, ...packaging, formats });
-  if (packagingErr) return 'packaging: ' + packagingErr.message;
-
-  const { error: processStepsErr } = await supabaseClient.from('recipe_process_steps').upsert({ recipe_id: recipeId, ...processSteps });
-  if (processStepsErr) return 'process steps: ' + processStepsErr.message;
-
-  const { error: costsErr } = await supabaseClient.from('recipe_costs').upsert({ recipe_id: recipeId, ...costs });
-  if (costsErr) return 'costs: ' + costsErr.message;
-
-  const { error: commentsErr } = await supabaseClient.from('recipe_comments').upsert({ recipe_id: recipeId, comments });
-  if (commentsErr) return 'comments: ' + commentsErr.message;
-
-  // One transaction: existing lines are updated (they keep their id), new ones
-  // inserted, removed ones deleted. A failure leaves the old lines untouched.
-  const { error: ingredientErr } = await supabaseClient.rpc('save_recipe_ingredients', {
-    p_recipe_id: recipeId,
-    p_lines: ingredientLines.concat(readBaseBeerLines()),
-  });
-  if (ingredientErr) return 'ingredients: ' + ingredientErr.message;
-
-  // Cellar plan as shown, then regenerated from the saved recipe data. When
-  // the plan block did not load, only regenerate.
-  const cellarSteps = readCellarPlan();
-  const { error: cellarErr } = cellarSteps
-    ? await supabaseClient.rpc('save_recipe_cellar_steps', { p_recipe_id: recipeId, p_steps: cellarSteps })
-    : await supabaseClient.rpc('generate_recipe_cellar_steps', { p_recipe_id: recipeId });
-  if (cellarErr) return 'cellar plan: ' + cellarErr.message;
-
-  return null;
+  return {
+    specs,
+    fermentation: ferm,
+    brewing_specs: { ...brewing, ...readBrewhouseDesign() },
+    water,
+    packaging: { ...packaging, formats },
+    process_steps: processSteps,
+    costs,
+    comments,
+    ingredient_lines: ingredientLines.concat(readBaseBeerLines()),
+    // Cellar plan as shown (saved, then regenerated from the saved recipe
+    // data); null when the plan block did not load: only regenerate.
+    cellar_steps: readCellarPlan() || null,
+  };
 }
 
 // ============================================================================
