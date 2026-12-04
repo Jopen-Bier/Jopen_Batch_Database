@@ -2,6 +2,8 @@
 """Repo guard, run by .github/workflows/guard.yml on every push and PR.
 
 Checks
+0. Paged queries (fetchAllRows / vfHaalAlleRijenOp) end with an order on a
+   unique key, see check_paged_queries().
 1. Copies of shared functions: no page or script defines its own copy of a
    function exported by jopen-utils.js or brew-calculations.js (also catches
    renamed copies such as escapeHtmlLokaal, and the old Dutch names).
@@ -247,10 +249,40 @@ def check_pinned_actions():
                 report(path, no, f'Action not pinned to a commit SHA: {m.group(1)} (use owner/repo@<40-char sha> # vX.Y.Z)')
 
 
+# ---------------------------------------------------------------- paging
+# fetchAllRows() / vfHaalAlleRijenOp() fetch more than 1000 rows in pages of
+# .range(). Without an order on a unique key the database may return the rows
+# in a different order per page: rows are then counted twice or not at all
+# (the 2026 consumption forecast lost Flaked Maize; 04-12). So the query passed
+# in must end with .order('id') (or 'batch_id' for the batch views).
+PAGED_CALL = re.compile(r'\b(fetchAllRows|vfHaalAlleRijenOp)\(')
+UNIQUE_KEYS = ('id', 'batch_id')
+
+
+def check_paged_queries():
+    for path in sorted(list(ROOT.glob('*.html')) + list(ROOT.glob('*.js'))):
+        text = path.read_text(encoding='utf-8')
+        for m in PAGED_CALL.finditer(text):
+            if text[max(0, m.start() - 9):m.start()].endswith('function '):
+                continue  # the definition itself
+            i, depth = m.end(), 1
+            while depth and i < len(text):
+                depth += {'(': 1, ')': -1}.get(text[i], 0)
+                i += 1
+            arg = text[m.end():i - 1].strip()
+            if re.fullmatch(r'[A-Za-z_$][\w$]*(\s*,.*)?', arg, re.S):
+                continue  # a variable passed through (the helper's own callers are checked)
+            orders = re.findall(r"\.order\('([^']+)'", arg)
+            if not orders or orders[-1] not in UNIQUE_KEYS:
+                line = text.count('\n', 0, m.start()) + 1
+                report(path, line, f"{m.group(1)}() query must end with .order('id') (a unique key), or pages can skip or repeat rows")
+
+
 if __name__ == '__main__':
     check_helper_copies()
     check_migrations()
     check_pinned_actions()
+    check_paged_queries()
     for f in findings:
         print(f)
     if findings:

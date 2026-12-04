@@ -26,6 +26,10 @@ function vfCanoniekeEenheid(waarde) {
 
 // Supabase/PostgREST beperkt elk antwoord standaard tot 1000 rijen -- zelfde
 // paginerings-patroon als elders in de app (ingredienten.html, receptoverzicht.html).
+// The query MUST end with an order on a unique key (e.g. .order('id')): without
+// it the database may return the rows in a different order for each page, so
+// rows get counted twice or not at all (the 2026 forecast lost Flaked Maize,
+// Pils malt was 25% too low; Jaap, 04-12).
 async function vfHaalAlleRijenOp(query) {
   const PAGINA = 1000;
   let vanaf = 0;
@@ -88,14 +92,14 @@ async function vfBerekenVerbruik(supabaseClient, periodes) {
   // 1a. Splits (see 1b) are fetched up front so that planned brews and split target
   // recipes can both be resolved to the newest version of their recipe group.
   const { data: splits, error: splitErr } = await vfHaalAlleRijenOp(
-    supabaseClient.from('brew_planning_splits').select('brew_planning_id, recipe_id, recipe_group_id, hl').in('brew_planning_id', planning.map(p => p.id))
+    supabaseClient.from('brew_planning_splits').select('brew_planning_id, recipe_id, recipe_group_id, hl').in('brew_planning_id', planning.map(p => p.id)).order('id')
   );
   if (splitErr) return { error: splitErr };
 
   const groupIds = [...new Set([...planning, ...(splits || [])].map(r => r.recipe_group_id).filter(Boolean))];
   if (groupIds.length > 0) {
     const { data: groupRecipes, error: groupErr } = await vfHaalAlleRijenOp(
-      supabaseClient.from('recipes').select('id, recipe_group_id, version_major, version_minor').in('recipe_group_id', groupIds)
+      supabaseClient.from('recipes').select('id, recipe_group_id, version_major, version_minor').in('recipe_group_id', groupIds).order('id')
     );
     if (groupErr) return { error: groupErr };
     const newestPerGroup = vfNewestVersionPerGroup(groupRecipes);
@@ -129,7 +133,7 @@ async function vfBerekenVerbruik(supabaseClient, periodes) {
 
   // 2. Receptregels (ingrediënten) van al die recepten in één keer ophalen.
   const { data: ingredientRegels, error: ingErr } = await vfHaalAlleRijenOp(
-    supabaseClient.from('recipe_ingredients').select('recipe_id, rol:addition_type, ingredient_id, hoeveelheid:quantity, eenheid:unit').in('recipe_id', receptIds)
+    supabaseClient.from('recipe_ingredients').select('recipe_id, rol:addition_type, ingredient_id, hoeveelheid:quantity, eenheid:unit').in('recipe_id', receptIds).order('id')
   );
   if (ingErr) return { error: ingErr };
 
