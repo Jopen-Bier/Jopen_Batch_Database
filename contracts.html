@@ -185,7 +185,7 @@
         fetchAllRows(supabaseClient.from('ingredients').select('id, name, unit, supplier, supplier_2, supplier_3, ingredient_group_id, version_status').order('id')),
         supabaseClient.from('contracts').select('id, supplier, contract_number, start_date, end_date, note').order('start_date'),
         fetchAllRows(supabaseClient.from('contract_line_status').select('id, contract_id, ingredient_id, ingredient_group_id, quantity, unit, price, booked, open, book_ins').order('id')),
-        fetchAllRows(supabaseClient.from('lots').select('id, contract_line_id, lot_code, order_number, order_date, received_date, quantity_received, unit').not('contract_line_id', 'is', null).order('received_date')),
+        fetchAllRows(supabaseClient.from('lots').select('id, contract_line_id, lot_code, order_number, order_date, received_date, quantity_received, unit').not('contract_line_id', 'is', null).order('received_date').order('id')),
       ]);
       const failed = [suppliers, ingredients, contracts, lines, lots].find((r) => r.error);
       if (failed) {

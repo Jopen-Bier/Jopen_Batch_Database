@@ -842,6 +842,7 @@
         .from('brew_planning_history_detailed')
         .select('id, brew_planning_id, actie:action, voor:before, na:after, gewijzigd_door:updated_by, gewijzigd_door_naam:updated_by_name, gewijzigd_op:updated_at')
         .order('updated_at', { ascending: false })
+        .order('id', { ascending: false }) // tiebreaker: equal timestamps must not shift between pages
         .range(histOffset, histOffset + HIST_PAGE_SIZE - 1);
 
       if (gebruikerFilter) query = query.eq('updated_by', gebruikerFilter);
@@ -1525,7 +1526,7 @@
       for (let w = 1; w <= weken; w++) maandVanWeek[w] = mondayOfIsoWeek(jaar, w).getUTCMonth();
 
       const { data, error } = await fetchAllRows(
-        supabaseClient.from('brew_planning').select('id, recipe_id, recipe_group_id, week_number, aantal_brouwsels:brew_count, hl').eq('iso_year', jaar)
+        supabaseClient.from('brew_planning').select('id, recipe_id, recipe_group_id, week_number, aantal_brouwsels:brew_count, hl').eq('iso_year', jaar).order('id')
       );
       if (error) { console.error('Kon planning voor Total planned niet laden:', error); return {}; }
 

@@ -396,7 +396,7 @@ const LOSSES = {
   intro: 'Cellar loss (GLT to HBT) and filling loss (HBT to package) of closed batches, calculated as on the Filling report. Losses are a share of the beer the batch processed itself: into the GLT plus beer received, minus splits before processing.',
   checks: LOSS_CHECKS,
   async load() {
-    const res = await fetchAllRows(supabaseClient.from('batch_volume_balance').select('*').eq('stage', 'closed').order('batch_number'));
+    const res = await fetchAllRows(supabaseClient.from('batch_volume_balance').select('*').eq('stage', 'closed').order('batch_number').order('batch_id'));
     if (res.error) throw res.error;
     return res.data.map(batchLoss);
   },

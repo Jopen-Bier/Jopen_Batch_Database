@@ -843,7 +843,7 @@ async function laadIngredienten() {
     // dat laatste kostte alleen al een stuk of 9 gepagineerde requests en was
     // de belangrijkste reden dat deze pagina bijna 10s duurde om te laden.
     supabaseClient.from('ingredient_usage_counts').select('ingredient_id, aantal_recepten:recipe_count'),
-    fetchAllRows(supabaseClient.from('ingredient_revisions').select('ingredient_id, datum:date')),
+    fetchAllRows(supabaseClient.from('ingredient_revisions').select('ingredient_id, datum:date').order('id')),
     // Alleen actieve product sheets nodig voor het stoplicht -- lichte
     // aparte query i.p.v. alle documenten van alle ingrediënten op te halen.
     psTypeId

@@ -179,7 +179,7 @@
     async function openAddAdditionDialog() {
       document.getElementById('bw-add-dialog')?.remove();
       if (!ingredientChoices) {
-        const { data, error } = await fetchAllRows(supabaseClient.from('ingredients').select('id, name, unit').order('name'));
+        const { data, error } = await fetchAllRows(supabaseClient.from('ingredients').select('id, name, unit').order('name').order('id'));
         if (error) { page.save.failed(error.message); return; }
         ingredientChoices = data;
       }

@@ -17,20 +17,33 @@ assert.strictEqual(vf.vfResolveRecipeId({ recipe_id: 669, recipe_group_id: null 
 assert.strictEqual(vf.vfResolveRecipeId({ recipe_id: 5, recipe_group_id: 'unknown' }, newest), 5);
 
 // Minimal fake Supabase client: chainable filters, resolves with rows from `db`.
+// Like the real database, rows come back sorted when .order() is used; without
+// it a page (.range) may come back in a different order each time: here every
+// page sees the rows rotated by its offset, so unordered paging skips/repeats rows.
 function fakeClient(db) {
   return {
     from(table) {
       const filters = [];
+      const orders = [];
       const q = {
         select() { return q; },
         eq(c, v) { filters.push(r => r[c] === v); return q; },
         gte(c, v) { filters.push(r => r[c] >= v); return q; },
         lte(c, v) { filters.push(r => r[c] <= v); return q; },
         in(c, vs) { filters.push(r => vs.includes(r[c])); return q; },
-        range(a, b) { return Promise.resolve(run().slice(a, b + 1)).then(data => ({ data, error: null })); },
+        order(c) { orders.push(c); return q; },
+        range(a, b) {
+          let rows = run();
+          if (!orders.length && a > 0) rows = rows.slice(a % rows.length).concat(rows.slice(0, a % rows.length)).reverse();
+          return Promise.resolve(rows.slice(a, b + 1)).then(data => ({ data, error: null }));
+        },
         then(ok, fail) { return Promise.resolve({ data: run(), error: null }).then(ok, fail); },
       };
-      const run = () => (db[table] || []).filter(r => filters.every(f => f(r)));
+      const run = () => {
+        const rows = (db[table] || []).filter(r => filters.every(f => f(r)));
+        if (orders.length) rows.sort((x, y) => { for (const c of orders) { if (x[c] < y[c]) return -1; if (x[c] > y[c]) return 1; } return 0; });
+        return rows;
+      };
       return q;
     },
   };
@@ -74,5 +87,21 @@ db.ingredients.forEach(i => { i.naam = i.name; i.eenheid = i.unit; });
   assert.strictEqual(res.perIngredient['2|kg'].totaal, 120);
   assert.strictEqual(res.perIngredient['4|kg'].totaal, 60);
   assert.strictEqual(res.perIngredient['2|kg'].perWeek['2026-W46'], 120);
+
+  // Paging (04-12): 2500 recipe lines come in three pages of 1000. Every line
+  // must be counted exactly once, also when the database returns each page in
+  // a different order (the 2026 forecast lost Flaked Maize this way).
+  const big = {
+    brew_planning: [{ id: 1, recipe_id: 900, recipe_group_id: 'big', aantal_brouwsels: 1, iso_year: 2026, week_number: 10 }],
+    brew_planning_splits: [],
+    recipes: [{ id: 900, recipe_group_id: 'big', version_major: 1, version_minor: 0, naam: 'Big', brouwsel_hl: 100 }],
+    recipe_ingredients: Array.from({ length: 2500 }, (_, i) => ({ id: i + 1, recipe_id: 900, rol: 'malt', ingredient_id: 1000 + i, hoeveelheid: 1, eenheid: 'kg' })),
+    ingredients: Array.from({ length: 2500 }, (_, i) => ({ id: 1000 + i, naam: 'M' + i, eenheid: 'kg' })),
+  };
+  const paged = await vf.vfBerekenVerbruik(fakeClient(big), [{ jaar: 2026, vanWeek: 1, totWeek: 53 }]);
+  assert.ok(!paged.error, paged.error && paged.error.message);
+  const malt = Object.values(paged.perRol.malt);
+  assert.strictEqual(malt.length, 2500, 'every recipe line once');
+  assert.ok(malt.every(r => r.totaal === 1), 'no line counted twice');
   console.log('voorraad-forecast tests passed');
 })().catch(e => { console.error(e); process.exit(1); });

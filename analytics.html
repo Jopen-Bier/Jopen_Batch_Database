@@ -255,13 +255,14 @@ async function laadData() {
       .from('ingredients')
       .select('id, naam:name, leverancier:supplier, status, allergenen:allergens, ingredient_categories(name)')
       .eq('version_status', 'current')
-      .order('name')),
+      .order('name').order('id')),
     psTypeId
       ? fetchAllRows(supabaseClient
           .from('ingredient_documents')
           .select('ingredient_id, revisiedatum:revision_date')
           .eq('document_type_id', psTypeId)
-          .eq('status', 'active'))
+          .eq('status', 'active')
+          .order('id'))
       : Promise.resolve({ data: [], error: null }),
   ]);
   if (ingRes.error) throw ingRes.error;
