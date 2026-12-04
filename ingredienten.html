@@ -187,6 +187,10 @@
      onderaan, zelfde patroon als de savebar op de receptenpagina, i.p.v.
      onderaan een (mogelijk lange) kaart-lijst waar je eerst naartoe moet
      scrollen. */
+  /* Edit lock (edit-lock.js): who is editing, Take over for admins. */
+  .ing-lock-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: #fdf1d8; border: 1px solid #c8861f; color: #5a3a10; border-radius: 8px; padding: 10px 14px; margin: 8px 0 14px; font-size: 14px; }
+  .ing-lock-banner button { margin-left: auto; }
+  .ing-bewerk-btn:disabled { background: #b9b2a3; cursor: not-allowed; }
   .ing-savebar {
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 40;
     background: #fff; border-top: 3px solid var(--amber);
@@ -429,6 +433,7 @@
 
   <div id="ing-detail">
     <a class="ing-back" id="ing-back-btn">&larr; Back to overview</a>
+    <div id="ing-lock-banner" class="ing-lock-banner" role="status" style="display:none;"></div>
     <div class="ing-detail-grid">
       <div id="ing-detail-container"></div>
       <div class="ing-used-in-panel">
@@ -509,6 +514,7 @@
 
 <script src="config.js"></script>
 <script src="jopen-utils.js"></script>
+<script src="edit-lock.js"></script>
 <script src="db-legacy-names.js"></script>
 <script src="nav.js"></script>
 <script src="product-sheets.js"></script>
@@ -824,6 +830,7 @@ document.getElementById('ing-nieuw-btn').addEventListener('click', toonNieuwForm
 
 async function laadIngredienten() {
   const container = document.getElementById('ing-list-container');
+  ingredientEditLocks = await loadEditLocks(supabaseClient, 'ingredient');
   const psTypeId = productSheetTypeId();
   const [ingResult, usageResult, revisieResult, productSheetResult] = await Promise.all([
     supabaseClient
@@ -1108,9 +1115,12 @@ function ingRijActiesHtml(i) {
   const archiveIcon = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="3.2" rx="0.8"/><path d="M4.5 7.2V16a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V7.2"/><path d="M8.2 10.8h3.6"/></svg>`;
   const deleteIcon = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5.5h12"/><path d="M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/><path d="M5.5 5.5 6.2 16a1 1 0 0 0 1 1h5.6a1 1 0 0 0 1-1l0.7-10.5"/></svg>`;
 
-  const editBtn = magIngBewerken
-    ? `<button type="button" class="row-action-btn edit" data-id="${i.id}" title="Edit" onclick="event.stopPropagation(); toonDetail('${i.id}', true)">${editIcon}</button>`
-    : '';
+  // Someone else is editing: Edit disabled, the tooltip says who and since when.
+  const lockTitle = editLockTitle(ingredientEditLocks.get(i.ingredient_group_id));
+  const editBtn = !magIngBewerken ? ''
+    : lockTitle
+      ? `<button type="button" class="row-action-btn edit disabled" data-id="${i.id}" title="${escapeHtml(lockTitle)}" aria-disabled="true" onclick="event.stopPropagation()">${editIcon}</button>`
+      : `<button type="button" class="row-action-btn edit" data-id="${i.id}" title="Edit" onclick="event.stopPropagation(); toonDetail('${i.id}', true)">${editIcon}</button>`;
   const archiveBtn = magIngBewerken
     ? `<button type="button" class="row-action-btn archive${alGearchiveerd ? ' disabled' : ''}" data-id="${i.id}" data-naam="${escapeHtml(i.naam)}" title="${alGearchiveerd ? 'Already phased out' : 'Archive (phase out)'}">${archiveIcon}</button>`
     : '';
@@ -1163,7 +1173,7 @@ function toonDetail(id, directBewerken) {
   // The edit form itself is completely unchanged.
   if (directBewerken && magIngBewerken) {
     const i = alleIngredienten.find(x => String(x.id) === String(id));
-    if (i) renderDetailBewerken(i);
+    if (i) startIngredientEdit(i);
   }
 }
 
@@ -1607,6 +1617,79 @@ function toonIngSavebar(infoTekst, opslaanLabel, onOpslaan, onAnnuleren) {
 }
 function verbergIngSavebar() {
   document.getElementById('ing-savebar').style.display = 'none';
+  // Every way out of edit mode (Save, Cancel, Back, New) passes here.
+  releaseIngredientEditLock();
+  showIngredientLockBanner('');
+}
+
+// ----------------------------------------------------------------------------
+// Edit lock (edit-lock.js): one person edits an ingredient at a time. Held per
+// ingredient_group_id while the edit form is open, renewed every minute,
+// released when edit mode ends or the page is left. Others get Edit disabled
+// with "<name> is editing since <time>"; admins can take over.
+// ----------------------------------------------------------------------------
+let ingredientEditLock = null;
+let ingredientEditLocks = new Map();   // ingredient_group_id -> { holder, since, is_mine }
+
+function showIngredientLockBanner(html) {
+  const banner = document.getElementById('ing-lock-banner');
+  if (!html) { banner.style.display = 'none'; banner.innerHTML = ''; return; }
+  banner.innerHTML = html;
+  banner.style.display = 'flex';
+}
+
+function releaseIngredientEditLock() {
+  if (ingredientEditLock) { ingredientEditLock.release(); ingredientEditLock = null; }
+}
+
+// Opens the edit form only when this user gets the lock.
+async function startIngredientEdit(i) {
+  showIngredientLockBanner('');
+  if (!i.ingredient_group_id) { renderDetailBewerken(i); return; }
+  const lock = createEditLock(supabaseClient, 'ingredient', i.ingredient_group_id, {
+    onLost: () => {
+      const btn = document.getElementById('ing-savebar-save-btn');
+      if (btn) btn.disabled = true;
+      showIngredientLockBanner('<span>Someone else has taken over editing this ingredient. Saving is disabled; cancel to see the latest version.</span>');
+    },
+  });
+  const res = await lock.acquire();
+  if (res.error) {
+    // The lock could not be checked: do not lock the user out (the version
+    // check on save still prevents overwriting someone else's change).
+    console.warn('Edit lock check failed:', res.error);
+    renderDetailBewerken(i);
+    return;
+  }
+  if (!res.acquired) {
+    const who = editLockTitle(res);
+    showIngredientLockBanner(`<span><b>Cannot edit:</b> ${escapeHtml(who)}. You can edit once they close it (or after 10 minutes without activity).</span>`
+      + (res.can_take_over ? '<button type="button" class="ing-bewerk-btn" id="ing-lock-take-over" style="margin-top:0;">Take over editing</button>' : ''));
+    const takeOver = document.getElementById('ing-lock-take-over');
+    if (takeOver) takeOver.addEventListener('click', async () => {
+      if (!confirm(`${who}. Take over? Their unsaved changes cannot be saved any more.`)) return;
+      const again = await lock.acquire(true);
+      if (again.acquired) { showIngredientLockBanner(''); openWithLock(); }
+    });
+    return;
+  }
+  openWithLock();
+
+  function openWithLock() {
+    releaseIngredientEditLock();
+    ingredientEditLock = lock;
+    lock.startHeartbeat();
+    renderDetailBewerken(i);
+    document.getElementById('ing-savebar-save-btn').disabled = false;
+  }
+}
+
+// Detail view: disable Edit (with who/since as tooltip) when someone else edits.
+async function markIngredientEditLock(i) {
+  ingredientEditLocks = await loadEditLocks(supabaseClient, 'ingredient');
+  const title = editLockTitle(ingredientEditLocks.get(i.ingredient_group_id));
+  const btn = document.getElementById('ing-bewerk-btn');
+  if (btn && title) { btn.disabled = true; btn.title = title; }
 }
 
 function renderDetailAlleen(id) {
@@ -1711,7 +1794,8 @@ function renderDetailAlleen(id) {
   `;
 
   if (magIngBewerken) {
-    document.getElementById('ing-bewerk-btn').addEventListener('click', () => renderDetailBewerken(i));
+    document.getElementById('ing-bewerk-btn').addEventListener('click', () => startIngredientEdit(i));
+    markIngredientEditLock(i);
   }
   if (magIngVerwijderen) {
     document.getElementById('ing-verwijder-btn').addEventListener('click', () => verwijderIngredient(i));
