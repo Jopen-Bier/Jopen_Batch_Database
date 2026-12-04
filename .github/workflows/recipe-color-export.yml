@@ -1,0 +1,64 @@
+name: Recipe colour export (one-off)
+
+# One-off recovery of the recipe specs colour (recipe_specs.color) that the
+# recipe editor wiped on save until #115. Reads every database dump in the
+# backup repo's history and uploads ONLY the recipe colours as a CSV artifact
+# (recipe id, group, name, version, status, colour, tolerance, dump dates).
+# No database is restored, production is not touched, and no other data
+# (users, people, auth) leaves the job. Remove this workflow after use.
+#
+# Run: Actions -> Recipe colour export (one-off) -> Run workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'Only dumps from this date, e.g. 2026-09-01 (empty = all)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  PG_BIN: /usr/lib/postgresql/17/bin
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    environment: production   # backup token lives here; only main may use it (security phase 3)
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/backup
+
+      - name: Install postgresql-client 17
+        run: |
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+
+      - name: Fetch backup repo with history
+        env:
+          BACKUP_REPO_PAT: ${{ secrets.BACKUP_REPO_PAT }}
+          BACKUP_REPO: ${{ secrets.BACKUP_REPO }}
+        run: |
+          git clone -q "https://x-access-token:${BACKUP_REPO_PAT}@github.com/${BACKUP_REPO}.git" backup-repo
+          # The token must not stay in the clone's config for the next steps.
+          git -C backup-repo remote remove origin
+
+      - name: Export recipe colours
+        env:
+          SINCE: ${{ github.event.inputs.since }}
+        run: |
+          python3 .github/backup/export_recipe_colors.py backup-repo recipe_colors.csv ${SINCE:+--since "$SINCE"}
+          rm -rf backup-repo
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recipe-colors
+          path: recipe_colors.csv
+          retention-days: 7
