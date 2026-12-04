@@ -973,7 +973,7 @@ async function brVulReceptnaamKruisVelden(writer, bundel, isWP) {
   }
 }
 
-// Zelfde sortering als sorteerHopHerbsRegels() in recept-invoer.html.
+// Zelfde sortering als sortHopHerbsLines() in recept-invoer.html.
 // Dry hop "Timing" is 'warm' of 'cold_<temperatuur>' (vrij instelbaar
 // 0-16°C). Legacy '16c'/'0c' (van vóór deze feature) blijven herkend.
 // Zelfde logica als de Node-versie in generate-batchrapport.js -- moet
@@ -1012,7 +1012,7 @@ function sorteerHopgiften(rijen, rol) {
 
 // Additives staan sinds de eenheden-conversie op een X/hl- of X/l-tarief,
 // geen absoluut gewicht meer. Zelfde rekenlogica als de Node-versie /
-// herberekenAfweegHoeveelheden() in recept-invoer.html -- moet in sync
+// recalculateWeighQuantities() in recept-invoer.html -- moet in sync
 // blijven. Cellar-toevoegingen gaan op de samengevoegde batch (kan uit
 // meerdere brouwsels bestaan), Brewing-toevoegingen per individueel
 // brouwsel -- vandaar de aparte aantalBrouwsels-parameter.

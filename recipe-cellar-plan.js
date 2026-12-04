@@ -27,7 +27,7 @@ async function loadCellarTimings() {
 }
 
 /**
- * Timing dropdown of an Additions Cellar row (class re-ing-tijdstip, read by
+ * Timing dropdown of an Additions Cellar row (class re-ing-timing, read by
  * the editor as any timing field). A value that is not in the list (an old
  * text) stays selectable until it is changed.
  */
@@ -35,7 +35,7 @@ function cellarTimingSelectHtml(value) {
   const v = value ?? '';
   const known = cellarTimings.some((t) => t.code === v);
   const option = (t) => `<option value="${escapeHtml(t.code)}"${t.code === v ? ' selected' : ''}>${escapeHtml(t.label)}${t.shows_on === 'processing' ? ' (processing)' : ''}</option>`;
-  return `<select class="re-ing-tijdstip">
+  return `<select class="re-ing-timing">
     <option value="">—</option>
     ${v && !known ? `<option value="${escapeHtml(v)}" selected>${escapeHtml(v)} (old text)</option>` : ''}
     ${cellarTimings.filter((t) => t.is_active || t.code === v).map(option).join('')}
@@ -52,7 +52,7 @@ async function loadCellarPlan(recipeId) {
   ]);
   const container = document.getElementById('re-cellar-plan');
   if (tags.error || steps.error) {
-    container.innerHTML = `<div class="re-leeg">Could not load the cellar plan: ${escapeHtml((tags.error || steps.error).message)}</div>`;
+    container.innerHTML = `<div class="re-empty">Could not load the cellar plan: ${escapeHtml((tags.error || steps.error).message)}</div>`;
     return;
   }
   cellarPlan.tags = tags.data;
@@ -102,7 +102,7 @@ function renderCellarPlan() {
       <thead><tr><th></th><th>Step</th><th>What</th><th>Tag</th><th>When</th><th>Value</th><th>±</th><th>Day</th><th>Lager</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`
-    : '<div class="re-leeg">No steps yet. The plan is generated from the dry hops, cellar additions and fermentation data when you save the recipe.</div>';
+    : '<div class="re-empty">No steps yet. The plan is generated from the dry hops, cellar additions and fermentation data when you save the recipe.</div>';
 }
 
 function cellarStepOf(el) {
