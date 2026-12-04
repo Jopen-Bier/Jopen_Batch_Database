@@ -217,6 +217,7 @@
     border-radius: 20px; padding: 6px 16px; transition: background 0.15s;
   }
   .edit-pill:hover { background: #96601f; }
+  .edit-pill.locked, .edit-pill.locked:hover { background: #b9b2a3; cursor: not-allowed; }
 
   /* Row-level quick actions (Edit / Archive / Delete) on the overview table --
      separate, additive UI next to the existing detail-view Edit/Delete, meant
@@ -363,6 +364,7 @@
 
 <script src="config.js"></script>
 <script src="jopen-utils.js"></script>
+<script src="edit-lock.js"></script>
 <script src="db-legacy-names.js"></script>
 <script src="recipe-values.js"></script>
 <script src="nav.js"></script>
@@ -461,9 +463,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 
 let productSheetStatusPerGroep = {};
+// Recipes someone else is editing right now (edit-lock.js): recipe_group_id -> { holder, since, is_mine }
+let recipeEditLocks = new Map();
 
 async function loadRecipes() {
   const container = document.getElementById('list-container');
+  const editLocksPromise = loadEditLocks(supabaseClient, 'recipe');
   const [{ data, error }, { data: batchData, error: batchErr }, { data: revisieData, error: revisieErr }, { data: psData, error: psErr }] = await Promise.all([
     supabaseClient
       .from('recipes')
@@ -483,6 +488,7 @@ async function loadRecipes() {
 
   productSheetStatusPerGroep = {};
   (psData || []).forEach(row => { productSheetStatusPerGroep[row.recipe_group_id] = row.in_sync; });
+  recipeEditLocks = await editLocksPromise;
 
   laatsteBatchPerRecept = {};
   (batchData || []).forEach(b => {
@@ -693,9 +699,12 @@ function rijActiesHtml(r) {
   const archiveIcon = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="3.2" rx="0.8"/><path d="M4.5 7.2V16a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V7.2"/><path d="M8.2 10.8h3.6"/></svg>`;
   const deleteIcon = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5.5h12"/><path d="M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5"/><path d="M5.5 5.5 6.2 16a1 1 0 0 0 1 1h5.6a1 1 0 0 0 1-1l0.7-10.5"/></svg>`;
 
-  const editBtn = magReceptBewerken
-    ? `<a class="row-action-btn edit" href="recept-invoer.html?id=${r.id}" title="Edit" onclick="event.stopPropagation()">${editIcon}</a>`
-    : '';
+  // Someone else is editing: Edit disabled, the tooltip says who and since when.
+  const lockTitle = editLockTitle(recipeEditLocks.get(r.recipe_group_id));
+  const editBtn = !magReceptBewerken ? ''
+    : lockTitle
+      ? `<span class="row-action-btn edit disabled" title="${escapeHtml(lockTitle)}" aria-disabled="true" onclick="event.stopPropagation()">${editIcon}</span>`
+      : `<a class="row-action-btn edit" href="recept-invoer.html?id=${r.id}" title="Edit" onclick="event.stopPropagation()">${editIcon}</a>`;
   const archiveBtn = magReceptBewerken
     ? `<button type="button" class="row-action-btn archive${alGearchiveerd ? ' disabled' : ''}" data-id="${r.id}" data-naam="${escapeHtml(r.naam)}" title="${alGearchiveerd ? 'Already archived' : 'Archive'}">${archiveIcon}</button>`
     : '';
@@ -1343,12 +1352,18 @@ async function openDetail(id) {
 
   const moutKleur = berekenMoutKleur();
 
+  // Is someone else editing this recipe right now? (fresh, not the list's copy)
+  recipeEditLocks = await loadEditLocks(supabaseClient, 'recipe');
+  const detailLockTitle = editLockTitle(recipeEditLocks.get(r.recipe_group_id));
+
   container.innerHTML = `
     <h2 class="recipe-title">${escapeHtml(r.naam)}</h2>
     <div class="recipe-meta">
       <b>${escapeHtml(r.bierstijl || 'unknown style')}</b> · ${escapeHtml(locatieLabel(r.locatie))} ·
       version ${r.versie_major ?? 1}.${r.versie_minor ?? 0} · <span class="status-pill status-${r.status}">${statusLabel(r.status)}</span>
-      ${magReceptBewerken ? ` <a class="edit-pill" href="recept-invoer.html?id=${r.id}">Edit &rarr;</a>` : ''}${magReceptVerwijderen ? ` <button type="button" id="delete-recipe-btn" class="edit-pill" style="background:#a33f2c; border:none; cursor:pointer; font:inherit; font-family:var(--mono);">Delete</button>` : ''}
+      ${!magReceptBewerken ? '' : detailLockTitle
+        ? ` <span class="edit-pill locked" title="${escapeHtml(detailLockTitle)}" aria-disabled="true">Edit &rarr;</span>`
+        : ` <a class="edit-pill" href="recept-invoer.html?id=${r.id}">Edit &rarr;</a>`}${magReceptVerwijderen ? ` <button type="button" id="delete-recipe-btn" class="edit-pill" style="background:#a33f2c; border:none; cursor:pointer; font:inherit; font-family:var(--mono);">Delete</button>` : ''}
     </div>
 
     <div class="section-title">General</div>
