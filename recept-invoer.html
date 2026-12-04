@@ -242,6 +242,12 @@
   .re-btn.large { background: var(--amber); }
   .re-btn.large:hover { opacity: 0.9; }
 
+  /* Edit lock / read-only: the fieldset disables every field inside, also ones added later. */
+  .re-edit-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  .re-edit-fieldset:disabled { opacity: 0.75; }
+  .re-lock-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: #fdf1d8; border: 1px solid var(--amber); color: #5a3a10; border-radius: 8px; padding: 10px 14px; margin: 8px 0 14px; font-size: 14px; }
+  .re-lock-banner a { color: inherit; font-weight: 700; }
+  .re-lock-banner button { margin-left: auto; }
   .re-savebar {
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 40;
     background: #fff; border-top: 3px solid var(--amber);
@@ -396,7 +402,9 @@
     <h1 class="re-title" id="re-title">New recipe</h1>
     <div class="re-subtitle" id="re-subtitle"></div>
 
+    <div id="re-lock-banner" class="re-lock-banner" role="status" style="display:none;"></div>
     <form id="re-form">
+      <fieldset id="re-edit-fieldset" class="re-edit-fieldset">
 
       <div class="re-section" id="re-copy-section" style="display:none;">
         <h2>Start from existing recipe (optional)</h2>
@@ -706,6 +714,7 @@
         <div id="re-revisions-container"><div class="re-empty">Revision history will appear here once the recipe has been saved.</div></div>
       </div>
 
+      </fieldset>
     </form>
   </div>
 </main>
@@ -804,6 +813,7 @@
 
 <script src="config.js"></script>
 <script src="jopen-utils.js"></script>
+<script src="edit-lock.js"></script>
 <script src="recipe-values.js"></script>
 <script src="nav.js"></script>
 <script src="waterzouten.js"></script>
@@ -2631,6 +2641,62 @@ async function loadExistingRecipe(id) {
   document.getElementById('re-savebar-info').textContent = `Current: v${existingRecipe.version_major}.${existingRecipe.version_minor}`;
   document.getElementById('re-savebar-btn-label').textContent = 'Save';
   document.getElementById('re-savebar').style.display = 'flex';
+  await claimRecipeEditLock();
+}
+
+// ----------------------------------------------------------------------------
+// Edit lock (edit-lock.js): one person edits a recipe at a time. The lock is
+// held per recipe group, renewed every minute and released on leaving the
+// page; others get this recipe read-only with who is editing since when.
+// ----------------------------------------------------------------------------
+let recipeEditLock = null;
+let editorReadOnly = false;
+
+function setEditorReadOnly(bannerHtml) {
+  editorReadOnly = true;
+  document.getElementById('re-edit-fieldset').disabled = true;
+  document.getElementById('re-savebar-btn').style.display = 'none';
+  const banner = document.getElementById('re-lock-banner');
+  banner.innerHTML = bannerHtml;
+  banner.style.display = 'flex';
+}
+
+async function claimRecipeEditLock() {
+  if (existingRecipe.status === 'archived') {
+    const { data: current } = await supabaseClient.from('recipes').select('id, version_major, version_minor')
+      .eq('recipe_group_id', existingRecipe.recipe_group_id).in('status', ['active', 'draft']).limit(1);
+    const link = current && current[0]
+      ? ` <a href="recept-invoer.html?id=${current[0].id}">Open the current version (v${current[0].version_major}.${current[0].version_minor ?? 0})</a>`
+      : '';
+    setEditorReadOnly(`<span>This is an archived version (v${existingRecipe.version_major}.${existingRecipe.version_minor ?? 0}); it cannot be changed.${link}</span>`);
+    return;
+  }
+  if (!existingRecipe.recipe_group_id) return;
+  recipeEditLock = createEditLock(supabaseClient, 'recipe', existingRecipe.recipe_group_id, {
+    onLost: () => setEditorReadOnly('<span>Someone else has taken over editing this recipe. Saving is disabled; reload the page to see the latest version.</span>'),
+  });
+  const res = await recipeEditLock.acquire();
+  if (res.acquired) {
+    recipeEditLock.startHeartbeat();
+    return;
+  }
+  if (res.error) {
+    // The lock could not be checked: do not lock the user out; save_recipe's
+    // version check still prevents overwriting someone else's save.
+    console.warn('Edit lock check failed:', res.error);
+    return;
+  }
+  const who = escapeHtml(editLockTitle(res));
+  setEditorReadOnly(`<span><b>Read only:</b> ${who}. You can edit once they close the recipe (or after 10 minutes without activity).</span>`
+    + (res.can_take_over ? '<button type="button" class="re-btn secondary" id="re-lock-take-over">Take over editing</button>' : ''));
+  const takeOver = document.getElementById('re-lock-take-over');
+  if (takeOver) {
+    takeOver.addEventListener('click', async () => {
+      if (!confirm(`${editLockTitle(res)}. Take over? Their unsaved changes cannot be saved any more.`)) return;
+      const again = await recipeEditLock.acquire(true);
+      if (again.acquired) window.location.reload();
+    });
+  }
 }
 
 async function createNewRecipe() {
@@ -2726,7 +2792,7 @@ function setSaveButtonsDisabled(disabled) {
 }
 
 document.getElementById('re-savebar-btn').addEventListener('click', async () => {
-  if (saveInProgress) return;
+  if (saveInProgress || editorReadOnly) return;
   if (recipeMode === 'new') {
     saveInProgress = true;
     setSaveButtonsDisabled(true);
