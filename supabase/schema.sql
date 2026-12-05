@@ -64,6 +64,56 @@ $$;
 
 
 --
+-- Name: acquire_edit_lock(text, uuid, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.acquire_edit_lock(p_type text, p_key uuid, p_take_over boolean DEFAULT false) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_me uuid := auth.uid();
+  v_lock public.edit_locks;
+  v_holder text;
+begin
+  if v_me is null then
+    raise exception 'Not logged in' using errcode = '42501';
+  end if;
+  if edit_lock_module(p_type) is null or p_key is null then
+    raise exception 'Unknown lock %/%', p_type, p_key using errcode = '22023';
+  end if;
+  if not can_edit(edit_lock_module(p_type)) then
+    raise exception 'You do not have permission to edit %', edit_lock_module(p_type) using errcode = '42501';
+  end if;
+
+  select * into v_lock from public.edit_locks
+  where entity_type = p_type and entity_key = p_key for update;
+
+  if not found or v_lock.user_id = v_me or v_lock.heartbeat_at < now() - edit_lock_ttl() then
+    insert into public.edit_locks (entity_type, entity_key, user_id, locked_at, heartbeat_at)
+    values (p_type, p_key, v_me, now(), now())
+    on conflict (entity_type, entity_key) do update
+      set user_id = excluded.user_id,
+          locked_at = case when public.edit_locks.user_id = excluded.user_id
+                            and public.edit_locks.heartbeat_at >= now() - edit_lock_ttl()
+                           then public.edit_locks.locked_at else now() end,
+          heartbeat_at = now();
+    return jsonb_build_object('acquired', true);
+  end if;
+
+  select name into v_holder from public.users where id = v_lock.user_id;
+  if p_take_over and is_admin() then
+    update public.edit_locks set user_id = v_me, locked_at = now(), heartbeat_at = now()
+    where entity_type = p_type and entity_key = p_key;
+    return jsonb_build_object('acquired', true, 'took_over_from', v_holder);
+  end if;
+  return jsonb_build_object('acquired', false, 'holder', v_holder, 'since', v_lock.locked_at,
+                            'can_take_over', is_admin());
+end;
+$$;
+
+
+--
 -- Name: admin_get_last_logins(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -313,6 +363,26 @@ CREATE FUNCTION public.current_role_id() RETURNS integer
     AS $$
   select role_id from users where id = auth.uid() and is_active and mfa_satisfied();
 $$;
+
+
+--
+-- Name: edit_lock_module(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.edit_lock_module(p_type text) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    AS $$
+  select case p_type when 'recipe' then 'recipes' when 'ingredient' then 'ingredients' end
+$$;
+
+
+--
+-- Name: edit_lock_ttl(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.edit_lock_ttl() RETURNS interval
+    LANGUAGE sql IMMUTABLE
+    AS $$ select interval '10 minutes' $$;
 
 
 --
@@ -572,6 +642,23 @@ CREATE FUNCTION public.is_admin() RETURNS boolean
     select 1 from users u join roles r on r.id = u.role_id
     where u.id = auth.uid() and u.is_active and r.name = 'admin'
   ) and mfa_satisfied();
+$$;
+
+
+--
+-- Name: list_edit_locks(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.list_edit_locks(p_type text) RETURNS TABLE(entity_key uuid, holder text, since timestamp with time zone, is_mine boolean)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  select l.entity_key, u.name, l.locked_at, l.user_id = auth.uid()
+  from public.edit_locks l
+  join public.users u on u.id = l.user_id
+  where l.entity_type = p_type
+    and l.heartbeat_at >= now() - edit_lock_ttl()
+    and can_view(edit_lock_module(p_type));
 $$;
 
 
@@ -894,6 +981,35 @@ begin
     and cur.ingredient_group_id = old_version.ingredient_group_id
     and cur.version_status = 'current';
   return null;
+end;
+$$;
+
+
+--
+-- Name: release_edit_lock(text, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.release_edit_lock(p_type text, p_key uuid) RETURNS void
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  delete from public.edit_locks
+  where entity_type = p_type and entity_key = p_key and user_id = auth.uid();
+$$;
+
+
+--
+-- Name: renew_edit_lock(text, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.renew_edit_lock(p_type text, p_key uuid) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  update public.edit_locks set heartbeat_at = now()
+  where entity_type = p_type and entity_key = p_key and user_id = auth.uid();
+  return found;
 end;
 $$;
 
@@ -2828,6 +2944,20 @@ CREATE TABLE public.document_types (
 
 
 --
+-- Name: edit_locks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.edit_locks (
+    entity_type text NOT NULL,
+    entity_key uuid NOT NULL,
+    user_id uuid NOT NULL,
+    locked_at timestamp with time zone DEFAULT now() NOT NULL,
+    heartbeat_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT edit_locks_entity_type_check CHECK ((entity_type = ANY (ARRAY['recipe'::text, 'ingredient'::text])))
+);
+
+
+--
 -- Name: email_log; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4541,6 +4671,14 @@ ALTER TABLE ONLY public.document_types
 
 ALTER TABLE ONLY public.document_types
     ADD CONSTRAINT document_types_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: edit_locks edit_locks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.edit_locks
+    ADD CONSTRAINT edit_locks_pkey PRIMARY KEY (entity_type, entity_key);
 
 
 --
@@ -6671,6 +6809,14 @@ ALTER TABLE ONLY public.contracts
 
 
 --
+-- Name: edit_locks edit_locks_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.edit_locks
+    ADD CONSTRAINT edit_locks_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- Name: email_log email_log_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8212,6 +8358,23 @@ CREATE POLICY document_types_update ON public.document_types FOR UPDATE USING ((
 
 
 --
+-- Name: edit_locks; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.edit_locks ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: edit_locks edit_locks_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY edit_locks_select ON public.edit_locks FOR SELECT TO authenticated USING (( SELECT public.can_view(
+        CASE edit_locks.entity_type
+            WHEN 'recipe'::text THEN 'recipes'::text
+            ELSE 'ingredients'::text
+        END) AS can_view));
+
+
+--
 -- Name: email_log; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -9607,6 +9770,15 @@ REVOKE ALL ON FUNCTION claude_connector.issue_token(p_label text, p_valid_for in
 
 
 --
+-- Name: FUNCTION acquire_edit_lock(p_type text, p_key uuid, p_take_over boolean); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.acquire_edit_lock(p_type text, p_key uuid, p_take_over boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.acquire_edit_lock(p_type text, p_key uuid, p_take_over boolean) TO service_role;
+GRANT ALL ON FUNCTION public.acquire_edit_lock(p_type text, p_key uuid, p_take_over boolean) TO authenticated;
+
+
+--
 -- Name: FUNCTION admin_get_last_logins(); Type: ACL; Schema: public; Owner: -
 --
 
@@ -9689,6 +9861,24 @@ GRANT ALL ON FUNCTION public.current_role_id() TO authenticated;
 
 
 --
+-- Name: FUNCTION edit_lock_module(p_type text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.edit_lock_module(p_type text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.edit_lock_module(p_type text) TO service_role;
+GRANT ALL ON FUNCTION public.edit_lock_module(p_type text) TO authenticated;
+
+
+--
+-- Name: FUNCTION edit_lock_ttl(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.edit_lock_ttl() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.edit_lock_ttl() TO service_role;
+GRANT ALL ON FUNCTION public.edit_lock_ttl() TO authenticated;
+
+
+--
 -- Name: FUNCTION generate_recipe_cellar_steps(p_recipe_id bigint, p_reset_order boolean); Type: ACL; Schema: public; Owner: -
 --
 
@@ -9704,6 +9894,15 @@ GRANT ALL ON FUNCTION public.generate_recipe_cellar_steps(p_recipe_id bigint, p_
 REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.is_admin() TO service_role;
 GRANT ALL ON FUNCTION public.is_admin() TO authenticated;
+
+
+--
+-- Name: FUNCTION list_edit_locks(p_type text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.list_edit_locks(p_type text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.list_edit_locks(p_type text) TO service_role;
+GRANT ALL ON FUNCTION public.list_edit_locks(p_type text) TO authenticated;
 
 
 --
@@ -9812,6 +10011,24 @@ GRANT ALL ON FUNCTION public.recipe_lines_follow_current_ingredient() TO authent
 REVOKE ALL ON FUNCTION public.recipe_reactivated_use_current_ingredients() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.recipe_reactivated_use_current_ingredients() TO service_role;
 GRANT ALL ON FUNCTION public.recipe_reactivated_use_current_ingredients() TO authenticated;
+
+
+--
+-- Name: FUNCTION release_edit_lock(p_type text, p_key uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.release_edit_lock(p_type text, p_key uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.release_edit_lock(p_type text, p_key uuid) TO service_role;
+GRANT ALL ON FUNCTION public.release_edit_lock(p_type text, p_key uuid) TO authenticated;
+
+
+--
+-- Name: FUNCTION renew_edit_lock(p_type text, p_key uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.renew_edit_lock(p_type text, p_key uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.renew_edit_lock(p_type text, p_key uuid) TO service_role;
+GRANT ALL ON FUNCTION public.renew_edit_lock(p_type text, p_key uuid) TO authenticated;
 
 
 --
@@ -10452,6 +10669,14 @@ GRANT ALL ON SEQUENCE public.contracts_id_seq TO service_role;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.document_types TO authenticated;
 GRANT ALL ON TABLE public.document_types TO service_role;
 GRANT SELECT ON TABLE public.document_types TO claude_reader;
+
+
+--
+-- Name: TABLE edit_locks; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT ALL ON TABLE public.edit_locks TO service_role;
+GRANT SELECT ON TABLE public.edit_locks TO authenticated;
 
 
 --
