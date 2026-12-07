@@ -2651,6 +2651,9 @@ async function loadExistingRecipe(id) {
 // ----------------------------------------------------------------------------
 let recipeEditLock = null;
 let editorReadOnly = false;
+// true while correcting an archived version (only a correction can be saved;
+// the status stays archived). Set by the "Correct this version" button.
+let archivedCorrection = false;
 
 function setEditorReadOnly(bannerHtml) {
   editorReadOnly = true;
@@ -2668,9 +2671,37 @@ async function claimRecipeEditLock() {
     const link = current && current[0]
       ? ` <a href="recept-invoer.html?id=${current[0].id}">Open the current version (v${current[0].version_major}.${current[0].version_minor ?? 0})</a>`
       : '';
-    setEditorReadOnly(`<span>This is an archived version (v${existingRecipe.version_major}.${existingRecipe.version_minor ?? 0}); it cannot be changed.${link}</span>`);
+    setEditorReadOnly(`<span>This is an archived version (v${existingRecipe.version_major}.${existingRecipe.version_minor ?? 0}). Changes belong in the current version.${link}</span>`
+      + '<button type="button" class="re-btn secondary" id="re-archived-correct" title="Fix a mistake in this version itself, e.g. for batches brewed with it. No new version.">Correct this version</button>');
+    document.getElementById('re-archived-correct').addEventListener('click', startArchivedCorrection);
     return;
   }
+  await acquireRecipeEditLock();
+}
+
+// Correct an archived version in place (save_recipe mode 'correction' with
+// archived_correction): same version, no revision entry, status stays
+// archived. Takes the same edit lock as the current version of the group.
+async function startArchivedCorrection() {
+  const v = `v${existingRecipe.version_major}.${existingRecipe.version_minor ?? 0}`;
+  if (!confirm(`Correct archived version ${v} itself? This changes what batches brewed with ${v} show. For a recipe change, edit the current version instead.`)) return;
+  const banner = document.getElementById('re-lock-banner');
+  banner.innerHTML = '';
+  banner.style.display = 'none';
+  editorReadOnly = false;
+  archivedCorrection = true;
+  document.getElementById('re-edit-fieldset').disabled = false;
+  document.getElementById('field-status').disabled = true;
+  document.getElementById('re-savebar-btn').style.display = '';
+  document.getElementById('re-savebar-info').textContent = `Correcting archived ${v}`;
+  await acquireRecipeEditLock();
+  if (!editorReadOnly) {
+    banner.innerHTML = `<span><b>Correcting archived version ${v}.</b> Saving overwrites this version; no new version or revision entry, and it stays archived.</span>`;
+    banner.style.display = 'flex';
+  }
+}
+
+async function acquireRecipeEditLock() {
   if (!existingRecipe.recipe_group_id) return;
   recipeEditLock = createEditLock(supabaseClient, 'recipe', existingRecipe.recipe_group_id, {
     onLost: () => setEditorReadOnly('<span>Someone else has taken over editing this recipe. Saving is disabled; reload the page to see the latest version.</span>'),
@@ -2734,7 +2765,12 @@ function openSaveModal() {
   const major = existingRecipe.version_major ?? 1;
   const minor = existingRecipe.version_minor ?? 0;
   const group = document.getElementById('re-modal-radio-group');
-  group.innerHTML = `
+  group.innerHTML = archivedCorrection ? `
+    <label class="re-modal-radio-option">
+      <input type="radio" name="re-save-mode" value="overwrite" checked>
+      <span><strong>${major}.${minor}</strong>, correct this archived version<span class="sub">Unregistered correction: no comment needed, the version stays archived and the current version is not changed.</span></span>
+    </label>
+  ` : `
     <label class="re-modal-radio-option">
       <input type="radio" name="re-save-mode" value="minor" checked>
       <span><strong>${major}.${minor + 1}</strong>, secondary version (draft)<span class="sub">Updates this version in place.</span></span>
@@ -2869,7 +2905,7 @@ async function saveExistingRecipe(mode) {
   }
 
   const text = mode === 'overwrite'
-    ? `Saved (v${saved.version_major}.${saved.version_minor}, unregistered correction).`
+    ? `Saved (v${saved.version_major}.${saved.version_minor}, unregistered correction${archivedCorrection ? ' of an archived version' : ''}).`
     : mode === 'minor'
       ? `Saved as v${saved.version_major}.${saved.version_minor}.`
       : `Saved as new version v${saved.version_major}.0.`;
@@ -2885,7 +2921,7 @@ async function saveRecipeAtomic(mode, recipeId, baseData, changeDescription, exp
   return supabaseClient.rpc('save_recipe', {
     p_recipe_id: recipeId,
     p_mode: mode,
-    p_data: { recipe: baseData, ...collectRelatedData() },
+    p_data: { recipe: baseData, ...collectRelatedData(), ...(archivedCorrection ? { archived_correction: true } : {}) },
     p_change_description: changeDescription || null,
     p_changed_by_name: currentUser?.name ?? null,
     p_expected_major: expected ? expected.version_major ?? null : null,
