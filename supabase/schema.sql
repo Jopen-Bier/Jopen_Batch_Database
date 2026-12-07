@@ -1076,12 +1076,23 @@ begin
     if not found then
       raise exception 'Recipe % not found', p_recipe_id;
     end if;
-    if v_old.status = 'archived'
+    -- An archived version only takes a correction, and only when the page
+    -- knew it was correcting an archived version (p_data.archived_correction):
+    -- an editor that opened the version while it was still current must not
+    -- silently correct it after someone else published a new version.
+    if (v_old.status = 'archived') is distinct from coalesce((p_data ->> 'archived_correction')::boolean, false)
        or (p_expected_major is not null and v_old.version_major is distinct from p_expected_major)
        or (p_expected_minor is not null and coalesce(v_old.version_minor, 0) <> p_expected_minor) then
       raise exception '%', format('This recipe was changed by someone else (now v%s.%s%s); reload the page',
         v_old.version_major, coalesce(v_old.version_minor, 0),
         case when v_old.status = 'archived' then ', archived' else '' end);
+    end if;
+    if v_old.status = 'archived' then
+      if p_mode <> 'correction' then
+        raise exception 'An archived version can only be corrected, not given a new version' using errcode = '22023';
+      end if;
+      -- it stays archived: the current version of the group is not touched
+      v_recipe := v_recipe - 'status';
     end if;
   end if;
 
