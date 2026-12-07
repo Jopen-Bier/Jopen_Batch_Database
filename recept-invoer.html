@@ -816,7 +816,7 @@
 <script src="edit-lock.js"></script>
 <script src="recipe-values.js"></script>
 <script src="nav.js"></script>
-<script src="waterzouten.js"></script>
+<script src="water-salts.js"></script>
 <script src="brew-calculations.js"></script>
 <script src="recipe-cellar-plan.js"></script>
 <script src="recipe-base-beer.js"></script>
@@ -2964,12 +2964,12 @@ function collectRelatedData() {
 }
 
 // ============================================================================
-// Water salts calculator (popup). Calculation core: waterzouten.js. Source
+// Water salts calculator (popup). Calculation core: water-salts.js. Source
 // water and caps: table water_settings (Settings › Water). "Copy to Additions
 // Brewing" only fills the form; saving goes through the normal recipe flow.
 // ============================================================================
 const WZ_EDITOR = [['ca', 'Ca – Calcium'], ['mg', 'Mg – Magnesium'], ['na', 'Na – Sodium'], ['cl', 'Cl – Chloride'], ['so4', 'SO₄ – Sulfate']];
-const wzState = { water: null, doel: {}, hl: null, split: true, latest: null };
+const wzState = { water: null, target: {}, hl: null, split: true, latest: null };
 
 function wzFmt(x, dec = 0) {
   if (x === null || x === undefined || !Number.isFinite(Number(x))) return '–';
@@ -2987,10 +2987,10 @@ async function openWaterSaltsModal() {
   wzState.water = data;
   // Targets and brew volume from the form (not from the database), so the
   // popup calculates with what is in the recipe now, even if not saved yet.
-  wzState.doel = {};
+  wzState.target = {};
   ['ca', 'mg', 'na', 'cl', 'so4', 'ratio_cl_so4'].forEach((k) => {
     const el = document.getElementById('field-' + k);
-    wzState.doel[k] = el ? el.value : '';
+    wzState.target[k] = el ? el.value : '';
   });
   wzState.hl = document.getElementById('field-brew_volume_hl').value;
   const name = (document.getElementById('field-name') || {}).value || '';
@@ -3004,15 +3004,12 @@ function closeWaterSaltsModal() {
   document.getElementById('re-wz-overlay').style.display = 'none';
 }
 
-// waterzouten.js still uses Dutch property names in its input and result
-// (bron, doel, naam, perBrouwsel, resultaat, zouten, meldingen, ...); they are
-// kept here as-is until that shared module is translated.
 function wzCalculateCurrent() {
   const w = wzState.water;
-  return wzBereken({
-    bron: { ca: w.ca, mg: w.mg, na: w.na, cl: w.cl, so4: w.so4, alkalinity: w.alkalinity },
+  return calculateWaterSalts({
+    source: { ca: w.ca, mg: w.mg, na: w.na, cl: w.cl, so4: w.so4, alkalinity: w.alkalinity },
     caps: { ca: w.max_ca, mg: w.max_mg, cl: w.max_cl, so4: w.max_so4 },
-    doel: { ca: wzState.doel.ca, mg: wzState.doel.mg, na: wzState.doel.na, cl: wzState.doel.cl, so4: wzState.doel.so4, ratio: wzState.doel.ratio_cl_so4 },
+    target: { ca: wzState.target.ca, mg: wzState.target.mg, na: wzState.target.na, cl: wzState.target.cl, so4: wzState.target.so4, ratio: wzState.target.ratio_cl_so4 },
     hl: wzState.hl, split: wzState.split,
   });
 }
@@ -3020,8 +3017,8 @@ function wzCalculateCurrent() {
 function wzBadge(status, line) {
   const t = {
     ok: ['ok', 'On target'], cap: ['cap', 'At cap'], none: ['info', 'No target'], unchanged: ['info', 'Not changed by salts'],
-    above: ['high', (line && line.afwijking !== null) ? '+' + wzFmt(line.afwijking) + ' above' : 'Above target'],
-    below: ['low', (line && line.afwijking !== null) ? '−' + wzFmt(-line.afwijking) + ' below' : 'Below target'],
+    above: ['high', (line && line.deviation !== null) ? '+' + wzFmt(line.deviation) + ' above' : 'Above target'],
+    below: ['low', (line && line.deviation !== null) ? '−' + wzFmt(-line.deviation) + ' below' : 'Below target'],
   }[status] || ['info', status];
   if (line && line.key === 'ratio' && (status === 'above' || status === 'below')) t[1] = status === 'above' ? 'Above target' : 'Below target';
   return `<span class="re-wz-badge ${t[0]}">${t[1]}</span>`;
@@ -3054,7 +3051,7 @@ function renderWaterSalts(full) {
       <div style="display:flex; flex-direction:column; gap:8px;">
         <div class="re-wz-lbl">Target (from the recipe's water profile — adjust to try)</div>
         <div class="re-wz-targets">
-          ${WZ_EDITOR.map(([k, l]) => `<label class="re-wz-field">${l}<input type="number" step="1" data-wz-doel="${k}" value="${escapeHtml(String(wzState.doel[k] ?? ''))}" /></label>`).join('')}
+          ${WZ_EDITOR.map(([k, l]) => `<label class="re-wz-field">${l}<input type="number" step="1" data-wz-target="${k}" value="${escapeHtml(String(wzState.target[k] ?? ''))}" /></label>`).join('')}
           <label class="re-wz-split"><input type="checkbox" id="re-wz-split" ${wzState.split ? 'checked' : ''} /> Split salts over Mash and Boil? <span style="font-size:12px; color:#6b6355;">⅔ mash · ⅓ boil</span></label>
         </div>
       </div>
@@ -3071,23 +3068,23 @@ function renderWaterSalts(full) {
         </ol>
       </details>`;
     body.querySelector('#re-wz-hl').addEventListener('input', (e) => { wzState.hl = e.target.value; wzAfterChange(); });
-    body.querySelectorAll('[data-wz-doel]').forEach((el) => el.addEventListener('input', (e) => { wzState.doel[el.dataset.wzDoel] = e.target.value; wzAfterChange(); }));
+    body.querySelectorAll('[data-wz-target]').forEach((el) => el.addEventListener('input', (e) => { wzState.target[el.dataset.wzTarget] = e.target.value; wzAfterChange(); }));
     body.querySelector('#re-wz-split').addEventListener('change', (e) => { wzState.split = e.target.checked; wzAfterChange(); });
   }
   const split = r.split;
-  const saltRows = r.zouten.map((z) => `
+  const saltRows = r.salts.map((z) => `
     <tr>
-      <td><b>${z.naam}</b><div class="small">${z.formule} · adds ${z.levert}</div></td>
-      ${split ? `<td class="large">${wzFmt(z.mash)} g</td><td class="large">${wzFmt(z.boil)} g</td>` : `<td class="large">${wzFmt(z.perBrouwsel)} g</td>`}
+      <td><b>${z.name}</b><div class="small">${z.formula} · adds ${z.adds}</div></td>
+      ${split ? `<td class="large">${wzFmt(z.mash)} g</td><td class="large">${wzFmt(z.boil)} g</td>` : `<td class="large">${wzFmt(z.perBrew)} g</td>`}
       <td class="small">${wzFmt(z.gphl, 2)}</td>
     </tr>`).join('');
-  const profileRows = r.profiel.map((p) => {
+  const profileRows = r.profile.map((p) => {
     const dec = p.key === 'ratio' ? 2 : 0;
     const plus = p.key === 'ratio' ? '' : (p.plus > 0.5 ? '+' + wzFmt(p.plus) : '–');
     return `<tr>
       <td><b>${p.label}</b> <span class="small">${p.prio}</span></td>
-      <td>${wzFmt(p.bron, dec)}</td><td class="small">${plus}</td><td><b>${wzFmt(p.resultaat, dec)}</b></td>
-      <td>${p.doel === null ? '–' : wzFmt(p.doel, dec)}</td><td style="text-align:left;">${wzBadge(p.status, p)}</td>
+      <td>${wzFmt(p.source, dec)}</td><td class="small">${plus}</td><td><b>${wzFmt(p.result, dec)}</b></td>
+      <td>${p.target === null ? '–' : wzFmt(p.target, dec)}</td><td style="text-align:left;">${wzBadge(p.status, p)}</td>
     </tr>`;
   }).join('');
   document.getElementById('re-wz-result').innerHTML = `
@@ -3108,7 +3105,7 @@ function renderWaterSalts(full) {
           <thead><tr><th>ppm</th><th>Source</th><th>+ Salts</th><th>Result</th><th>Target</th><th style="text-align:left;">Status</th></tr></thead>
           <tbody>${profileRows}</tbody>
         </table></div>
-        ${r.meldingen.length ? `<div class="re-wz-messages">${r.meldingen.map((m) => `<div>${escapeHtml(m)}</div>`).join('')}</div>` : ''}
+        ${r.messages.length ? `<div class="re-wz-messages">${r.messages.map((m) => `<div>${escapeHtml(m)}</div>`).join('')}</div>` : ''}
       </div>
     </div>`;
 }
@@ -3128,9 +3125,9 @@ function wzToAdditions() {
   }
   const ids = {};
   const missing = [];
-  r.zouten.forEach((z) => {
-    const ing = allIngredientsList.find((i) => i.name === z.naam);
-    if (ing) ids[z.key] = ing.id; else if (z.perBrouwsel > 0) missing.push(z.naam);
+  r.salts.forEach((z) => {
+    const ing = allIngredientsList.find((i) => i.name === z.name);
+    if (ing) ids[z.key] = ing.id; else if (z.perBrew > 0) missing.push(z.name);
   });
   if (missing.length) {
     message.textContent = 'Ingredient not found: ' + missing.join(', '); message.className = 'message fout'; return;
@@ -3144,7 +3141,7 @@ function wzToAdditions() {
   });
   const round6 = (x) => Math.round(x * 1e6) / 1e6;
   let n = 0;
-  r.zouten.forEach((z) => {
+  r.salts.forEach((z) => {
     if (!ids[z.key]) return;
     const parts = r.split ? [['Mash', z.gphlMash], ['Boil', z.gphlBoil]] : [['', z.gphl]];
     parts.forEach(([moment, gphl]) => {
@@ -3157,7 +3154,7 @@ function wzToAdditions() {
   recalculateWeighQuantities();
   // The recipe's water profile = the profile resulting from these salts.
   const setField = (k, v) => { const el = document.getElementById('field-' + k); if (el) el.value = v; };
-  ['ca', 'mg', 'na', 'cl', 'so4'].forEach((k) => setField(k, Math.round(r.resultaat[k])));
+  ['ca', 'mg', 'na', 'cl', 'so4'].forEach((k) => setField(k, Math.round(r.result[k])));
   setField('ratio_cl_so4', r.ratio === null ? '' : Math.round(r.ratio * 100) / 100);
   message.textContent = `Additions Brewing and water profile updated (${n} salt line${n === 1 ? '' : 's'}). Save the recipe to keep the change.`;
   message.className = 'message';
