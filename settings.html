@@ -258,7 +258,7 @@
   <script src="jopen-utils.js"></script>
   <script src="db-legacy-names.js"></script>
   <script src="nav.js"></script>
-  <script src="waterzouten.js"></script>
+  <script src="water-salts.js"></script>
   <script>
     // Adding a section: add an entry here (id must match the element id in
     // the HTML, without the 'sectie-' prefix), give it a group from
@@ -1254,9 +1254,9 @@
       }
       const dis = magBewerken ? '' : 'disabled';
       const veld = ([k, l], step) => `<label>${l}<input type="number" step="${step}" data-water="${k}" value="${w[k] ?? ''}" ${dis} /></label>`;
-      const zoutRijen = (typeof WZ_ZOUTEN !== 'undefined' ? WZ_ZOUTEN : []).map(z => `
-        <tr><td><b>${z.naam}</b><div style="font-size:0.85em; color:#6b6b6b;">${z.formule}</div></td>
-        ${['ca', 'mg', 'na', 'so4', 'cl'].map(i => `<td style="text-align:right;">${z.ionen[i] !== undefined ? z.ionen[i].toFixed(2) : '–'}</td>`).join('')}</tr>`).join('');
+      const zoutRijen = (typeof WATER_SALTS !== 'undefined' ? WATER_SALTS : []).map(z => `
+        <tr><td><b>${z.name}</b><div style="font-size:0.85em; color:#6b6b6b;">${z.formula}</div></td>
+        ${['ca', 'mg', 'na', 'so4', 'cl'].map(i => `<td style="text-align:right;">${z.ions[i] !== undefined ? z.ions[i].toFixed(2) : '–'}</td>`).join('')}</tr>`).join('');
       const histRijen = (hist || []).map(h => {
         const g = h.data || {};
         return `<tr><td>${new Date(h.valid_from).toLocaleString('en-GB')}</td><td>${escapeHtml(h.updated_by_user?.name || '—')}</td>
@@ -1279,7 +1279,7 @@
         ${magBewerken ? '<button type="button" class="water-opslaan-btn" id="water-opslaan-btn">Save water settings</button>' : ''}
 
         <h3 class="water-sub">Brewing salts</h3>
-        <p style="font-size:0.85em; color:#555; margin:0;">ppm added per 1 g/hl. Fixed in the calculator (waterzouten.js); Calcium Chloride as dihydrate flakes.</p>
+        <p style="font-size:0.85em; color:#555; margin:0;">ppm added per 1 g/hl. Fixed in the calculator (water-salts.js); Calcium Chloride as dihydrate flakes.</p>
         <table class="cat-tabel"><thead><tr><th>Salt</th><th style="text-align:right;">Ca</th><th style="text-align:right;">Mg</th><th style="text-align:right;">Na</th><th style="text-align:right;">SO₄</th><th style="text-align:right;">Cl</th></tr></thead>
           <tbody>${zoutRijen}</tbody></table>
 

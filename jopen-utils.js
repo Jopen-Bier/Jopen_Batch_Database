@@ -9,7 +9,7 @@
 //
 // Rule (see CLAUDE.md / ARCHITECTURE.md): a generic helper that a second page
 // needs lives here — never copy it into a page. Domain calculations get their
-// own module with a test (like waterzouten.js), not this file.
+// own module with a test (like water-salts.js), not this file.
 // ============================================================================
 
 /**

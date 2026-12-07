@@ -41,7 +41,7 @@ nav.js                     navigation, login guard, permission helpers — EVERY
 jopen-shared.css           shared styles
 jopen-utils.js             shared generic helpers (escapeHtml, fetchAllRows, …)
 db-legacy-names.js         translation layer for not-yet-translated pages (generated; §6a)
-waterzouten.js             water-salts calculation (shared module, has a test)
+water-salts.js             water-salts calculation (shared module, has a test)
 brew-calculations.js       hop utilization, EBU, malt color (shared module, has a test)
 product-sheets.js          product-sheet validity light; the oldest active product sheet decides (ingredients + QA overview, has a test)
 recipe-values.js           recipe value lists (codes -> labels, colours, report text; has a test)
@@ -271,7 +271,7 @@ Agreed table and column names per table: `supabase/rename-map.json`.
 2. Pick an existing permission module or add one (§5.3).
 3. Use helpers from `jopen-utils.js`; do not copy them into the page.
 4. Calculations that another page or app may need → a separate module with
-   a test (see `waterzouten.js` + `tests/waterzouten.test.js`).
+   a test (see `water-salts.js` + `tests/water-salts.test.js`).
 5. Styles: reuse `jopen-shared.css`; page-specific CSS only for what is
    really unique.
 6. Add the page to the table in §4.
