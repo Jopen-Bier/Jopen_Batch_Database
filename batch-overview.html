@@ -127,6 +127,9 @@
       page.water = water.data;
       page.revision = (revision.data || [])[0] || null;
       page.searchList = search.data || [];
+      // People for "Order picked by" (active users, plus whoever is already set).
+      const people = await supabaseClient.from('users').select('id, name, is_active').order('name');
+      page.users = people.error ? [] : people.data || [];
 
       // Names (snapshot rows may point at older ingredient versions) and lots per ingredient group.
       const ids = [...new Set(page.rows.map((r) => r.ingredient_id).filter(Boolean))];
@@ -227,6 +230,10 @@
         <div class="br-kr"><span class="k">Beer risk · beer status</span><span>${pill(BEER_RISK_LABELS, BEER_RISK_COLORS, risk)} ${pill(BEER_STATUS_LABELS, BEER_STATUS_COLORS, status)}</span></div>
         <div class="br-field"><label class="br-label" for="ov-pick-date">Date order picking</label>
           <input id="ov-pick-date" type="date" value="${escapeHtml(batch.order_picking_date || '')}"${dis}></div>
+        <div class="br-field"><label class="br-label" for="ov-picked-by">Order picked by</label>
+          <select id="ov-picked-by" class="br-input"${dis}><option value="">—</option>${(page.users || [])
+            .filter((u) => u.is_active || u.id === batch.order_picking_completed_by)
+            .map((u) => `<option value="${escapeHtml(u.id)}"${u.id === batch.order_picking_completed_by ? ' selected' : ''}>${escapeHtml(u.name)}</option>`).join('')}</select></div>
         <label class="br-check"><input type="checkbox" id="ov-picked"${orderPicked() ? ' checked' : ''}${dis}> Order picking complete</label>`;
       const r = page.revision;
       document.getElementById('ov-revision').innerHTML = `
@@ -250,8 +257,11 @@
 
     function renderSpecs() {
       const s = page.specs, f = page.ferm;
+      // Specs from the Excel import can carry long decimals (ADF 83.17757…):
+      // a number with more than 2 decimals is shown rounded to 2.
+      const specNumber = (v) => (/^-?\d+\.\d{3,}$/.test(String(v).trim()) ? Math.round(Number(v) * 100) / 100 : v);
       const kv = (label, value, unit, tol, calc) => `
-        <div class="br-kv"><span class="k">${escapeHtml(label)}</span><span class="v${calc ? ' calc' : ''}">${escapeHtml(value === null || value === undefined || value === '' ? '—' : String(value))}</span>
+        <div class="br-kv"><span class="k">${escapeHtml(label)}</span><span class="v${calc ? ' calc' : ''}">${escapeHtml(value === null || value === undefined || value === '' ? '—' : String(specNumber(value)))}</span>
           <span class="u">${escapeHtml(unit || '')}</span><span class="t">${escapeHtml(tolText(tol))}</span></div>`;
       const colour = calculatedColour();
       document.getElementById('ov-specs').innerHTML = `
@@ -266,7 +276,7 @@
             ${kv('Colour', s.color, 'EBC', s.color_tol)}
             ${kv('Calculated colour', colour === null ? null : colour.toFixed(1), 'EBC', 'calc.', true)}
             ${kv('pH', s.ph, '', s.ph_tol)}
-            ${kv('ADF', s.adf_pct, '%', s.adf_pct_tol)}
+            ${kv('ADF', s.adf_pct === null || s.adf_pct === undefined || s.adf_pct === '' ? null : Math.round(Number(s.adf_pct) * 10) / 10, '%', s.adf_pct_tol)}
             ${kv('Turbidity (lab)', s.turbidity_lab, 'EBC', s.turbidity_lab_tol)}
             ${kv('CO2 bottle', s.co2_bottle, 'g/l', s.co2_bottle_tol)}
             ${kv('CO2 can', s.co2_can, 'g/l', s.co2_can_tol)}
@@ -557,10 +567,13 @@
           el.classList.remove('bad');
           return saveBatch({ brew_count: value });
         }
+        // Order picked by = order_picking_completed_by (Jaap, 08-12): chosen here; ticking
+        // "complete" without a choice fills in whoever ticks, as before. Unticking keeps the picker.
+        if (el.id === 'ov-picked-by') return saveBatch({ order_picking_completed_by: el.value || null });
         if (el.id === 'ov-picked') {
           return saveBatch(el.checked
-            ? { order_picking_completed_at: new Date().toISOString(), order_picking_completed_by: page.user.id }
-            : { order_picking_completed_at: null, order_picking_completed_by: null });
+            ? { order_picking_completed_at: new Date().toISOString(), order_picking_completed_by: page.ctx.batch.order_picking_completed_by || page.user.id }
+            : { order_picking_completed_at: null });
         }
         if (el.id === 'ov-draft-input') return pickDraftIngredient(el);
         const id = Number(el.dataset.id), field = el.dataset.field;

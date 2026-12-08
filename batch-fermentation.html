@@ -430,7 +430,7 @@
       document.getElementById('fl-specs').innerHTML = `
         <div class="br-label">Specifications</div>
         <div class="fl-kpis">
-          <div class="fl-kpi ok"><div class="br-label">ADF</div><b>${adf === null ? '—' : adf.toFixed(1)}</b><span> %w/w${s.adf_pct ? ' · spec ' + escapeHtml(fmt(s.adf_pct)) : ''}</span></div>
+          <div class="fl-kpi ok"><div class="br-label">ADF</div><b>${adf === null ? '—' : adf.toFixed(1)}</b><span> %w/w${s.adf_pct ? ' · spec ' + escapeHtml(fmt(s.adf_pct, 1)) : ''}</span></div>
           <div class="fl-kpi${abvClass}"><div class="br-label">Theoretical ABV</div><b>${abv === null ? '—' : abv.toFixed(2)}</b><span> %v/v${s.alcohol ? ' · spec ' + escapeHtml(fmt(s.alcohol)) : ''}</span></div>
         </div>
         <div class="br-note">From the first and the last Plato in the log: ADF = (first − last) / first; ABV = (first − last) × 0.533.</div>
