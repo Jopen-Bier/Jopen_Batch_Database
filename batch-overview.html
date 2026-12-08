@@ -127,6 +127,9 @@
       page.water = water.data;
       page.revision = (revision.data || [])[0] || null;
       page.searchList = search.data || [];
+      // People for "Order picked by" (active users, plus whoever is already set).
+      const people = await supabaseClient.from('users').select('id, name, is_active').order('name');
+      page.users = people.error ? [] : people.data || [];
 
       // Names (snapshot rows may point at older ingredient versions) and lots per ingredient group.
       const ids = [...new Set(page.rows.map((r) => r.ingredient_id).filter(Boolean))];
@@ -227,6 +230,10 @@
         <div class="br-kr"><span class="k">Beer risk · beer status</span><span>${pill(BEER_RISK_LABELS, BEER_RISK_COLORS, risk)} ${pill(BEER_STATUS_LABELS, BEER_STATUS_COLORS, status)}</span></div>
         <div class="br-field"><label class="br-label" for="ov-pick-date">Date order picking</label>
           <input id="ov-pick-date" type="date" value="${escapeHtml(batch.order_picking_date || '')}"${dis}></div>
+        <div class="br-field"><label class="br-label" for="ov-picked-by">Order picked by</label>
+          <select id="ov-picked-by" class="br-input"${dis}><option value="">—</option>${(page.users || [])
+            .filter((u) => u.is_active || u.id === batch.order_picking_completed_by)
+            .map((u) => `<option value="${escapeHtml(u.id)}"${u.id === batch.order_picking_completed_by ? ' selected' : ''}>${escapeHtml(u.name)}</option>`).join('')}</select></div>
         <label class="br-check"><input type="checkbox" id="ov-picked"${orderPicked() ? ' checked' : ''}${dis}> Order picking complete</label>`;
       const r = page.revision;
       document.getElementById('ov-revision').innerHTML = `
@@ -560,10 +567,13 @@
           el.classList.remove('bad');
           return saveBatch({ brew_count: value });
         }
+        // Order picked by = order_picking_completed_by (Jaap, 08-12): chosen here; ticking
+        // "complete" without a choice fills in whoever ticks, as before. Unticking keeps the picker.
+        if (el.id === 'ov-picked-by') return saveBatch({ order_picking_completed_by: el.value || null });
         if (el.id === 'ov-picked') {
           return saveBatch(el.checked
-            ? { order_picking_completed_at: new Date().toISOString(), order_picking_completed_by: page.user.id }
-            : { order_picking_completed_at: null, order_picking_completed_by: null });
+            ? { order_picking_completed_at: new Date().toISOString(), order_picking_completed_by: page.ctx.batch.order_picking_completed_by || page.user.id }
+            : { order_picking_completed_at: null });
         }
         if (el.id === 'ov-draft-input') return pickDraftIngredient(el);
         const id = Number(el.dataset.id), field = el.dataset.field;
