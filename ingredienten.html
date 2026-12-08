@@ -518,7 +518,25 @@
 <script src="db-legacy-names.js"></script>
 <script src="nav.js"></script>
 <script src="product-sheets.js"></script>
+<script src="stock-units.js"></script>
 <script>
+// Minimum stock with its stock unit (ingredients.stock_unit): the unit stock
+// is counted in on the Stock overview, e.g. kg for hops dosed in g.
+function minimumStockFieldHtml(prefix, minimum, stockUnit) {
+  const options = STOCK_UNITS.map(u => `<option value="${u}" ${u === stockUnit ? 'selected' : ''}>${u}</option>`).join('');
+  return `
+    <div class="ing-edit-row">
+      <label for="${prefix}-minimum_voorraad">Minimum stock</label>
+      <div class="ing-edit-subrow">
+        <input type="number" id="${prefix}-minimum_voorraad" value="${minimum ?? ''}" placeholder="no minimum" />
+        <select id="${prefix}-stock_unit" class="ing-per-eenheid" title="Stock unit: the unit stock and the minimum are counted in">
+          <option value="">— stock unit —</option>
+          ${options}
+        </select>
+      </div>
+    </div>`;
+}
+
 let alleIngredienten = [];
 let alleCategorieen = [];
 let allSuppliers = [];   // { name, is_active } from Settings > Suppliers
@@ -835,7 +853,7 @@ async function laadIngredienten() {
   const [ingResult, usageResult, revisieResult, productSheetResult] = await Promise.all([
     supabaseClient
       .from('ingredients')
-      .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
+      .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, stock_unit, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
       .eq('version_status', 'current')
       .order('name'),
     // Server-side geaggregeerd (ingredient_gebruik_counts-view) i.p.v. alle
@@ -1749,7 +1767,8 @@ function renderDetailAlleen(id) {
   parameterRows.push(['Shelf life after opening', houdbaarheidLabel(i.houdbaarheid_na_openen, i.houdbaarheid_na_openen_eenheid), '']);
   parameterRows.push(['Density', i.dichtheid, '']);
   parameterRows.push(['Alcohol content', i.alcohol_pct, '%']);
-  parameterRows.push(['Minimum stock', i.minimum_voorraad, (i.eenheid || '').split('/')[0] || '']);
+  parameterRows.push(['Stock unit', stockUnitOf(i), '']);
+  parameterRows.push(['Minimum stock', i.minimum_voorraad, stockUnitOf(i) || '']);
 
   container.innerHTML = `
     <div class="ing-titelblok">
@@ -1984,7 +2003,7 @@ function renderDetailBewerken(i) {  const container = document.getElementById('i
       ${houdbaarheidVeld('Shelf life after opening', 'houdbaarheid_na_openen', 'houdbaarheid_na_openen_eenheid')}
       ${veld('Density', 'dichtheid', '', 'number')}
       ${veld('Alcohol content', 'alcohol_pct', '%', 'number')}
-      ${veld('Minimum stock', 'minimum_voorraad', (i.eenheid || '').split('/')[0] || '', 'number')}
+      ${minimumStockFieldHtml('veld', i.minimum_voorraad, stockUnitOf(i))}
     </div>
     <div id="ing-edit-melding" class="ing-melding"></div>
   `;
@@ -2135,6 +2154,7 @@ async function slaIngredientOp(i, soort, wijziging) {
     dichtheid: getal('veld-dichtheid'),
     alcohol_pct: getal('veld-alcohol_pct'),
     minimum_voorraad: getal('veld-minimum_voorraad'),
+    stock_unit: tekst('veld-stock_unit'),
     leverancier: tekst('veld-leverancier'),
     status: document.getElementById('veld-status').value,
   };
@@ -2214,7 +2234,7 @@ async function slaIngredientOp(i, soort, wijziging) {
 
   const { data: nieuw, error: loadErr } = await supabaseClient
     .from('ingredients')
-    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
+    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, stock_unit, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
     .eq('id', newId)
     .single();
 
@@ -2377,7 +2397,7 @@ function toonNieuwFormulier() {
       ${houdbaarheidVeld('Shelf life after opening', 'nieuw-houdbaarheid_na_openen', 'nieuw-houdbaarheid_na_openen_eenheid')}
       ${veld('Density', 'nieuw-dichtheid', '', 'number')}
       ${veld('Alcohol content', 'nieuw-alcohol_pct', '%', 'number')}
-      ${veld('Minimum stock', 'nieuw-minimum_voorraad', '', 'number')}
+      ${minimumStockFieldHtml('nieuw', null, '')}
     </div>
     <div id="nieuw-melding" class="ing-melding"></div>
   `;
@@ -2466,6 +2486,7 @@ async function slaNieuwIngredientOp() {
     dichtheid: getal('nieuw-dichtheid'),
     alcohol_pct: getal('nieuw-alcohol_pct'),
     minimum_voorraad: getal('nieuw-minimum_voorraad'),
+    stock_unit: tekst('nieuw-stock_unit'),
     leverancier: tekst('nieuw-leverancier'),
     status: document.getElementById('nieuw-status').value,
     versie_major: 1,
@@ -2478,7 +2499,7 @@ async function slaNieuwIngredientOp() {
   const { data, error } = await supabaseClient
     .from('ingredients')
     .insert(toDb('ingredients', nieuw))
-    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
+    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, stock_unit, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
     .single();
 
   if (error) {

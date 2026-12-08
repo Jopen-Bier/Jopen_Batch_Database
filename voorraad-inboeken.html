@@ -178,12 +178,12 @@
     async function laadIngredienten() {
       const { data, error } = await supabaseClient
         .from('ingredients')
-        .select('id, naam:name, category_id, eenheid:unit, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, ingredient_categories(uses_alpha_pct)')
+        .select('id, naam:name, category_id, eenheid:unit, stock_unit, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, ingredient_categories(uses_alpha_pct)')
         .eq('version_status', 'current')
         .order('name');
       if (error) { console.error('Kon ingrediënten niet laden:', error); return; }
       alleIngredienten = (data || []).map(i => ({
-        id: i.id, naam: i.naam, eenheid: i.eenheid,
+        id: i.id, naam: i.naam, eenheid: i.eenheid, stock_unit: i.stock_unit,
         leveranciers: [i.leverancier, i.leverancier_2, i.leverancier_3].filter(Boolean),
         usesAlphaPct: !!(i.ingredient_categories && i.ingredient_categories.uses_alpha_pct),
       }));
@@ -251,7 +251,8 @@
       // Unit vooraf invullen vanuit de ingredient-kaart. Bij additives staat hier een
       // tarief (bv. g/hl, de doseer-eenheid uit het recept) -- de fysieke voorraad-eenheid
       // is dan het deel vóór de "/" (g/hl -> g), dus die pakken we, niet de hele rate.
-      const afgeleideEenheid = ing.eenheid ? ing.eenheid.split('/')[0] : '';
+      // The ingredient's stock unit (ingredients.stock_unit) comes first.
+      const afgeleideEenheid = ing.stock_unit || (ing.eenheid ? ing.eenheid.split('/')[0] : '');
       if (afgeleideEenheid && VR_FYSIEKE_EENHEDEN.includes(afgeleideEenheid)) {
         document.getElementById('vr-ontv-eenheid').value = afgeleideEenheid;
       }

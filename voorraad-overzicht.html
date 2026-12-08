@@ -239,6 +239,7 @@
 <script src="db-legacy-names.js"></script>
 <script src="nav.js"></script>
 <script src="voorraad-forecast.js"></script>
+<script src="stock-units.js"></script>
 <script>
   function vfmt(n) {
     if (n === null || n === undefined || Number.isNaN(n)) return '—';
@@ -268,7 +269,7 @@
 
     const [ingrRes, lotsRes, mutRes, forecastRes, contractRes] = await Promise.all([
       supabaseClient.from('ingredients')
-        .select('id, naam:name, eenheid:unit, minimum_voorraad:minimum_stock, category_id, ingredient_group_id, ingredient_categories(name)')
+        .select('id, naam:name, eenheid:unit, stock_unit, minimum_voorraad:minimum_stock, category_id, ingredient_group_id, ingredient_categories(name)')
         .eq('version_status', 'current'),
       supabaseClient.from('lots')
         .select('id, ingredient_id, lotcode:lot_code, leverancier:supplier, ontvangstdatum:received_date, hoeveelheid_ontvangen:quantity_received, eenheid:unit, tht_datum:best_before_date, locatie:location, status, order_date, order_number, contract_line_id, package_count, alpha_pct, note')
@@ -304,23 +305,31 @@
     const ingredientMap = {};
     (ingrRes.data || []).forEach(i => { ingredientMap[i.id] = i; });
 
+    // One line per ingredient in its stock unit (ingredients.stock_unit): lots
+    // booked in another unit of the same kind (g vs kg) are converted. A lot
+    // in a unit that cannot be converted (g vs l) gets its own line, without
+    // the minimum, so it is never added up wrongly.
     const groepenMap = new Map();
     lots.forEach(l => {
       const ing = ingredientMap[l.ingredient_id];
       const naam = ing?.naam || `#${l.ingredient_id}`;
-      const sleutel = `${l.ingredient_id}|${l.eenheid || ''}`;
+      const stockUnit = stockUnitOf(ing);
+      const omgerekend = stockUnit ? convertStockQuantity(l.resterend, l.eenheid, stockUnit) : null;
+      const inStockUnit = omgerekend !== null;
+      const eenheid = inStockUnit ? stockUnit : (l.eenheid || '');
+      const sleutel = `${l.ingredient_id}|${eenheid}`;
       if (!groepenMap.has(sleutel)) {
         groepenMap.set(sleutel, {
-          ingredientId: l.ingredient_id, naam, eenheid: l.eenheid || '',
+          sleutel, ingredientId: l.ingredient_id, naam, eenheid, inStockUnit,
           categorie: ing?.ingredient_categories?.name || null,
           categorieId: ing?.category_id != null ? String(ing.category_id) : null,
-          minimum: ing?.minimum_voorraad != null ? Number(ing.minimum_voorraad) : null,
+          minimum: inStockUnit && ing?.minimum_voorraad != null ? Number(ing.minimum_voorraad) : null,
           contract: ing ? openUnderContract.get(ing.ingredient_group_id) || null : null,
           totaal: 0, lots: [],
         });
       }
       const g = groepenMap.get(sleutel);
-      g.totaal += l.resterend;
+      g.totaal += inStockUnit ? omgerekend : l.resterend;
       g.lots.push(l);
     });
 
@@ -329,19 +338,31 @@
     (ingrRes.data || []).forEach(i => {
       const contract = openUnderContract.get(i.ingredient_group_id) || null;
       if (i.minimum_voorraad == null && !contract) return;
-      if ([...groepenMap.values()].some(g => g.ingredientId === i.id)) return;
-      groepenMap.set(`${i.id}|leeg`, {
-        ingredientId: i.id, naam: i.naam, eenheid: (i.eenheid || '').split('/')[0] || '',
+      if ([...groepenMap.values()].some(g => g.ingredientId === i.id && g.inStockUnit)) return;
+      const eenheid = stockUnitOf(i) || '';
+      const sleutel = `${i.id}|${eenheid}`;
+      groepenMap.set(sleutel, {
+        sleutel, ingredientId: i.id, naam: i.naam, eenheid, inStockUnit: true,
         categorie: i.ingredient_categories?.name || null,
         categorieId: i.category_id != null ? String(i.category_id) : null,
         minimum: i.minimum_voorraad != null ? Number(i.minimum_voorraad) : null, contract, totaal: 0, lots: [],
       });
     });
 
+    // Consumption per week, converted to the line's unit (recipes are in g,
+    // stock is mostly in kg).
+    const forecastRijen = (forecastRes && forecastRes.perIngredient) ? Object.values(forecastRes.perIngredient) : [];
     vrGroepen = [...groepenMap.values()].map(g => {
-      const forecastKey = `${g.ingredientId}|${vfCanoniekeEenheid(g.eenheid)}`;
-      const forecastEntry = (forecastRes && forecastRes.perIngredient) ? forecastRes.perIngredient[forecastKey] : null;
-      const loopLeegWeek = forecastEntry ? vfLoopVoorraadVooruit(g.totaal, forecastEntry.perWeek) : null;
+      const perWeek = {};
+      let heeftVerbruik = false;
+      forecastRijen.filter(f => f.ingredientId === g.ingredientId).forEach(f => {
+        if (convertStockQuantity(1, f.eenheid, g.eenheid) === null) return;
+        heeftVerbruik = true;
+        Object.entries(f.perWeek || {}).forEach(([week, q]) => {
+          perWeek[week] = (perWeek[week] || 0) + convertStockQuantity(q, f.eenheid, g.eenheid);
+        });
+      });
+      const loopLeegWeek = heeftVerbruik ? vfLoopVoorraadVooruit(g.totaal, perWeek) : null;
       return { ...g, loopLeegWeek };
     });
 
@@ -466,7 +487,7 @@
     const kolommen = [['naam', 'Name'], ['categorie', 'Category'], ['eenheid', 'Unit'], ['voorraad', 'Current stock'], ['minimum', 'Minimum'], ['status', 'Status'], ['loopt_leeg', 'Runs out'], ['contract', 'Contract'], ['acties', '']];
 
     const rijenHtml = groepen.map(g => {
-      const sleutel = `${g.ingredientId}|${g.eenheid}`;
+      const sleutel = g.sleutel;
       const uitgeklapt = vrUitgeklapt.has(sleutel);
       const onderMin = isOnderMinimum(g);
       let weekPil = '';
@@ -562,14 +583,18 @@
         const key = btn.dataset.key;
         if (vrHistorieOpen.has(key)) { vrHistorieOpen.delete(key); renderStockLijst(pasSorteringToe(laatstGefilterd)); return; }
         btn.textContent = 'Loading…';
-        const g = vrGroepen.find(x => `${x.ingredientId}|${x.eenheid}` === key);
+        const g = vrGroepen.find(x => x.sleutel === key);
         if (!vrHistorieCache[key]) {
           const { data, error } = await supabaseClient.from('lots')
             .select('id, ingredient_id, lotcode:lot_code, leverancier:supplier, ontvangstdatum:received_date, hoeveelheid_ontvangen:quantity_received, eenheid:unit, tht_datum:best_before_date, locatie:location, status, order_date, order_number, contract_line_id, package_count, alpha_pct, note')
-            .eq('ingredient_id', g.ingredientId).eq('unit', g.eenheid).neq('status', 'active')
+            .eq('ingredient_id', g.ingredientId).neq('status', 'active')
             .order('received_date', { ascending: false });
           if (error) { alert('Could not load lot history: ' + error.message); return; }
-          vrHistorieCache[key] = (data || []).map(l => ({ ...l, resterend: 0 }));
+          // Lots that belong to this line: convertible to its unit, or exactly its unit.
+          const hoortBij = (l) => g.inStockUnit
+            ? convertStockQuantity(1, l.eenheid, g.eenheid) !== null
+            : (l.eenheid || '') === g.eenheid;
+          vrHistorieCache[key] = (data || []).filter(hoortBij).map(l => ({ ...l, resterend: 0 }));
         }
         vrHistorieOpen.add(key);
         renderStockLijst(pasSorteringToe(laatstGefilterd));
@@ -579,7 +604,7 @@
       tr.addEventListener('click', (e) => {
         e.stopPropagation();
         const key = tr.dataset.groep;
-        const g = vrGroepen.find(x => `${x.ingredientId}|${x.eenheid}` === key);
+        const g = vrGroepen.find(x => x.sleutel === key);
         const alleLots = g.lots.concat(vrHistorieCache[key] || []);
         const lot = alleLots.find(l => String(l.id) === tr.dataset.id);
         if (lot) toonLotDetail(lot, g);
