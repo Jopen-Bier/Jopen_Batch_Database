@@ -29,9 +29,9 @@ const ACTIVE_SECTIONS = [
   { key: 'brewing', title: 'Brewing', stages: ['brewing'],
     rule: 'Brew 1 has started · until the last brew is done' },
   { key: 'cellar',  title: 'Cellar', stages: ['fermentation', 'lagering'],
-    rule: 'Last brew done · until Processing has a date' },
+    rule: 'Last brew done · until Processing has a date; partly processed: also here until “GLT empty?” is Yes' },
   { key: 'hbt',     title: 'HBT', stages: ['hbt'],
-    rule: 'Processing has a date · until the first filling input' },
+    rule: 'Processing has a date · until the first filling input; filled from several HBTs: also here until every HBT is finished' },
   { key: 'filling', title: 'Filling', stages: ['filling'],
     rule: 'First filling input · until every HBT is finished' },
   { key: 'filled',  title: 'Filled', stages: ['filled'],
@@ -108,6 +108,8 @@ function toBatchRow(batch, stageRow) {
     // (from HBT on: the bright beer tanks)
     tankCode: (['hbt', 'filling', 'filled'].includes(stageRow && stageRow.stage) && stageRow.hbt_codes)
       || (batch.lt_tank && batch.lt_tank.code) || (batch.glt_tank && batch.glt_tank.code) || null,
+    cellarTankCode: (batch.lt_tank && batch.lt_tank.code) || (batch.glt_tank && batch.glt_tank.code) || null,
+    gltEmpty: batch.glt_empty ?? null,   // "GLT empty?" on Processing: true / false / not answered
     attention: [],    // "!" reasons; rules still to be agreed (open-questions #1)
   };
 }
@@ -166,6 +168,27 @@ function compareByTank(a, b) {
 }
 
 /**
+ * Stages a batch also shows in on Active batches, next to its own (Jaap, 08-12):
+ * - partly processed: in HBT or Filling while "GLT empty?" is not Yes → also
+ *   Lagering (answering Yes moves it out);
+ * - filled from several HBTs: in Filling while not every HBT is finished →
+ *   also HBT.
+ * Filled batches are left out (older batches never answered "GLT empty?").
+ */
+function alsoInStages(row) {
+  const also = [];
+  if ((row.stage === 'hbt' || row.stage === 'filling') && row.gltEmpty !== true) also.push('lagering');
+  if (row.stage === 'filling' && (row.hbtsTotal || 0) > 1 && (row.hbtsFinished || 0) < row.hbtsTotal) also.push('hbt');
+  return also;
+}
+
+/** The rows shown in one stage: its own batches plus those that also show there (alsoIn set). */
+function rowsInStage(rows, code) {
+  return rows.flatMap((r) => (r.stage === code ? [r]
+    : alsoInStages(r).includes(code) ? [{ ...r, alsoIn: code, tankCode: code === 'lagering' ? (r.cellarTankCode || r.tankCode) : r.tankCode }] : []));
+}
+
+/**
  * Active batches: rows grouped into ACTIVE_SECTIONS (closed batches left out).
  * Filters: search (beer, batch, tank), location, attentionOnly.
  * Section counts are after filtering; `summary` counts per stage use the
@@ -179,14 +202,14 @@ function groupActiveBatches(rows, { q = '', location = '', attentionOnly = false
   const chosen = (code) => !stages.length || stages.includes(code);
   const sections = ACTIVE_SECTIONS.filter((sec) => sec.stages.some(chosen)).map((sec) => {
     const groups = sec.stages.filter(chosen).map((code) => {
-      const items = visible.filter((r) => r.stage === code).sort(compareByTank);
+      const items = rowsInStage(visible, code).sort(compareByTank);
       return { stage: code, label: sec.stages.length > 1 ? stageInfo(code).label : '', items };
     });
     const items = groups.flatMap((g) => g.items);
     return { ...sec, groups, count: items.length, attentionCount: items.filter((r) => r.attention.length).length };
   });
   const summary = BATCH_STAGES.filter((s) => s.code !== 'closed')
-    .map((s) => ({ stage: s.code, label: s.short, count: active.filter((r) => r.stage === s.code).length, on: stages.includes(s.code) }));
+    .map((s) => ({ stage: s.code, label: s.short, count: rowsInStage(active, s.code).length, on: stages.includes(s.code) }));
   return {
     sections,
     summary,
@@ -207,6 +230,23 @@ function dayMonth(isoDate) {
  * their lines in the phase that creates their tables.
  */
 function tileLines(row, now = new Date()) {
+  if (row.alsoIn === 'lagering') {
+    return {
+      line1: `Partly processed · now ${stageInfo(row.stage).label}`,
+      line2: row.gltEmpty === false ? 'GLT not empty' : 'GLT empty? not answered yet',
+      isOk: false,
+      progress: null,
+    };
+  }
+  if (row.alsoIn === 'hbt') {
+    const total = row.hbtsTotal || 0, finished = row.hbtsFinished || 0;
+    return {
+      line1: `Filling started · ${row.hbtCodes || 'HBTs'}`,
+      line2: `${total - finished} of ${total} HBTs not finished`,
+      isOk: false,
+      progress: total ? Math.min(1, finished / total) : null,
+    };
+  }
   if (row.stage === 'raw') {
     return {
       line1: row.orderPickingDate ? `Order picking ${dayMonth(row.orderPickingDate)}` : 'No order picking date',
@@ -378,7 +418,7 @@ if (typeof module !== 'undefined' && module.exports) {
     BATCH_TABS, batchTabHref, batchHref, PACKAGE_FORMATS, BATCH_DOCUMENT_TYPES, formatsText, hbtLabel,
     BATCH_STAGES, ACTIVE_SECTIONS,
     stageInfo, stageOrder, batchYear, tankNumber, versionText, toBatchRow,
-    filterBatches, sortBatches, compareByTank, groupActiveBatches, dayMonth, tileLines,
+    filterBatches, sortBatches, compareByTank, groupActiveBatches, alsoInStages, rowsInStage, dayMonth, tileLines,
     PROGRESS_STEPS, progressSteps,
   };
 }

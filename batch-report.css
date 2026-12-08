@@ -104,6 +104,9 @@ a.br-tile:hover { border-color: var(--br-hop-dark); background: #fff; }
 .br-tile-top .br-jk { margin-left: auto; }
 .br-tank { font-size: 12px; font-weight: 700; background: var(--br-ink); color: #fff; border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
 .br-tile-no { font-size: 12px; font-weight: 700; color: var(--br-muted); font-variant-numeric: tabular-nums; }
+/* A batch that also shows in an earlier stage (partly processed / HBTs not all finished). */
+.br-tile.also { border-style: dashed; }
+.br-also { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--br-muted); background: var(--br-paper); border: 1px solid var(--br-line); border-radius: 6px; padding: 0 5px; margin-left: 6px; white-space: nowrap; }
 .br-tile-name { font-size: 13.5px; font-weight: 700; color: var(--br-hop-dark); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .br-tile-line { font-size: 11.5px; color: var(--br-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .br-tile-line.ok { color: var(--br-hop-dark); font-weight: 700; }

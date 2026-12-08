@@ -177,4 +177,39 @@ assert.deepStrictEqual(s.tileLines(hbtRow({ stage: 'filled', documents_uploaded:
 assert.deepStrictEqual(s.tileLines(hbtRow({ stage: 'filling', documents_uploaded: 1, other_documents: 2 })).line3, 'Documents 1/3 · +2 other');
 assert.strictEqual(s.tileLines(hbtRow({ stage: 'hbt' })).line3, undefined, 'documents only on Filling / Filled tiles');
 
+// Partly processed / several HBTs: a batch also shows in an earlier stage (Jaap, 08-12)
+const multi = (o) => s.toBatchRow(
+  { id: o.id, batch_number: String(o.id), name: 'B' + o.id, glt_empty: o.glt, glt_tank: { code: 'GLT5' }, lt_tank: o.lt ? { code: o.lt } : null, recipes: { location: 'wp' } },
+  { stage: o.stage, hbts_total: o.total ?? 1, hbts_finished: o.finished ?? 0, hbt_codes: o.hbts || 'HBT12' });
+const partHbt = multi({ id: 1, stage: 'hbt', glt: false, lt: 'LT3' });                 // GLT not empty
+const unanswered = multi({ id: 2, stage: 'hbt', glt: null });                          // not answered: still in Lagering
+const doneHbt = multi({ id: 3, stage: 'hbt', glt: true });                              // GLT empty: HBT only
+const fillTwo = multi({ id: 4, stage: 'filling', glt: true, total: 2, finished: 1, hbts: 'HBT12, HBT14' });
+const fillOne = multi({ id: 5, stage: 'filling', glt: true, total: 1, finished: 0 });   // one HBT: Filling only
+const fillAll = multi({ id: 6, stage: 'filling', glt: true, total: 3, finished: 3 });
+const filledOld = multi({ id: 7, stage: 'filled', glt: null });                         // old batch: no doubles
+assert.deepStrictEqual(s.alsoInStages(partHbt), ['lagering']);
+assert.deepStrictEqual(s.alsoInStages(unanswered), ['lagering']);
+assert.deepStrictEqual(s.alsoInStages(doneHbt), []);
+assert.deepStrictEqual(s.alsoInStages(fillTwo), ['hbt']);
+assert.deepStrictEqual(s.alsoInStages(fillOne), []);
+assert.deepStrictEqual(s.alsoInStages(fillAll), []);
+assert.deepStrictEqual(s.alsoInStages(filledOld), []);
+const both = [partHbt, unanswered, doneHbt, fillTwo, fillOne, fillAll, filledOld];
+const gm = s.groupActiveBatches(both);
+const ids = (key, stage) => gm.sections.find((x) => x.key === key).groups.find((x) => x.stage === stage).items.map((r) => r.id);
+assert.deepStrictEqual(ids('cellar', 'lagering').sort(), [1, 2]);
+assert.deepStrictEqual(ids('hbt', 'hbt').sort(), [1, 2, 3, 4]);
+assert.deepStrictEqual(ids('filling', 'filling').sort(), [4, 5, 6]);
+const lagCopy = gm.sections.find((x) => x.key === 'cellar').groups.find((x) => x.stage === 'lagering').items.find((r) => r.id === 1);
+assert.strictEqual(lagCopy.alsoIn, 'lagering');
+assert.strictEqual(lagCopy.tankCode, 'LT3', 'in Lagering the cellar tank is shown');
+assert.strictEqual(lagCopy.stage, 'hbt', 'own stage unchanged');
+assert.strictEqual(gm.total, 7, 'total counts each batch once');
+assert.strictEqual(gm.summary.find((x) => x.stage === 'lagering').count, 2);
+assert.strictEqual(gm.summary.find((x) => x.stage === 'hbt').count, 4);
+assert.deepStrictEqual(s.tileLines(lagCopy).line2, 'GLT not empty');
+const hbtCopy = gm.sections.find((x) => x.key === 'hbt').groups[0].items.find((r) => r.id === 4);
+assert.strictEqual(s.tileLines(hbtCopy).line2, '1 of 2 HBTs not finished');
+
 console.log('batch-stages: all tests passed');
