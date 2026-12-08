@@ -66,6 +66,7 @@ brewhouse-efficiency.js    Recipe analytics › Brewhouse efficiency: wort extra
 batch-report-shell.js      shared frame of the batch tabs: header, tabs, autosave, confirm dialog, undo toast
 batch-report.css           shared styles of the batch-report screens (load after jopen-shared.css)
 voorraad-forecast.js       consumption calculation (shared module)
+stock-units.js             stock unit per ingredient (ingredients.stock_unit): g/kg, ml/l conversion for stock lines and minimums (has a test)
 productsheet-*.js          product-sheet generation (browser)
 batchrapport-vullen.js     batch report generation (browser)
 batchrapport-generator/    Node version of the batch report generator + template
