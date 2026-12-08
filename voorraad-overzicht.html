@@ -159,6 +159,20 @@
     padding: 8px 16px; font-family: var(--mono); font-size: 12px; font-weight: 700; cursor: pointer;
   }
   .vo-leeg-btn:hover { background: #a3492f; color: #fff; }
+  .vo-edit-btn {
+    background: var(--hop-dark); border: 1px solid var(--hop-dark); color: #fff; border-radius: 20px;
+    padding: 8px 16px; font-family: var(--mono); font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .vo-edit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+  .vo-edit-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #6b6355; }
+  .vo-edit-grid label.wide { grid-column: 1 / -1; }
+  .vo-edit-grid input, .vo-edit-grid select, .vo-edit-grid textarea {
+    padding: 7px 9px; border: 1px solid var(--line); border-radius: 4px; font-size: 14px; font-family: inherit; width: 100%; box-sizing: border-box;
+  }
+  .vo-edit-grid input:disabled, .vo-edit-grid select:disabled { background: #f3f1ea; color: #6b6355; }
+  .vo-edit-hint { font-size: 12px; color: #6b6355; margin: 10px 0 0; }
+  .vo-edit-msg { font-size: 13px; color: #a3492f; min-height: 1.2em; margin-top: 8px; }
+  @media (max-width: 520px) { .vo-edit-grid { grid-template-columns: 1fr; } }
   .vo-sluit-btn {
     background: transparent; color: #6b6355; border: 1px solid var(--line);
     padding: 8px 16px; border-radius: 4px; font-family: var(--mono); font-size: 12px; cursor: pointer;
@@ -232,6 +246,7 @@
   }
 
   let magBewerken = false;
+  let magVerwijderen = false;
   let vrGroepen = [];          // alle grondstofgroepen (zie laadStockOverview)
   let laatstGefilterd = [];
   let vrUitgeklapt = new Set();     // groep-sleutels die uitgeklapt zijn
@@ -256,7 +271,7 @@
         .select('id, naam:name, eenheid:unit, minimum_voorraad:minimum_stock, category_id, ingredient_group_id, ingredient_categories(name)')
         .eq('version_status', 'current'),
       supabaseClient.from('lots')
-        .select('id, ingredient_id, lotcode:lot_code, leverancier:supplier, ontvangstdatum:received_date, hoeveelheid_ontvangen:quantity_received, eenheid:unit, tht_datum:best_before_date, locatie:location, status, order_date, order_number, contract_line_id')
+        .select('id, ingredient_id, lotcode:lot_code, leverancier:supplier, ontvangstdatum:received_date, hoeveelheid_ontvangen:quantity_received, eenheid:unit, tht_datum:best_before_date, locatie:location, status, order_date, order_number, contract_line_id, package_count, alpha_pct, note')
         .eq('status', 'active'),
       supabaseClient.from('stock_movements').select('lot_id, hoeveelheid:quantity').eq('movement_type', 'consumption'),
       vfBerekenVerbruik(supabaseClient, vfVooruitkijkPeriodes(WEKEN_VOORUITKIJK)),
@@ -550,7 +565,7 @@
         const g = vrGroepen.find(x => `${x.ingredientId}|${x.eenheid}` === key);
         if (!vrHistorieCache[key]) {
           const { data, error } = await supabaseClient.from('lots')
-            .select('id, ingredient_id, lotcode:lot_code, leverancier:supplier, ontvangstdatum:received_date, hoeveelheid_ontvangen:quantity_received, eenheid:unit, tht_datum:best_before_date, locatie:location, status, order_date, order_number, contract_line_id')
+            .select('id, ingredient_id, lotcode:lot_code, leverancier:supplier, ontvangstdatum:received_date, hoeveelheid_ontvangen:quantity_received, eenheid:unit, tht_datum:best_before_date, locatie:location, status, order_date, order_number, contract_line_id, package_count, alpha_pct, note')
             .eq('ingredient_id', g.ingredientId).eq('unit', g.eenheid).neq('status', 'active')
             .order('received_date', { ascending: false });
           if (error) { alert('Could not load lot history: ' + error.message); return; }
@@ -599,12 +614,12 @@
     laadLotBatchGebruik(l.id);
 
     const legeKnopContainer = document.getElementById('vo-lot-detail-leeg-knop');
-    if (magBewerken && l.resterend > 0) {
-      legeKnopContainer.innerHTML = `<button type="button" id="vo-lot-leeg-btn" class="vo-leeg-btn">Mark lot as empty</button>`;
-      document.getElementById('vo-lot-leeg-btn').addEventListener('click', () => zetLotOpLeeg(l, groep));
-    } else {
-      legeKnopContainer.innerHTML = '';
-    }
+    legeKnopContainer.innerHTML = [
+      magBewerken ? '<button type="button" id="vo-lot-edit-btn" class="vo-edit-btn">Edit booking</button>' : '',
+      magBewerken && l.resterend > 0 ? '<button type="button" id="vo-lot-leeg-btn" class="vo-leeg-btn">Mark lot as empty</button>' : '',
+    ].join(' ');
+    document.getElementById('vo-lot-edit-btn')?.addEventListener('click', () => editLotBooking(l, groep));
+    document.getElementById('vo-lot-leeg-btn')?.addEventListener('click', () => zetLotOpLeeg(l, groep));
     document.getElementById('vo-lot-detail-overlay').style.display = 'flex';
   }
 
@@ -626,10 +641,11 @@
   }
 
   document.getElementById('vo-lot-detail-sluiten').addEventListener('click', () => {
+    restoreLotDetailLayout();
     document.getElementById('vo-lot-detail-overlay').style.display = 'none';
   });
   document.getElementById('vo-lot-detail-overlay').addEventListener('click', (e) => {
-    if (e.target.id === 'vo-lot-detail-overlay') document.getElementById('vo-lot-detail-overlay').style.display = 'none';
+    if (e.target.id === 'vo-lot-detail-overlay') { restoreLotDetailLayout(); document.getElementById('vo-lot-detail-overlay').style.display = 'none'; }
   });
 
   async function zetLotOpLeeg(l, groep) {
@@ -647,6 +663,91 @@
     if (mutErr) { alert('Could not book out this lot: ' + mutErr.message); btn.disabled = false; btn.textContent = 'Mark lot as empty'; return; }
     const { error: lotErr } = await supabaseClient.from('lots').update(toDb('lots', { status: 'empty' })).eq('id', l.id);
     if (lotErr) alert('Booked out, but could not update the lot status: ' + lotErr.message);
+    document.getElementById('vo-lot-detail-overlay').style.display = 'none';
+    laadStockOverview();
+  }
+
+  // ---------------------------------------------------------------------
+  // Edit / delete a booking (Jaap, 08-12). Saved straight to the lot; the
+  // audit trigger logs the change, and Contracts recompute booked / open
+  // from the lot (the database picks the contract again when the supplier,
+  // ingredient or order date changes). The unit can only change while
+  // nothing has been booked out of the lot: book-outs are in the lot's unit.
+  // ---------------------------------------------------------------------
+  const LOT_UNITS = ['g', 'kg', 'ml', 'l', 'pcs'];
+
+  async function editLotBooking(l, groep) {
+    const body = document.getElementById('vo-lot-detail-body');
+    const [{ data: suppliers }, { count: movements }] = await Promise.all([
+      supabaseClient.from('suppliers').select('name, is_active').order('name'),
+      supabaseClient.from('stock_movements').select('id', { count: 'exact', head: true }).eq('lot_id', l.id),
+    ]);
+    const bookedOut = (movements || 0) > 0;
+    const supplierNames = (suppliers || []).filter((x) => x.is_active || x.name === l.leverancier).map((x) => x.name);
+    const opt = (v, cur) => `<option value="${escapeHtml(v)}"${v === cur ? ' selected' : ''}>${escapeHtml(v)}</option>`;
+    const val = (v) => escapeHtml(v ?? '');
+    body.innerHTML = `
+      <div class="vo-kv"><span>Ingredient</span><span>${escapeHtml(groep?.naam || '—')}</span></div>
+      <div class="vo-edit-grid" style="margin-top:10px;">
+        <label class="wide">Supplier *<select id="vo-e-supplier"><option value="">Choose a supplier…</option>${supplierNames.map((n) => opt(n, l.leverancier)).join('')}</select></label>
+        <label>Order date<input type="date" id="vo-e-order-date" value="${val(l.order_date)}"></label>
+        <label>Order number<input id="vo-e-order-number" value="${val(l.order_number)}"></label>
+        <label>Quantity received *<input id="vo-e-qty" inputmode="decimal" value="${val(l.hoeveelheid_ontvangen)}"></label>
+        <label>Unit<select id="vo-e-unit"${bookedOut ? ' disabled' : ''}>${LOT_UNITS.map((u) => opt(u, l.eenheid)).join('')}</select></label>
+        <label>Lot / batch code<input id="vo-e-lot-code" value="${val(l.lotcode)}"></label>
+        <label>Receiving date<input type="date" id="vo-e-received" value="${val(l.ontvangstdatum)}"></label>
+        <label>Number of packages<input id="vo-e-packages" value="${val(l.package_count)}"></label>
+        <label>Location<input id="vo-e-location" value="${val(l.locatie)}"></label>
+        <label>Best-before date<input type="date" id="vo-e-bbd" value="${val(l.tht_datum)}"></label>
+        <label>Alpha % (this lot)<input id="vo-e-alpha" inputmode="decimal" value="${val(l.alpha_pct)}"></label>
+        <label class="wide">Notes<textarea id="vo-e-note" rows="2">${val(l.note)}</textarea></label>
+      </div>
+      ${bookedOut ? `<p class="vo-edit-hint">The unit cannot be changed: ${movements} booking(s) out of this lot are in ${escapeHtml(l.eenheid || 'its unit')}.</p>` : ''}
+      <p class="vo-edit-hint">A change here also updates Contracts. Every change is logged.</p>
+      <div class="vo-edit-msg" id="vo-e-msg"></div>`;
+    document.getElementById('vo-lot-detail-batches').style.display = 'none';
+    document.querySelector('#vo-lot-detail-overlay .vo-batch-titel').style.display = 'none';
+    document.getElementById('vo-lot-detail-leeg-knop').innerHTML = `<button type="button" id="vo-e-save" class="vo-edit-btn">Save</button>
+      ${magVerwijderen && !bookedOut ? ' <button type="button" id="vo-e-delete" class="vo-leeg-btn">Delete booking</button>' : ''}`;
+    document.getElementById('vo-e-save').addEventListener('click', () => saveLotBooking(l, bookedOut));
+    document.getElementById('vo-e-delete')?.addEventListener('click', () => deleteLotBooking(l, groep));
+  }
+
+  function restoreLotDetailLayout() {
+    document.getElementById('vo-lot-detail-batches').style.display = '';
+    document.querySelector('#vo-lot-detail-overlay .vo-batch-titel').style.display = '';
+  }
+
+  async function saveLotBooking(l, bookedOut) {
+    const v = (id) => document.getElementById(id).value.trim();
+    const msg = (t) => { document.getElementById('vo-e-msg').textContent = t; };
+    const num = (t) => (t === '' ? null : Number(t.replace(',', '.')));
+    const qty = num(v('vo-e-qty'));
+    const alpha = num(v('vo-e-alpha'));
+    if (!v('vo-e-supplier')) return msg('Choose the supplier.');
+    if (qty === null || !Number.isFinite(qty) || qty <= 0) return msg('Quantity received must be a number above 0.');
+    if (alpha !== null && !Number.isFinite(alpha)) return msg('Alpha % must be a number.');
+    const changes = {
+      supplier: v('vo-e-supplier'), order_date: v('vo-e-order-date') || null, order_number: v('vo-e-order-number') || null,
+      quantity_received: qty, lot_code: v('vo-e-lot-code') || null, received_date: v('vo-e-received') || l.ontvangstdatum,
+      package_count: v('vo-e-packages') || null, location: v('vo-e-location') || null, best_before_date: v('vo-e-bbd') || null,
+      alpha_pct: alpha, note: v('vo-e-note') || null,
+    };
+    if (!bookedOut) changes.unit = v('vo-e-unit');
+    const btn = document.getElementById('vo-e-save');
+    btn.disabled = true; btn.textContent = 'Saving…';
+    const { error } = await supabaseClient.from('lots').update(changes).eq('id', l.id).select('id').single();
+    if (error) { btn.disabled = false; btn.textContent = 'Save'; return msg('Could not save: ' + error.message); }
+    restoreLotDetailLayout();
+    document.getElementById('vo-lot-detail-overlay').style.display = 'none';
+    laadStockOverview();
+  }
+
+  async function deleteLotBooking(l, groep) {
+    if (!confirm(`Delete the booking of ${l.hoeveelheid_ontvangen} ${l.eenheid || ''} ${groep?.naam || ''} (lot "${l.lotcode || 'no code'}")? This cannot be undone; it is logged.`)) return;
+    const { error } = await supabaseClient.from('lots').delete().eq('id', l.id).select('id').single();
+    if (error) return (document.getElementById('vo-e-msg').textContent = 'Could not delete: ' + error.message);
+    restoreLotDetailLayout();
     document.getElementById('vo-lot-detail-overlay').style.display = 'none';
     laadStockOverview();
   }
@@ -672,6 +773,7 @@
     toonHuidigeWeek();
     const gebruiker = await getCurrentUser();
     magBewerken = !!gebruiker && await magBewerkenModule('inventory');
+    magVerwijderen = !!gebruiker && await magVerwijderenModule('inventory');
     await laadStockOverview();
   });
 
