@@ -797,7 +797,7 @@
 </div>
 
 <div class="re-modal-overlay re-wz-overlay" id="re-wz-overlay" style="display:none;">
-  <div class="re-modal re-wz-modal" role="dialog" aria-modal="true" aria-labelledby="re-wz-titel">
+  <div class="re-modal re-wz-modal" role="dialog" aria-modal="true" aria-labelledby="re-wz-title">
     <div class="re-wz-header">
       <div><div class="title" id="re-wz-title">Water salts calculator</div><div class="sub" id="re-wz-subtitle"></div></div>
       <button type="button" class="re-wz-close" id="re-wz-close-x" aria-label="Close">&times;</button>
@@ -1045,7 +1045,7 @@ function renderFormatsCheckboxes(containerId, selected = []) {
 }
 
 function readFormatsCheckboxes(containerId) {
-  return Array.from(document.querySelectorAll(`#${containerId} .re-formaat-check:checked`)).map(el => el.value);
+  return Array.from(document.querySelectorAll(`#${containerId} .re-format-check:checked`)).map(el => el.value);
 }
 
 function renderCheckboxGrid(containerId, fields, data) {
