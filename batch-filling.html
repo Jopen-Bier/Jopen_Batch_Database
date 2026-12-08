@@ -244,13 +244,13 @@
       });
     }
 
+    // Measurements are filled in later from the paper sheet (Jaap, 08-12): a new
+    // row starts with an empty time (hint 00:00) and the cursor in the time field.
     async function addMeasurement(s) {
-      const now = new Date();
       const m = await insertRow('filling_measurements', {
-        batch_id: page.ctx.batch.id, filling_session_id: s.id,
-        measured_time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+        batch_id: page.ctx.batch.id, filling_session_id: s.id, measured_time: null,
       }, page.measurements);
-      if (m) renderSoon(`[data-measurement="${m.id}"][data-field="${s.package_format === 'keg' || s.package_format === 'tank' ? 'keg_co2_gl' : 'tpo_ppb'}"]`);
+      if (m) renderSoon(`[data-measurement="${m.id}"][data-field="measured_time"]`);
     }
 
     async function deleteMeasurement(m) {
@@ -330,7 +330,7 @@
       const fields = keg ? KEG_FIELDS : PACK_FIELDS;
       const lim = fillingLimits(page.packaging, page.specs, s.package_format);
       const rows = measurementsOf(s).map((m) => `<tr>
-        <td><input class="br-in l" ${TIME_INPUT_ATTRS} data-measurement="${m.id}" data-field="measured_time" value="${val((m.measured_time || '').slice(0, 5))}" aria-label="Time"${dis()}></td>
+        <td><input class="br-in l" ${TIME_INPUT_ATTRS.replace('placeholder="hh:mm"', 'placeholder="00:00"')} data-measurement="${m.id}" data-field="measured_time" value="${val((m.measured_time || '').slice(0, 5))}" aria-label="Time"${dis()}></td>
         ${fields.map(([f, label]) => `<td><input class="br-in${outOfSpec(m[f], lim[f]) ? ' bad' : ''}" data-measurement="${m.id}" data-field="${f}" value="${val(m[f])}" inputmode="decimal" aria-label="${label}"${dis()}></td>`).join('')}
         <td>${page.canDelete ? `<button class="br-del" type="button" data-delete-measurement="${m.id}" aria-label="Delete measurement">${TRASH_ICON}</button>` : ''}</td></tr>`).join('');
       return `<div class="br-table-wrap"><table class="br-ing" style="min-width:${keg ? 420 : 860}px;">
