@@ -127,6 +127,7 @@ Agreed with Jaap. Date = when decided. Do not change without asking.
 | 08-12 | A book-in can be edited (Stock overview › lot › Edit booking) and, while nothing is booked out of it, deleted. The unit is locked once something is booked out (book-outs are in the lot unit). Contracts follow automatically; the contract line is picked again when supplier, ingredient or order date change, or the unit no longer converts. |
 | 08-12 | Salt additions in recipes (Calcium Chloride, Calcium Sulfaat, Magnesium Sulfaat, Natrium Chloride) are whole grams per hl; a dose below 0.5 g/hl keeps 1 decimal so it does not disappear. The water salts calculator writes them that way; existing active and draft recipes rounded once, archived versions unchanged. |
 | 08-12 | Overview › Batch: "Order picked by" (dropdown of active users) below the order picking date. It is `batches.order_picking_completed_by`: ticking "Order picking complete" without a choice fills in whoever ticks; unticking keeps the picker. |
+| 08-12 | Active batches: a batch in HBT or Filling whose "GLT empty?" is not Yes also shows under Lagering (partly processed); a batch filled from several HBTs also shows under HBT until every HBT is finished. Its stage does not change; the extra card is dashed with "also <stage>". Filled batches are left out. (`alsoInStages()` in batch-stages.js) |
 
 ## Parked (do not build yet)
 - Closing the filling report (Completed / Signed) and the "Entered in Mdrank"

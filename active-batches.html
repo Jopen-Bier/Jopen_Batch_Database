@@ -68,7 +68,7 @@
         .neq('stage', 'closed')
         .order('batch_id')),
       fetchAllRows(supabaseClient.from('batches')
-        .select('id, batch_number, name, brew_count, order_picking_date, order_picking_completed_at, glt_tank:tanks!batches_glt_tank_id_fkey(code), lt_tank:tanks!batches_lt_tank_id_fkey(code), recipes(name, version_major, version_minor, location)')
+        .select('id, batch_number, name, brew_count, order_picking_date, order_picking_completed_at, glt_empty, glt_tank:tanks!batches_glt_tank_id_fkey(code), lt_tank:tanks!batches_lt_tank_id_fkey(code), recipes(name, version_major, version_minor, location)')
         .or('status.is.null,status.neq.completed')
         .order('id'))]);
       if (stages.error || batches.error) throw (stages.error || batches.error);
@@ -79,15 +79,16 @@
     function tileHtml(row) {
       const lines = tileLines(row);
       const issue = row.attention[0] || '';
-      const cls = 'br-tile' + (issue ? ' warn' : lines.isOk ? ' ok' : '');
+      const cls = 'br-tile' + (issue ? ' warn' : lines.isOk ? ' ok' : '') + (row.alsoIn ? ' also' : '');
       const title = `${row.batchNumber} · ${row.name}${issue ? ' · ' + issue : ''}`;
       // Each stage links to its own tab once that tab exists, else to the Overview.
       const href = batchHref(row.stage, row.id);
       return `<a class="${cls}" href="${href}" target="_blank" rel="noopener" title="${escapeHtml(title)}">
         ${issue ? '<span class="br-bang" aria-label="Needs attention">!</span>' : ''}
         <div class="br-tile-top">
-          ${row.tankCode ? `<span class="br-tank">${escapeHtml(row.tankCode)}</span>` : ''}
+          ${row.tankCode ? ((b) => `<span class="br-tank"${b.title ? ` title="${escapeHtml(b.title)}" aria-label="${escapeHtml(b.title)}"` : ''}>${escapeHtml(b.text)}</span>`)(tankBadge(row.tankCode)) : ''}
           <span class="br-tile-no">${escapeHtml(row.batchNumber)}</span>
+          ${row.alsoIn ? `<span class="br-also" title="Also in ${escapeHtml(stageInfo(row.stage).label)}">also ${escapeHtml(stageInfo(row.stage).short)}</span>` : ''}
           ${row.location === 'jk' ? '<span class="br-jk">JK</span>' : ''}
         </div>
         <div class="br-tile-name">${escapeHtml(row.name)}</div>
