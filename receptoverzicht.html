@@ -932,7 +932,7 @@ async function openDetail(id) {
     ['Bitterness', s.bitterheid, 'EBU', s.bitterheid_tol],
     ['Color', s.kleur, 'EBC', s.kleur_tol],
     ['pH', s.ph, '', s.ph_tol],
-    ['ADF', s.adf_pct, '%', s.adf_pct_tol],
+    ['ADF', s.adf_pct == null ? null : Math.round(Number(s.adf_pct) * 10) / 10, '%', s.adf_pct_tol],   // stored with full precision
     ['Turbidity (lab)', s.troebeling_lab, 'EBC', s.troebeling_lab_tol],
     ['CO2 bottle', s.co2_fles, 'g/l', s.co2_fles_tol],
     ['CO2 can', s.co2_can, 'g/l', s.co2_can_tol],
@@ -1086,12 +1086,15 @@ async function openDetail(id) {
     return `<table class="ing-table"><thead><tr><th style="width:36px;">#</th><th>Step</th><th>What</th><th>When</th><th>Tag</th></tr></thead><tbody>${rows}</tbody></table>`;
   }
 
+  // Specs from the Excel import can carry long decimals (ADF 83.17757…):
+  // a number with more than 2 decimals is shown rounded to 2.
+  const specNumber = (v) => (/^-?\d+\.\d{3,}$/.test(String(v).trim()) ? Math.round(Number(v) * 100) / 100 : v);
   function paramColumnsHtml(rows) {
     if (rows.length === 0) return '';
     return `<div class="param-columns">${rows.map(([label, val, unit, tol]) => `
       <div class="param-row">
         <span>${label}</span>
-        <span>${escapeHtml(String(val))}${unit ? ' ' + unit : ''}${tol !== null && tol !== undefined && tol !== '' ? ` <span class="tol">±${escapeHtml(String(tol))}</span>` : ''}</span>
+        <span>${escapeHtml(String(specNumber(val)))}${unit ? ' ' + unit : ''}${tol !== null && tol !== undefined && tol !== '' ? ` <span class="tol">±${escapeHtml(String(tol))}</span>` : ''}</span>
       </div>`).join('')}</div>`;
   }
 
@@ -1130,7 +1133,7 @@ async function openDetail(id) {
         ${sectie.rows.map(([label, val, unit]) => `
           <div class="param-row">
             <span>${label}</span>
-            <span>${escapeHtml(String(val))}${unit ? ' ' + unit : ''}</span>
+            <span>${escapeHtml(String(specNumber(val)))}${unit ? ' ' + unit : ''}</span>
           </div>`).join('')}
       `;
       return sectie.titel === 'Comments' ? `<div class="full-span">${inner}</div>` : `<div class="param-sub-block">${inner}</div>`;

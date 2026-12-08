@@ -250,8 +250,11 @@
 
     function renderSpecs() {
       const s = page.specs, f = page.ferm;
+      // Specs from the Excel import can carry long decimals (ADF 83.17757…):
+      // a number with more than 2 decimals is shown rounded to 2.
+      const specNumber = (v) => (/^-?\d+\.\d{3,}$/.test(String(v).trim()) ? Math.round(Number(v) * 100) / 100 : v);
       const kv = (label, value, unit, tol, calc) => `
-        <div class="br-kv"><span class="k">${escapeHtml(label)}</span><span class="v${calc ? ' calc' : ''}">${escapeHtml(value === null || value === undefined || value === '' ? '—' : String(value))}</span>
+        <div class="br-kv"><span class="k">${escapeHtml(label)}</span><span class="v${calc ? ' calc' : ''}">${escapeHtml(value === null || value === undefined || value === '' ? '—' : String(specNumber(value)))}</span>
           <span class="u">${escapeHtml(unit || '')}</span><span class="t">${escapeHtml(tolText(tol))}</span></div>`;
       const colour = calculatedColour();
       document.getElementById('ov-specs').innerHTML = `
@@ -266,7 +269,7 @@
             ${kv('Colour', s.color, 'EBC', s.color_tol)}
             ${kv('Calculated colour', colour === null ? null : colour.toFixed(1), 'EBC', 'calc.', true)}
             ${kv('pH', s.ph, '', s.ph_tol)}
-            ${kv('ADF', s.adf_pct, '%', s.adf_pct_tol)}
+            ${kv('ADF', s.adf_pct === null || s.adf_pct === undefined || s.adf_pct === '' ? null : Math.round(Number(s.adf_pct) * 10) / 10, '%', s.adf_pct_tol)}
             ${kv('Turbidity (lab)', s.turbidity_lab, 'EBC', s.turbidity_lab_tol)}
             ${kv('CO2 bottle', s.co2_bottle, 'g/l', s.co2_bottle_tol)}
             ${kv('CO2 can', s.co2_can, 'g/l', s.co2_can_tol)}

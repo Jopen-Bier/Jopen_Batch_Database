@@ -1093,7 +1093,9 @@ function renderParamGrid(containerId, fields, data) {
   const container = document.getElementById(containerId);
   container.innerHTML = fields.map(([key, label, unit, type]) => {
     const tolKey = key + '_tol';
-    const specVal = data && data[key] !== null && data[key] !== undefined ? data[key] : '';
+    let specVal = data && data[key] !== null && data[key] !== undefined ? data[key] : '';
+    // ADF was imported with full precision (83.17757009345794): edit it as 1 decimal.
+    if (key === 'adf_pct' && specVal !== '' && Number.isFinite(Number(specVal))) specVal = Math.round(Number(specVal) * 10) / 10;
     const tolVal = data && data[tolKey] !== null && data[tolKey] !== undefined ? data[tolKey] : '';
     return `
       <div class="re-paramrow">
