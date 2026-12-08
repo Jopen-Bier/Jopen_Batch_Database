@@ -3175,14 +3175,16 @@ function wzToAdditions() {
     const el = tr.querySelector('.re-ing-ingredient');
     if (el && saltIds.has(String(el.value))) tr.remove();
   });
-  const round6 = (x) => Math.round(x * 1e6) / 1e6;
+  // Salt additions go into the recipe in whole grams per hl (Jaap, 08-12); a
+  // dose that would round to 0 keeps 1 decimal, so it does not disappear.
+  const roundSalt = (x) => (Math.round(x) > 0 ? Math.round(x) : Math.round(x * 10) / 10);
   let n = 0;
   r.salts.forEach((z) => {
     if (!ids[z.key]) return;
     const parts = r.split ? [['Mash', z.gphlMash], ['Boil', z.gphlBoil]] : [['', z.gphl]];
     parts.forEach(([moment, gphl]) => {
-      if (!(gphl > 0)) return;
-      addIngredientLine(tbodyId, ['brewhouse_addition'], { addition_type: 'brewhouse_addition', ingredient_id: ids[z.key], quantity: round6(gphl), unit: 'g/hl', timing: moment });
+      if (!(roundSalt(gphl) > 0)) return;
+      addIngredientLine(tbodyId, ['brewhouse_addition'], { addition_type: 'brewhouse_addition', ingredient_id: ids[z.key], quantity: roundSalt(gphl), unit: 'g/hl', timing: moment });
       n++;
     });
   });

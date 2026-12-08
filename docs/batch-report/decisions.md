@@ -125,6 +125,7 @@ Agreed with Jaap. Date = when decided. Do not change without asking.
 | 10-11 | Contracts (Inventory › Contracts): contract per supplier with ingredient lines (amount, unit, price); a book-in counts automatically against the oldest started line of that supplier and ingredient with an open amount (order date, else received date), else the newest (going over is allowed). End date not checked yet; old book-ins stay unlinked. Stock overview shows a Contract button with the open amount. |
 | 19-11 | Dry hop amounts in the recipe are per brew, like boil hops: the batch total is amount × brews, as in the Excel batch report (Citra T45 7,500 g × 8 = 60 kg). Applies to the Batch column, Hops total weights, deviations and the picking list. Cellar additions stay batch totals. |
 | 08-12 | A book-in can be edited (Stock overview › lot › Edit booking) and, while nothing is booked out of it, deleted. The unit is locked once something is booked out (book-outs are in the lot unit). Contracts follow automatically; the contract line is picked again when supplier, ingredient or order date change, or the unit no longer converts. |
+| 08-12 | Salt additions in recipes (Calcium Chloride, Calcium Sulfaat, Magnesium Sulfaat, Natrium Chloride) are whole grams per hl; a dose below 0.5 g/hl keeps 1 decimal so it does not disappear. The water salts calculator writes them that way; existing active and draft recipes rounded once, archived versions unchanged. |
 
 ## Parked (do not build yet)
 - Closing the filling report (Completed / Signed) and the "Entered in Mdrank"
