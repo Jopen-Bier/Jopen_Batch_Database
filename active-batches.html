@@ -86,7 +86,7 @@
       return `<a class="${cls}" href="${href}" target="_blank" rel="noopener" title="${escapeHtml(title)}">
         ${issue ? '<span class="br-bang" aria-label="Needs attention">!</span>' : ''}
         <div class="br-tile-top">
-          ${row.tankCode ? `<span class="br-tank">${escapeHtml(row.tankCode)}</span>` : ''}
+          ${row.tankCode ? ((b) => `<span class="br-tank"${b.title ? ` title="${escapeHtml(b.title)}" aria-label="${escapeHtml(b.title)}"` : ''}>${escapeHtml(b.text)}</span>`)(tankBadge(row.tankCode)) : ''}
           <span class="br-tile-no">${escapeHtml(row.batchNumber)}</span>
           ${row.alsoIn ? `<span class="br-also" title="Also in ${escapeHtml(stageInfo(row.stage).label)}">also ${escapeHtml(stageInfo(row.stage).short)}</span>` : ''}
           ${row.location === 'jk' ? '<span class="br-jk">JK</span>' : ''}

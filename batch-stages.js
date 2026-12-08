@@ -61,6 +61,17 @@ function tankNumber(code) {
   return m ? Number(m[0]) : null;
 }
 
+/**
+ * Tank badge on a tile (Jaap, 08-12): 'HBT12 · HBT14' as is; three or more
+ * different tanks become 'HBT+' with the list as tooltip. A tank used twice
+ * ('HBT18 · HBT18') is shown once. { text, title } (title '' = no tooltip).
+ */
+function tankBadge(code) {
+  const tanks = [...new Set(String(code || '').split(/\s*[·,]\s*/).filter(Boolean))];
+  if (tanks.length <= 2) return { text: tanks.join(' · '), title: '' };
+  return { text: 'HBT+', title: `${tanks.length} HBTs: ${tanks.join(' · ')}` };
+}
+
 /** 'v15.3' from the recipe's version columns. */
 function versionText(major, minor) {
   return `v${major ?? 1}.${minor ?? 0}`;
@@ -241,7 +252,7 @@ function tileLines(row, now = new Date()) {
   if (row.alsoIn === 'hbt') {
     const total = row.hbtsTotal || 0, finished = row.hbtsFinished || 0;
     return {
-      line1: `Filling started · ${row.hbtCodes || 'HBTs'}`,
+      line1: `Filling started · ${tankBadge(row.hbtCodes).text || 'HBTs'}`,
       line2: `${total - finished} of ${total} HBTs not finished`,
       isOk: false,
       progress: total ? Math.min(1, finished / total) : null,
@@ -417,7 +428,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     BATCH_TABS, batchTabHref, batchHref, PACKAGE_FORMATS, BATCH_DOCUMENT_TYPES, formatsText, hbtLabel,
     BATCH_STAGES, ACTIVE_SECTIONS,
-    stageInfo, stageOrder, batchYear, tankNumber, versionText, toBatchRow,
+    stageInfo, stageOrder, batchYear, tankNumber, tankBadge, versionText, toBatchRow,
     filterBatches, sortBatches, compareByTank, groupActiveBatches, alsoInStages, rowsInStage, dayMonth, tileLines,
     PROGRESS_STEPS, progressSteps,
   };

@@ -212,4 +212,12 @@ assert.deepStrictEqual(s.tileLines(lagCopy).line2, 'GLT not empty');
 const hbtCopy = gm.sections.find((x) => x.key === 'hbt').groups[0].items.find((r) => r.id === 4);
 assert.strictEqual(s.tileLines(hbtCopy).line2, '1 of 2 HBTs not finished');
 
+// Tank badge: at most 2 tanks in full, else HBT+ with the list as tooltip; repeats once
+assert.deepStrictEqual(s.tankBadge('GLT21'), { text: 'GLT21', title: '' });
+assert.deepStrictEqual(s.tankBadge('HBT12 · HBT14'), { text: 'HBT12 · HBT14', title: '' });
+assert.deepStrictEqual(s.tankBadge('HBT18 · HBT18'), { text: 'HBT18', title: '' });
+assert.deepStrictEqual(s.tankBadge('HBT13 · HBT18 · HBT15'), { text: 'HBT+', title: '3 HBTs: HBT13 · HBT18 · HBT15' });
+assert.deepStrictEqual(s.tankBadge('HBT17 · HBT16 · HBT13 · HBT18 · HBT18 · HBT16'), { text: 'HBT+', title: '4 HBTs: HBT17 · HBT16 · HBT13 · HBT18' });
+assert.deepStrictEqual(s.tankBadge(null), { text: '', title: '' });
+
 console.log('batch-stages: all tests passed');
