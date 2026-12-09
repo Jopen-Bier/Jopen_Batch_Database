@@ -38,10 +38,10 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Batch creation', href: 'batchcreation.html', moduleKey: 'batches' },
       { naam: 'Active batches', href: 'active-batches.html', moduleKey: 'batches' },
       { naam: 'All batches', href: 'all-batches.html', moduleKey: 'batches' },
-      { naam: 'Filling overview', href: 'filling-overview.html', moduleKey: 'batches' },
   ]},
   { naam: 'Planning', items: [
       { naam: 'Brewing planning', href: 'brouwplanning.html', moduleKey: 'brewing_planning' },
+      { naam: 'Filling overview', href: 'filling-overview.html', moduleKey: 'batches' },
   ]},
   { naam: 'Databases', items: [
       { naam: 'Recipes', href: 'receptoverzicht.html', moduleKey: 'recipes' },
