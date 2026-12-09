@@ -757,10 +757,30 @@ CREATE FUNCTION public.lots_pick_contract_line() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'public'
     AS $$
+declare
+  line_unit text;
 begin
-  if new.contract_line_id is null and new.supplier is not null then
-    new.contract_line_id := pick_contract_line(new.supplier, new.ingredient_id,
-      coalesce(new.order_date, new.received_date), new.unit);
+  if tg_op = 'INSERT' then
+    if new.contract_line_id is null and new.supplier is not null then
+      new.contract_line_id := pick_contract_line(new.supplier, new.ingredient_id,
+        coalesce(new.order_date, new.received_date), new.unit);
+    end if;
+    return new;
+  end if;
+
+  -- UPDATE
+  if old.contract_line_id is null and old.created_at < timestamptz '2026-11-10' then
+    return new;
+  end if;
+  if new.contract_line_id is not null then
+    select unit into line_unit from contract_lines where id = new.contract_line_id;
+  end if;
+  if new.supplier is distinct from old.supplier
+     or new.ingredient_id is distinct from old.ingredient_id
+     or coalesce(new.order_date, new.received_date) is distinct from coalesce(old.order_date, old.received_date)
+     or (line_unit is not null and convert_quantity(1, coalesce(new.unit, line_unit), line_unit) is null) then
+    new.contract_line_id := case when new.supplier is null then null
+      else pick_contract_line(new.supplier, new.ingredient_id, coalesce(new.order_date, new.received_date), new.unit) end;
   end if;
   return new;
 end;
@@ -3338,10 +3358,12 @@ CREATE TABLE public.ingredients (
     price_per_kg_3 numeric,
     minimum_stock numeric,
     malt_equivalent numeric,
+    stock_unit text,
     CONSTRAINT ingredients_malt_equivalent_check CHECK (((malt_equivalent > (0)::numeric) AND (malt_equivalent <= 1.5))),
     CONSTRAINT ingredients_shelf_life_after_opening_unit_check CHECK (((shelf_life_after_opening_unit IS NULL) OR (shelf_life_after_opening_unit = ANY (ARRAY['hours'::text, 'days'::text, 'weeks'::text, 'months'::text, 'years'::text])))),
     CONSTRAINT ingredients_shelf_life_unit_check CHECK (((shelf_life_unit IS NULL) OR (shelf_life_unit = ANY (ARRAY['hours'::text, 'days'::text, 'weeks'::text, 'months'::text, 'years'::text])))),
     CONSTRAINT ingredients_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'active'::text, 'phasing_out'::text]))),
+    CONSTRAINT ingredients_stock_unit_check CHECK (((stock_unit IS NULL) OR (stock_unit = ANY (ARRAY['kg'::text, 'g'::text, 'l'::text, 'ml'::text, 'hl'::text, 'pcs'::text])))),
     CONSTRAINT ingredients_version_status_check CHECK ((version_status = ANY (ARRAY['current'::text, 'archived'::text])))
 );
 
@@ -3371,7 +3393,7 @@ COMMENT ON COLUMN public.ingredients.price_per_kg_3 IS 'Prijs per kg voor Suppli
 -- Name: COLUMN ingredients.minimum_stock; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.ingredients.minimum_stock IS 'Ondergrens voor de Stock overview-pagina ("bijna leeg"-signaal). Eenheid wordt afgeleid uit ingredients.eenheid (het deel vóór een eventuele ''/'', dus g/hl -> g) -- geen apart eenheid-veld nodig.';
+COMMENT ON COLUMN public.ingredients.minimum_stock IS 'Minimum stock in stock_unit; null = no minimum (ordered when needed).';
 
 
 --
@@ -3379,6 +3401,13 @@ COMMENT ON COLUMN public.ingredients.minimum_stock IS 'Ondergrens voor de Stock 
 --
 
 COMMENT ON COLUMN public.ingredients.malt_equivalent IS 'Mash filter load per kg relative to malt (Brewcalc ME factor). Empty = 1.';
+
+
+--
+-- Name: COLUMN ingredients.stock_unit; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.ingredients.stock_unit IS 'Unit stock and minimum_stock are counted in (kg, g, l, ml, hl, pcs). Lots in another unit of the same kind are converted.';
 
 
 --
@@ -6128,7 +6157,7 @@ CREATE TRIGGER trg_lots_audit AFTER INSERT OR DELETE OR UPDATE ON public.lots FO
 -- Name: lots trg_lots_pick_contract_line; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER trg_lots_pick_contract_line BEFORE INSERT ON public.lots FOR EACH ROW EXECUTE FUNCTION public.lots_pick_contract_line();
+CREATE TRIGGER trg_lots_pick_contract_line BEFORE INSERT OR UPDATE ON public.lots FOR EACH ROW EXECUTE FUNCTION public.lots_pick_contract_line();
 
 
 --
