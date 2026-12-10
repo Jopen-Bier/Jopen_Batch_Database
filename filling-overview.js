@@ -61,15 +61,10 @@ function articleVariant(article) {
   return null;
 }
 
-// ISO week (Monday start) of a yyyy-mm-dd date: { year, week, key }.
-function isoWeek(dateText) {
-  const d = new Date(dateText + 'T00:00:00Z');
-  const t = new Date(d);
-  t.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
-  const yearStart = Date.UTC(t.getUTCFullYear(), 0, 1);
-  const week = Math.ceil(((t - yearStart) / 864e5 + 1) / 7);
-  const year = t.getUTCFullYear();
-  return { year, week, key: `${year}-W${String(week).padStart(2, '0')}` };
+// isoWeek() comes from jopen-utils.js (also used by QA intake control); in
+// Node it is loaded here.
+if (typeof module !== 'undefined' && module.exports && typeof isoWeek === 'undefined') {
+  var { isoWeek } = require('./jopen-utils.js');   // eslint-disable-line no-var
 }
 
 // Checks not done for a session (labels). Empty list = all done.

@@ -119,6 +119,17 @@ async function isPasswordPwned(password, fetchFn = (typeof fetch !== 'undefined'
   }
 }
 
+/** ISO week (Monday start) of a yyyy-mm-dd date: { year, week, key } ('2026-W02'). */
+function isoWeek(dateText) {
+  const d = new Date(dateText + 'T00:00:00Z');
+  const t = new Date(d);
+  t.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+  const yearStart = Date.UTC(t.getUTCFullYear(), 0, 1);
+  const week = Math.ceil(((t - yearStart) / 864e5 + 1) / 7);
+  const year = t.getUTCFullYear();
+  return { year, week, key: `${year}-W${String(week).padStart(2, '0')}` };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { escapeHtml, fetchAllRows, formatDate, toggleDropdownPanel, copyRichText, codeFromLabel, isPasswordPwned };
+  module.exports = { escapeHtml, fetchAllRows, formatDate, toggleDropdownPanel, copyRichText, codeFromLabel, isPasswordPwned, isoWeek };
 }
