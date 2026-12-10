@@ -212,6 +212,29 @@ $$;
 
 
 --
+-- Name: coa_reset_qa_review(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.coa_reset_qa_review() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_lot bigint := coalesce(new.lot_id, old.lot_id);
+begin
+  if v_lot is null then
+    return coalesce(new, old);
+  end if;
+  perform set_config('jopen.qa_review', 'on', true);
+  update lots set qa_status = null, qa_reviewed_by = null, qa_reviewed_at = null, qa_note = null
+  where id = v_lot and qa_status is not null;
+  perform set_config('jopen.qa_review', 'off', true);
+  return coalesce(new, old);
+end;
+$$;
+
+
+--
 -- Name: convert_quantity(numeric, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -750,6 +773,31 @@ $$;
 
 
 --
+-- Name: lots_guard_qa(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lots_guard_qa() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  if coalesce(current_setting('jopen.qa_review', true), '') = 'on' then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    if new.qa_status is not null or new.qa_reviewed_by is not null or new.qa_reviewed_at is not null or new.qa_note is not null then
+      raise exception 'QA review fields are set by QA sign-off only';
+    end if;
+  elsif (new.qa_status, new.qa_reviewed_by, new.qa_reviewed_at, new.qa_note)
+        is distinct from (old.qa_status, old.qa_reviewed_by, old.qa_reviewed_at, old.qa_note) then
+    raise exception 'QA review fields are set by QA sign-off only';
+  end if;
+  return new;
+end;
+$$;
+
+
+--
 -- Name: lots_pick_contract_line(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -905,6 +953,47 @@ CREATE FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id uuid) 
                                                                                                                                                                                          order by version_major desc, version_minor desc
                                                                                                                                                                                            limit 1
                                                                                                                                                                                            $$;
+
+
+--
+-- Name: qa_review_lot(bigint, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.qa_review_lot(p_lot_id bigint, p_decision text, p_note text DEFAULT NULL::text) RETURNS json
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  result json;
+begin
+  if not can_edit('qa_signoff') then
+    raise exception 'You do not have the QA sign-off right';
+  end if;
+  if p_decision not in ('approved', 'rejected', 'reset') then
+    raise exception 'Unknown decision %', p_decision;
+  end if;
+  if not exists (select 1 from lots where id = p_lot_id) then
+    raise exception 'Book-in % not found', p_lot_id;
+  end if;
+  if p_decision = 'approved' and not exists (select 1 from ingredient_documents where lot_id = p_lot_id) then
+    raise exception 'Upload the CoA before signing off';
+  end if;
+  if p_decision = 'rejected' and coalesce(btrim(p_note), '') = '' then
+    raise exception 'Give a reason for the rejection';
+  end if;
+  perform set_config('jopen.qa_review', 'on', true);
+  update lots set
+    qa_status = case when p_decision = 'reset' then null else p_decision end,
+    qa_reviewed_by = case when p_decision = 'reset' then null else auth.uid() end,
+    qa_reviewed_at = case when p_decision = 'reset' then null else now() end,
+    qa_note = case when p_decision = 'rejected' then btrim(p_note) else null end
+  where id = p_lot_id;
+  perform set_config('jopen.qa_review', 'off', true);
+  select json_build_object('qa_status', qa_status, 'qa_reviewed_by', qa_reviewed_by, 'qa_reviewed_at', qa_reviewed_at, 'qa_note', qa_note)
+    into result from lots where id = p_lot_id;
+  return result;
+end;
+$$;
 
 
 --
@@ -3228,8 +3317,16 @@ CREATE TABLE public.ingredient_documents (
     uploaded_at timestamp with time zone DEFAULT now() NOT NULL,
     document_type_id uuid NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
+    lot_id bigint,
     CONSTRAINT ingredient_documents_status_check CHECK ((status = ANY (ARRAY['active'::text, 'archived'::text])))
 );
+
+
+--
+-- Name: COLUMN ingredient_documents.lot_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.ingredient_documents.lot_id IS 'Book-in (lot) this CoA belongs to, uploaded on Book in material or QA intake control. One per lot.';
 
 
 --
@@ -3437,6 +3534,11 @@ CREATE TABLE public.lots (
     order_date date,
     order_number text,
     contract_line_id bigint,
+    qa_status text,
+    qa_reviewed_by uuid,
+    qa_reviewed_at timestamp with time zone,
+    qa_note text,
+    CONSTRAINT lots_qa_status_check CHECK (((qa_status IS NULL) OR (qa_status = ANY (ARRAY['approved'::text, 'rejected'::text])))),
     CONSTRAINT lots_status_check CHECK ((status = ANY (ARRAY['active'::text, 'empty'::text, 'closed'::text])))
 );
 
@@ -3460,6 +3562,20 @@ COMMENT ON COLUMN public.lots.order_number IS 'Order number at the supplier (Boo
 --
 
 COMMENT ON COLUMN public.lots.contract_line_id IS 'Contract line this book-in counts against; set on insert by lots_pick_contract_line().';
+
+
+--
+-- Name: COLUMN lots.qa_status; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lots.qa_status IS 'QA intake control: approved / rejected / null (not reviewed). Set only by qa_review_lot().';
+
+
+--
+-- Name: COLUMN lots.qa_note; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lots.qa_note IS 'QA intake control: reason of a rejection.';
 
 
 --
@@ -5722,6 +5838,13 @@ CREATE INDEX idx_lots_ingredient ON public.lots USING btree (ingredient_id);
 
 
 --
+-- Name: idx_lots_qa_reviewed_by; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_lots_qa_reviewed_by ON public.lots USING btree (qa_reviewed_by);
+
+
+--
 -- Name: idx_lots_status; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5831,6 +5954,13 @@ CREATE INDEX idx_stock_movements_movement_type ON public.stock_movements USING b
 --
 
 CREATE INDEX idx_stock_movements_recipe_ingredient_id ON public.stock_movements USING btree (recipe_ingredient_id);
+
+
+--
+-- Name: ingredient_documents_one_coa_per_lot; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ingredient_documents_one_coa_per_lot ON public.ingredient_documents USING btree (lot_id) WHERE (lot_id IS NOT NULL);
 
 
 --
@@ -6042,6 +6172,13 @@ CREATE TRIGGER trg_cellar_plan_parts_updated_at BEFORE UPDATE ON public.cellar_p
 
 
 --
+-- Name: ingredient_documents trg_coa_reset_qa_review; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_coa_reset_qa_review AFTER INSERT OR DELETE ON public.ingredient_documents FOR EACH ROW EXECUTE FUNCTION public.coa_reset_qa_review();
+
+
+--
 -- Name: contacts trg_contacts_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -6151,6 +6288,13 @@ CREATE TRIGGER trg_ingredients_updated_at BEFORE UPDATE ON public.ingredients FO
 --
 
 CREATE TRIGGER trg_lots_audit AFTER INSERT OR DELETE OR UPDATE ON public.lots FOR EACH ROW EXECUTE FUNCTION public.log_inventory_change();
+
+
+--
+-- Name: lots trg_lots_guard_qa; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lots_guard_qa BEFORE INSERT OR UPDATE ON public.lots FOR EACH ROW EXECUTE FUNCTION public.lots_guard_qa();
 
 
 --
@@ -7145,6 +7289,14 @@ ALTER TABLE ONLY public.ingredient_documents
 
 
 --
+-- Name: ingredient_documents ingredient_documents_lot_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.ingredient_documents
+    ADD CONSTRAINT ingredient_documents_lot_id_fkey FOREIGN KEY (lot_id) REFERENCES public.lots(id) ON DELETE SET NULL;
+
+
+--
 -- Name: ingredient_documents ingredient_documents_uploaded_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7238,6 +7390,14 @@ ALTER TABLE ONLY public.lots
 
 ALTER TABLE ONLY public.lots
     ADD CONSTRAINT lots_ingredient_id_fkey FOREIGN KEY (ingredient_id) REFERENCES public.ingredients(id);
+
+
+--
+-- Name: lots lots_qa_reviewed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lots
+    ADD CONSTRAINT lots_qa_reviewed_by_fkey FOREIGN KEY (qa_reviewed_by) REFERENCES public.users(id);
 
 
 --
@@ -8743,21 +8903,21 @@ ALTER TABLE public.ingredient_documents ENABLE ROW LEVEL SECURITY;
 -- Name: ingredient_documents ingredient_documents_delete; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY ingredient_documents_delete ON public.ingredient_documents FOR DELETE USING (( SELECT public.can_delete('ingredients'::text) AS can_delete));
+CREATE POLICY ingredient_documents_delete ON public.ingredient_documents FOR DELETE TO authenticated USING ((( SELECT public.can_delete('ingredients'::text) AS can_delete) OR ((lot_id IS NOT NULL) AND ( SELECT public.can_edit('inventory'::text) AS can_edit))));
 
 
 --
 -- Name: ingredient_documents ingredient_documents_insert; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY ingredient_documents_insert ON public.ingredient_documents FOR INSERT WITH CHECK (( SELECT public.can_edit('ingredients'::text) AS can_edit));
+CREATE POLICY ingredient_documents_insert ON public.ingredient_documents FOR INSERT TO authenticated WITH CHECK ((( SELECT public.can_edit('ingredients'::text) AS can_edit) OR ((lot_id IS NOT NULL) AND ( SELECT public.can_edit('inventory'::text) AS can_edit))));
 
 
 --
 -- Name: ingredient_documents ingredient_documents_select; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY ingredient_documents_select ON public.ingredient_documents FOR SELECT USING (( SELECT public.can_view('ingredients'::text) AS can_view));
+CREATE POLICY ingredient_documents_select ON public.ingredient_documents FOR SELECT TO authenticated USING ((( SELECT public.can_view('ingredients'::text) AS can_view) OR ((lot_id IS NOT NULL) AND (( SELECT public.can_view('inventory'::text) AS can_view) OR ( SELECT public.can_view('qa_signoff'::text) AS can_view)))));
 
 
 --
@@ -8858,7 +9018,7 @@ CREATE POLICY lots_insert ON public.lots FOR INSERT WITH CHECK (( SELECT public.
 -- Name: lots lots_select; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY lots_select ON public.lots FOR SELECT USING (( SELECT public.can_view('inventory'::text) AS can_view));
+CREATE POLICY lots_select ON public.lots FOR SELECT TO authenticated USING ((( SELECT public.can_view('inventory'::text) AS can_view) OR ( SELECT public.can_view('qa_signoff'::text) AS can_view)));
 
 
 --
@@ -9864,6 +10024,14 @@ GRANT ALL ON FUNCTION public.can_view(p_module_key text) TO authenticated;
 
 
 --
+-- Name: FUNCTION coa_reset_qa_review(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.coa_reset_qa_review() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.coa_reset_qa_review() TO service_role;
+
+
+--
 -- Name: FUNCTION convert_quantity(q numeric, p_from text, p_to text); Type: ACL; Schema: public; Owner: -
 --
 
@@ -9970,6 +10138,14 @@ GRANT ALL ON FUNCTION public.log_inventory_change() TO service_role;
 
 
 --
+-- Name: FUNCTION lots_guard_qa(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lots_guard_qa() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lots_guard_qa() TO service_role;
+
+
+--
 -- Name: FUNCTION lots_pick_contract_line(); Type: ACL; Schema: public; Owner: -
 --
 
@@ -10024,6 +10200,15 @@ REVOKE ALL ON FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id
 GRANT ALL ON FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id uuid) TO service_role;
 GRANT ALL ON FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id uuid) TO authenticated;
 GRANT ALL ON FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id uuid) TO claude_reader;
+
+
+--
+-- Name: FUNCTION qa_review_lot(p_lot_id bigint, p_decision text, p_note text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.qa_review_lot(p_lot_id bigint, p_decision text, p_note text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.qa_review_lot(p_lot_id bigint, p_decision text, p_note text) TO service_role;
+GRANT ALL ON FUNCTION public.qa_review_lot(p_lot_id bigint, p_decision text, p_note text) TO authenticated;
 
 
 --
