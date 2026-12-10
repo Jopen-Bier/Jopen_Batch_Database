@@ -76,6 +76,7 @@
   #vr-ontv-melding { margin-left: 12px; font-size: 13px; }
   .vr-melding.fout { color: #a33f2c; }
   .vr-melding.ok { color: var(--hop-dark); }
+  .vr-hint { display: block; font-size: 12px; color: #6b6355; margin-top: 4px; }
   .vr-contract-note { margin: 2px 0 14px; padding: 9px 12px; border-radius: 6px; background: #e1ead9; color: #33473a; font-size: 0.9em; }
   .vr-contract-note.over { background: #fdf1d8; color: #7a4f17; }
   .vr-contract-note.none { background: #f3f1ea; color: #6b6355; }
@@ -145,6 +146,11 @@
           <div class="vr-checkbox-row"><input type="checkbox" id="vr-ontv-ontvangstcontrole" /><label for="vr-ontv-ontvangstcontrole" style="margin:0;">Receiving check done</label></div>
           <div class="vr-checkbox-row"><input type="checkbox" id="vr-ontv-ingangscontrole" /><label for="vr-ontv-ingangscontrole" style="margin:0;">Incoming check done</label></div>
           <div class="vr-field"><label for="vr-ontv-notitie">Notes</label><textarea id="vr-ontv-notitie" rows="2"></textarea></div>
+          <div class="vr-field">
+            <label for="vr-ontv-coa">CoA (optional)</label>
+            <input type="file" id="vr-ontv-coa" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/*" />
+            <span class="vr-hint">PDF or photo, max 20 MB. Linked to this lot and shown on the ingredient card; QA checks it under Analytics › Quality Assurance › Intake control.</span>
+          </div>
 
           <button type="button" id="vr-ontv-btn" class="vr-btn" disabled>Register lot</button>
           <span id="vr-ontv-melding" class="vr-melding"></span>
@@ -158,6 +164,7 @@
   <script src="jopen-utils.js"></script>
   <script src="db-legacy-names.js"></script>
   <script src="nav.js"></script>
+  <script src="lot-coa.js"></script>
   <script>
     let alleIngredienten = [];       // {id, naam, eenheid, leveranciers, usesAlphaPct}
     let allSuppliers = [];           // active suppliers (Settings > Suppliers)
@@ -338,7 +345,7 @@
         notitie: document.getElementById('vr-ontv-notitie').value.trim() || null,
         ontvangen_door: document.getElementById('vr-ontv-ontvangen-door').value || null,
         aangemaakt_door: session?.user?.id ?? null,
-      })).select('contract_line_id').single();
+      })).select('id, ingredient_id, received_date, contract_line_id').single();
 
       if (error) {
         melding.textContent = 'Could not save: ' + error.message;
@@ -347,6 +354,18 @@
       }
       melding.textContent = savedLot && savedLot.contract_line_id ? 'Lot registered · counted against the contract.' : 'Lot registered.';
       melding.className = 'vr-melding ok';
+      // Optional CoA: stored as the lot's CoA (lot-coa.js). The lot is saved
+      // either way; a failed upload can be redone on Intake control.
+      const coaInput = document.getElementById('vr-ontv-coa');
+      if (coaInput.files && coaInput.files[0] && savedLot) {
+        melding.textContent += ' Uploading CoA…';
+        const res = await uploadLotCoa(supabaseClient, savedLot, coaInput.files[0], session?.user?.id ?? null);
+        melding.textContent = melding.textContent.replace(' Uploading CoA…', res.error
+          ? ` CoA not uploaded: ${res.error} (upload it on Analytics › Quality Assurance › Intake control).`
+          : ' CoA attached.');
+        if (res.error) melding.className = 'vr-melding fout';
+      }
+      coaInput.value = '';
       ['vr-ontv-leverancier','vr-ontv-order-date','vr-ontv-order-number','vr-ontv-lotcode','vr-ontv-hoeveelheid','vr-ontv-eenheid','vr-ontv-colli','vr-ontv-locatie','vr-ontv-tht','vr-ontv-alpha','vr-ontv-notitie']
         .forEach(id => document.getElementById(id).value = '');
       document.getElementById('vr-ontv-ontvangstcontrole').checked = false;

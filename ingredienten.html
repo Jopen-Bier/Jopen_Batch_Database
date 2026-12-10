@@ -1202,7 +1202,7 @@ let documentenVoorHuidigIngredient = [];
 async function laadIngredientDocumenten(ingredientId) {
   const { data, error } = await supabaseClient
     .from('ingredient_documents')
-    .select('id, ingredient_id, bestandsnaam:file_name, storage_path, grootte_bytes:size_bytes, revisiedatum:revision_date, geupload_door:uploaded_by, geupload_op:uploaded_at, document_type_id, status')
+    .select('id, ingredient_id, bestandsnaam:file_name, storage_path, grootte_bytes:size_bytes, revisiedatum:revision_date, geupload_door:uploaded_by, geupload_op:uploaded_at, document_type_id, status, lot_id, lots(lot_code, received_date)')
     .eq('ingredient_id', ingredientId)
     .order('revision_date', { ascending: false })
     .order('id', { ascending: false });
@@ -1301,6 +1301,7 @@ function renderDocumentenLijst() {
         <span class="ing-doc-naam-link" data-actie="bekijk">${escapeHtml(doc.bestandsnaam)}</span>
         <div class="ing-doc-meta">
           <span class="ing-doc-type-pill">${escapeHtml(documentTypeLabel(doc.document_type_id))}</span>
+          ${doc.lot_id ? `<span class="ing-doc-type-pill" title="CoA of this book-in${doc.lots && doc.lots.received_date ? ' · received ' + escapeHtml(formatDate(doc.lots.received_date)) : ''}">Lot ${escapeHtml((doc.lots && doc.lots.lot_code) || '#' + doc.lot_id)}</span>` : ''}
           <span class="ing-doc-status-pill status-${doc.status}">${doc.status === 'active' ? 'Active' : 'Archived'}</span>
           <div style="margin-top:4px;">Revision date: ${formatDate(doc.revisiedatum)} &middot; uploaded ${formatDate(doc.geupload_op)}</div>
         </div>
