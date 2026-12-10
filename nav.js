@@ -57,7 +57,7 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Consumption forecast', href: 'verbruiksprognose.html', moduleKey: 'brewing_planning' },
   ]},
   { naam: 'Analytics', items: [
-      { naam: 'QA overview', href: 'analytics.html', moduleKey: 'analytics' },
+      { naam: 'Quality Assurance', href: 'analytics.html', moduleKey: 'analytics' },
       { naam: 'Recipe analytics', href: 'recipe-analytics.html', moduleKey: 'analytics' },
   ]},
   { naam: 'Configuration', items: [

@@ -102,6 +102,36 @@
   .st-pil { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .st-leeg { padding: 20px; text-align: center; color: #999; font-size: 13px; }
   .st-melding { padding: 40px; text-align: center; color: var(--muted); }
+  /* Quality Assurance sub-tabs and Intake control */
+  .qa-subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin: -6px 0 16px; }
+  .qa-subtabs button { padding: 7px 14px; border-radius: 16px; border: 1px solid var(--line); background: #fff; color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .qa-subtabs button.actief { background: var(--hop); border-color: var(--hop); color: #fff; }
+  .qa-subcount:empty { display: none; }
+  .qa-subcount { font-size: 11px; background: #a33f2c; color: #fff; border-radius: 9px; padding: 0 6px; margin-left: 4px; }
+  .qa-sub .st-kaart { max-width: 760px; }
+  .qa-search { flex: 1; min-width: 220px; max-width: 380px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+  .qa-intake-note { font-size: 12px; color: var(--muted); margin: -8px 0 12px; }
+  .qa-week { background: #fff; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; overflow-x: auto; }
+  .qa-week-head { display: flex; gap: 10px; align-items: baseline; padding: 9px 14px; background: var(--hop-dark); color: #fff; font-weight: 700; font-size: 13px; }
+  .qa-week-head .qa-week-open { font-weight: 400; font-size: 12px; opacity: 0.85; }
+  table.qa-intake { width: 100%; min-width: 980px; border-collapse: collapse; font-size: 13px; }
+  table.qa-intake th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 7px 10px; border-bottom: 2px solid var(--hop-dark); white-space: nowrap; cursor: pointer; user-select: none; }
+  table.qa-intake th.nosort { cursor: default; }
+  table.qa-intake td { padding: 7px 10px; border-bottom: 1px solid #ece8dc; vertical-align: middle; }
+  table.qa-intake td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  table.qa-intake tr.approved td { background: #f3f7ef; }
+  table.qa-intake tr.rejected td { background: #fbece8; }
+  .qa-btn { padding: 4px 10px; border-radius: 5px; border: 1px solid var(--hop-dark); background: #fff; color: var(--hop-dark); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .qa-btn.ok { background: var(--hop-dark); color: #fff; }
+  .qa-btn.bad { border-color: var(--rood); color: var(--rood); }
+  .qa-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .qa-link { background: none; border: none; padding: 0; color: var(--hop-dark); font-weight: 600; font-size: 13px; cursor: pointer; text-decoration: underline; text-align: left; }
+  .qa-state { font-size: 12px; }
+  .qa-state b { font-weight: 700; }
+  .qa-state.approved b { color: var(--hop-dark); }
+  .qa-state.rejected b { color: var(--rood); }
+  .qa-muted { color: var(--muted); font-size: 12px; }
+  .qa-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .st-fout { background: #fdecea; border: 1px solid #e0a39b; color: #a33f2c; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; }
 </style>
 </head>
@@ -118,15 +148,33 @@
     <div class="st-tabs" id="st-tabs"></div>
     <div id="st-fout" class="st-fout" style="display:none;"></div>
 
-    <!-- QA overview -->
+    <!-- Quality Assurance: sub-tabs Intake control, Product sheets, Allergens -->
     <section id="st-tab-qa" class="st-tab-paneel">
-      <div class="st-toolbar">
+      <nav class="qa-subtabs" id="qa-subtabs" role="tablist">
+        <button type="button" data-sub="intake" class="actief">Intake control <span class="qa-subcount" id="qa-intake-open"></span></button>
+        <button type="button" data-sub="productsheets">Product sheets</button>
+        <button type="button" data-sub="allergens">Allergens</button>
+      </nav>
+
+      <!-- Intake control: book-ins with their CoA and the QA review -->
+      <div class="qa-sub" id="qa-sub-intake">
+        <div class="st-toolbar">
+          <input type="search" id="qa-intake-search" class="qa-search" placeholder="Search ingredient, supplier, lot code or order number…" aria-label="Search book-ins" />
+          <span id="qa-intake-chips"></span>
+          <span class="st-totaal" id="qa-intake-total">—</span>
+        </div>
+        <p class="qa-intake-note">Every book-in from 25-11-2026 on. Open the CoA, check it against our specifications, then sign off or reject. Sign-off needs a CoA; uploading a new CoA restarts the review.</p>
+        <div id="qa-intake-list"><div class="st-leeg">Loading…</div></div>
+        <div class="st-fout" id="qa-intake-error" style="display:none;"></div>
+      </div>
+
+      <div class="st-toolbar" id="qa-ing-toolbar" style="display:none;">
         <span class="st-lbl">Ingredient status:</span>
         <span id="st-status-chips"></span>
         <span class="st-totaal" id="st-totaal">—</span>
       </div>
 
-      <div class="st-grid">
+      <div class="qa-sub" id="qa-sub-productsheets" style="display:none;">
         <div class="st-kaart" id="kaart-productsheets">
           <div class="st-kaart-kop">
             <div>
@@ -143,6 +191,8 @@
           <div class="st-lijst" data-lijst="productsheets"></div>
         </div>
 
+      </div>
+      <div class="qa-sub" id="qa-sub-allergens" style="display:none;">
         <div class="st-kaart" id="kaart-allergenen">
           <div class="st-kaart-kop">
             <div>
@@ -169,6 +219,8 @@
 <script src="jopen-utils.js"></script>
 <script src="nav.js"></script>
 <script src="product-sheets.js"></script>
+<script src="lot-coa.js"></script>
+<script src="qa-intake.js"></script>
 <script>
 // ============================================================================
 // analytics.html — dashboards per afdeling.
@@ -178,7 +230,7 @@
 // ============================================================================
 
 const ST_TABS = [
-  { key: 'qa', naam: 'QA overview' },
+  { key: 'qa', naam: 'Quality Assurance' },
 ];
 
 // -- Ingrediëntstatussen (zelfde labels als ingredienten.html) --
@@ -456,7 +508,7 @@ async function exporteer(grafiek) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(grafiek === 'productsheets' ? 'Product sheets' : 'Allergens');
 
-  ws.getCell('A1').value = `QA overview — ${titel}`;
+  ws.getCell('A1').value = `Quality Assurance — ${titel}`;
   ws.getCell('A1').font = { bold: true, size: 14 };
   ws.getCell('A2').value = `Exported ${formatDate(vandaag)} · Ingredient status: ${statusScope || '—'}`;
   ws.getCell('A2').font = { italic: true, color: { argb: 'FF6B6355' } };
@@ -514,11 +566,176 @@ async function exporteer(grafiek) {
   const iso = vandaag.toISOString().slice(0, 10);
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = `QA overview - ${titel} ${iso}.xlsx`;
+  link.download = `Quality Assurance - ${titel} ${iso}.xlsx`;
   document.body.appendChild(link);
   link.click();
   link.remove();
   URL.revokeObjectURL(link.href);
+}
+
+// ---------------------------------------------------------------------------
+// Quality Assurance sub-tabs (Jaap, 09-12): Intake control, Product sheets,
+// Allergens. The ingredient status chips belong to the last two.
+// analytics.html#intake / #productsheets / #allergens opens that sub-tab.
+// ---------------------------------------------------------------------------
+const QA_SUBTABS = ['intake', 'productsheets', 'allergens'];
+
+function showQaSub(sub) {
+  document.querySelectorAll('#qa-subtabs button').forEach((b) => b.classList.toggle('actief', b.dataset.sub === sub));
+  QA_SUBTABS.forEach((k) => { document.getElementById(`qa-sub-${k}`).style.display = k === sub ? '' : 'none'; });
+  document.getElementById('qa-ing-toolbar').style.display = sub === 'intake' ? 'none' : '';
+  history.replaceState(null, '', `#${sub}`);
+}
+
+// ---------------------------------------------------------------------------
+// Intake control (qa-intake.js, lot-coa.js): one row per book-in, its CoA
+// and the QA review. Sign-off / reject only through qa_review_lot() (right
+// 'qa_signoff'); a CoA can be uploaded by anyone with inventory edit rights.
+// ---------------------------------------------------------------------------
+const intake = { rows: [], q: '', state: '', sortKey: 'received', sortDir: -1, canSignOff: false, canUpload: false, userId: null };
+
+async function loadIntake() {
+  const lots = await fetchAllRows(supabaseClient.from('lots')
+    .select('id, ingredient_id, received_date, lot_code, supplier, quantity_received, unit, order_number, qa_status, qa_reviewed_at, qa_note, ingredients(name), reviewer:users!lots_qa_reviewed_by_fkey(name)')
+    .gte('received_date', INTAKE_FROM).order('id'));
+  if (lots.error) throw lots.error;
+  const ids = lots.data.map((l) => l.id);
+  const coas = ids.length
+    ? await supabaseClient.from('ingredient_documents').select('id, lot_id, storage_path, file_name, uploaded_at').in('lot_id', ids)
+    : { data: [], error: null };
+  if (coas.error) throw coas.error;
+  intake.rows = intakeRows(lots.data, coas.data);
+}
+
+function intakeError(text) {
+  const el = document.getElementById('qa-intake-error');
+  el.textContent = text || '';
+  el.style.display = text ? '' : 'none';
+}
+
+const dmyTime = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const dmy = (ymd) => (ymd ? ymd.split('-').reverse().join('-') : '—');
+
+function coaCell(r) {
+  const upload = intake.canUpload
+    ? `<label class="qa-btn" title="PDF or photo, max 20 MB">${r.coa ? 'Replace' : 'Upload CoA'}<input type="file" accept="${COA_ACCEPT}" data-upload="${r.id}" hidden></label>` : '';
+  if (r.coa) return `<div class="qa-actions"><button type="button" class="qa-link" data-open="${r.id}" title="Open the CoA">📄 ${escapeHtml(r.coa.name || 'CoA')}</button>${upload}</div>`;
+  return `<div class="qa-actions"><span class="qa-muted">No CoA</span>${upload}</div>`;
+}
+
+function reviewCell(r) {
+  const undo = intake.canSignOff ? ` <button type="button" class="qa-btn" data-review="reset" data-lot="${r.id}" title="Back to not reviewed">Undo</button>` : '';
+  if (r.state === 'approved') {
+    return `<div class="qa-state approved"><b>✓ Approved</b> · ${escapeHtml(r.reviewedBy || '—')} · ${dmyTime(r.reviewedAt)}${undo}</div>`;
+  }
+  if (r.state === 'rejected') {
+    return `<div class="qa-state rejected"><b>✗ Rejected</b> · ${escapeHtml(r.reviewedBy || '—')} · ${dmyTime(r.reviewedAt)}${undo}
+      <div class="qa-muted">${escapeHtml(r.note)}</div></div>`;
+  }
+  if (!intake.canSignOff) return `<span class="qa-muted">${r.state === 'coa_missing' ? 'CoA missing' : 'To review'}</span>`;
+  return `<div class="qa-actions">
+    <button type="button" class="qa-btn ok" data-review="approved" data-lot="${r.id}"${r.coa ? '' : ' disabled title="Upload the CoA first"'}>Sign off</button>
+    <button type="button" class="qa-btn bad" data-review="rejected" data-lot="${r.id}">Reject</button></div>`;
+}
+
+function renderIntake() {
+  const counts = intakeCounts(intake.rows);
+  const open = counts.coa_missing + counts.to_review;
+  document.getElementById('qa-intake-open').textContent = open ? String(open) : '';
+  document.getElementById('qa-intake-chips').innerHTML = [['', 'All', intake.rows.length], ...INTAKE_STATES.map((st) => [st.key, st.label, counts[st.key]])]
+    .map(([key, label, n]) => `<button type="button" class="st-chip${intake.state === key ? ' actief' : ''}" data-intake-state="${key}">${escapeHtml(label)} · ${n}</button>`).join(' ');
+  const shown = sortIntake(filterIntake(intake.rows, intake), intake.sortKey, intake.sortDir);
+  document.getElementById('qa-intake-total').textContent = `${shown.length} of ${intake.rows.length} book-ins`;
+  const arrow = (k) => (intake.sortKey === k ? (intake.sortDir === 1 ? ' ▲' : ' ▼') : '');
+  const head = `<tr><th data-sort="received">Received${arrow('received')}</th><th data-sort="ingredient">Ingredient${arrow('ingredient')}</th>
+    <th data-sort="supplier">Supplier${arrow('supplier')}</th><th data-sort="lotCode">Lot code${arrow('lotCode')}</th>
+    <th class="nosort" style="text-align:right;">Quantity</th><th class="nosort">Order no.</th><th class="nosort">CoA</th><th data-sort="state">QA${arrow('state')}</th></tr>`;
+  const weeks = groupByWeek(shown);
+  document.getElementById('qa-intake-list').innerHTML = weeks.length ? weeks.map((w) => `
+    <div class="qa-week">
+      <div class="qa-week-head">${escapeHtml(w.label)} <span class="qa-week-open">${w.rows.length} book-in${w.rows.length === 1 ? '' : 's'}${w.open ? ` · ${w.open} open` : ' · all reviewed'}</span></div>
+      <table class="qa-intake"><thead>${head}</thead><tbody>${w.rows.map((r) => `
+        <tr class="${r.state}">
+          <td>${dmy(r.received)}</td><td><b>${escapeHtml(r.ingredient)}</b></td><td>${escapeHtml(r.supplier || '—')}</td>
+          <td>${escapeHtml(r.lotCode || '—')}</td>
+          <td class="n">${r.quantity === null ? '—' : r.quantity.toLocaleString('en-GB', { maximumFractionDigits: 3 })} ${escapeHtml(r.unit)}</td>
+          <td>${escapeHtml(r.orderNumber || '—')}</td><td>${coaCell(r)}</td><td>${reviewCell(r)}</td>
+        </tr>`).join('')}</tbody></table>
+    </div>`).join('')
+    : `<div class="st-leeg">${intake.rows.length ? 'No book-ins match the search or filter.' : 'No book-ins since 25-11-2026.'}</div>`;
+}
+
+async function reviewLot(lotId, decision) {
+  let note = null;
+  if (decision === 'rejected') {
+    note = prompt('Why is this book-in rejected? (shown with the rejection)');
+    if (note === null) return;
+    if (!note.trim()) return alert('Give a reason for the rejection.');
+  }
+  if (decision === 'reset' && !confirm('Undo the QA review of this book-in?')) return;
+  intakeError('');
+  const { error } = await supabaseClient.rpc('qa_review_lot', { p_lot_id: lotId, p_decision: decision, p_note: note });
+  if (error) return intakeError('Could not save the review: ' + error.message);
+  await loadIntake();
+  renderIntake();
+}
+
+async function uploadCoa(lotId, file) {
+  const r = intake.rows.find((x) => x.id === lotId);
+  if (!r) return;
+  if (r.coa && !confirm('Replace the CoA of this book-in? Its QA review starts over.')) return;
+  intakeError('');
+  const res = await uploadLotCoa(supabaseClient, { id: r.id, ingredient_id: r.ingredientId, received_date: r.received }, file, intake.userId);
+  if (res.error) return intakeError(res.error);
+  await loadIntake();
+  renderIntake();
+}
+
+async function initQaIntake(user) {
+  intake.userId = user.id;
+  intake.canSignOff = await magBewerkenModule('qa_signoff');
+  intake.canUpload = await magBewerkenModule('inventory');
+  document.getElementById('qa-subtabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-sub]');
+    if (b) showQaSub(b.dataset.sub);
+  });
+  document.getElementById('qa-intake-search').addEventListener('input', (e) => { intake.q = e.target.value; renderIntake(); });
+  const view = document.getElementById('qa-sub-intake');
+  view.addEventListener('click', async (e) => {
+    const chip = e.target.closest('[data-intake-state]');
+    if (chip) { intake.state = chip.dataset.intakeState; return renderIntake(); }
+    const th = e.target.closest('th[data-sort]');
+    if (th) {
+      intake.sortDir = intake.sortKey === th.dataset.sort ? -intake.sortDir : (th.dataset.sort === 'received' ? -1 : 1);
+      intake.sortKey = th.dataset.sort;
+      return renderIntake();
+    }
+    const open = e.target.closest('[data-open]');
+    if (open) {
+      const r = intake.rows.find((x) => x.id === Number(open.dataset.open));
+      const err = r && r.coa ? await openLotCoa(supabaseClient, r.coa.path) : null;
+      return intakeError(err || '');
+    }
+    const rev = e.target.closest('button[data-review]');
+    if (rev && !rev.disabled) return reviewLot(Number(rev.dataset.lot), rev.dataset.review);
+  });
+  view.addEventListener('change', (e) => {
+    const input = e.target.closest('input[data-upload]');
+    if (input && input.files && input.files[0]) uploadCoa(Number(input.dataset.upload), input.files[0]);
+  });
+  try {
+    await loadIntake();
+  } catch (err) {
+    intakeError('Could not load the book-ins: ' + (err.message || err));
+  }
+  renderIntake();
+  const requested = location.hash.replace('#', '');
+  showQaSub(QA_SUBTABS.includes(requested) ? requested : 'intake');
 }
 
 // ---------------------------------------------------------------------------
@@ -567,6 +784,7 @@ async function initAnalytics() {
   toegang.style.display = 'none';
   document.getElementById('st-inhoud').style.display = 'block';
   renderAlles();
+  await initQaIntake(gebruiker);
 }
 
 document.addEventListener('DOMContentLoaded', initAnalytics);
