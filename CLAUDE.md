@@ -91,6 +91,20 @@ Working on the digital batch report? Start at `docs/batch-report/README.md`.
   the Guard check is green. A merge to `main` deploys (GitHub Pages and the
   Supabase migrations), so the pull request is the review moment.
 
+## Announcing major changes
+- After a major change (a new feature, page or workflow people use, or a
+  wishlist item), ask Jaap: *"Shall I make an email summary to share?"*
+- If yes: one HTML file in the scratchpad, ready to copy into Outlook. It has
+  a subject line, a short intro, one section per change (what changed, how it
+  works, where to find it), "Good to know" (rights needed, what stays the
+  same) and a sign-off from Jaap. Embed the screenshots as base64 `<img>`.
+  Send the HTML and the separate PNGs with SendUserFile.
+- Screenshots come from Playwright with stubbed `config.js` and made-up
+  example data, never real lots or batches. Note "(Screenshots show example
+  data.)" at the bottom. Take them at `deviceScaleFactor: 2`, cropped to the
+  part of the page that matters.
+- Remind Jaap to send it only after the pull request is merged.
+
 ## Before every push
 - `node --check` on every changed `.js` file and on the extracted inline
   scripts of changed `.html` pages.
