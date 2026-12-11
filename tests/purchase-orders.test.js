@@ -24,9 +24,22 @@ assert.ok(nl.body.includes('Ordernummer: 261211JL01\nGewenste leverdatum: 15-12-
 assert.ok(nl.body.endsWith('Met vriendelijke groet,\nJaap Litjens\nJopen Bier'));
 const en = po.orderEmail('en', Object.assign({}, order, { expectedDeliveryDate: null }), null, 'Jaap Litjens');
 assert.strictEqual(en.subject, 'Order 261211JL01 – Jopen');
-assert.ok(en.body.startsWith('Hello,\n\nWe would like to order the following:\n\n- 5,000 kg  Pilsner Malt\n- 12.5 kg  Citra T90\n'));
+assert.ok(en.body.startsWith('Dear,\n\nWe would like to order the following:\n\n- 5,000 kg  Pilsner Malt\n- 12.5 kg  Citra T90\n'));
 assert.ok(!en.body.includes('Requested delivery date'));
 assert.ok(en.body.includes('Please mention the order number on the delivery note and invoice.'));
+
+// Edited template: placeholders filled, empty delivery line dropped, unknown text kept
+const tpl = { subject: 'PO {order_number}', body: 'Hoi {contact},\n{lines}\nLevering: {delivery_date}\nRef {order_number} / {sender} {other}' };
+const custom = po.orderEmail('nl', Object.assign({}, order, { expectedDeliveryDate: null }), null, 'Jaap', tpl);
+assert.strictEqual(custom.subject, 'PO 261211JL01');
+assert.strictEqual(custom.body, 'Hoi,\n- 5.000 kg  Pilsner Malt\n- 12,5 kg  Citra T90\nRef 261211JL01 / Jaap {other}');
+assert.ok(po.orderEmail('nl', order, 'Piet', 'Jaap', tpl).body.includes('Levering: 15-12-2026'));
+assert.strictEqual(po.orderEmailTemplateProblem({ subject: 'x', body: 'no lines' }), 'The text must contain {lines}: that is where the materials go.');
+assert.strictEqual(po.orderEmailTemplateProblem({ subject: ' ', body: '{lines}' }), 'The subject is empty.');
+assert.strictEqual(po.orderEmailTemplateProblem(po.DEFAULT_ORDER_EMAILS.en), '');
+// the defaults give exactly the earlier text
+assert.strictEqual(po.orderEmail('en', order, 'Order desk', 'Jaap Litjens').body,
+  'Dear Order desk,\n\nWe would like to order the following:\n\n- 5,000 kg  Pilsner Malt\n- 12.5 kg  Citra T90\n\nOrder number: 261211JL01\nRequested delivery date: 15-12-2026\nPlease mention the order number on the delivery note and invoice.\n\n\nKind regards,\nJaap Litjens\nJopen Bier');
 
 // mailto link: address kept readable, text encoded, CRLF line breaks
 const url = po.mailtoUrl('orders@example.com', 'Order 1 – Jopen', 'a\nb & c');
