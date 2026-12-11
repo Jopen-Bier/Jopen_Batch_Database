@@ -81,6 +81,9 @@
   .vr-contract-note.over { background: #fdf1d8; color: #7a4f17; }
   .vr-contract-note.none { background: #f3f1ea; color: #6b6355; }
   .vr-geen-rechten { color: #6b6355; font-size: 14px; }
+  .vr-order-note { margin: 0 0 16px; padding: 10px 12px; border-radius: 6px; background: #f3f1ea; border-left: 4px solid var(--hop-dark); font-size: 0.92em; }
+  .vr-order-note .vr-hint { margin-top: 6px; }
+  .vr-prefilled { background: #f3f7f3 !important; border-color: #9bb59f !important; }
   .bc-geen { color: #9a927f; cursor: default; }
 </style>
 </head>
@@ -105,6 +108,7 @@
           You need editor access to register a new lot.
         </div>
         <div id="vr-ontv-formulier">
+          <div id="vr-ontv-order" class="vr-order-note" style="display:none;"></div>
           <div class="vr-field">
             <label for="vr-ontv-ingredient-zoek">Ingredient</label>
             <input type="text" id="vr-ontv-ingredient-zoek" placeholder="Search by ingredient name…" autocomplete="off" />
@@ -165,6 +169,7 @@
   <script src="db-legacy-names.js"></script>
   <script src="nav.js"></script>
   <script src="lot-coa.js"></script>
+  <script src="purchase-orders.js"></script>
   <script>
     let alleIngredienten = [];       // {id, naam, eenheid, leveranciers, usesAlphaPct}
     let allSuppliers = [];           // active suppliers (Settings > Suppliers)
@@ -249,6 +254,9 @@
       if (!rij) return;
       const ing = alleIngredienten.find(i => String(i.id) === rij.dataset.id);
       if (!ing) return;
+      kiesIngredientOntv(ing);
+    });
+    function kiesIngredientOntv(ing) {
       geselecteerdIngredientOntv = ing;
       document.getElementById('vr-ontv-ingredient-zoek').value = ing.naam;
       document.getElementById('vr-ontv-resultaten').style.display = 'none';
@@ -264,12 +272,80 @@
         document.getElementById('vr-ontv-eenheid').value = afgeleideEenheid;
       }
       werkOntvKnopBij();
-    });
+    }
     document.addEventListener('click', (e) => {
       const wrap = document.getElementById('vr-ontv-ingredient-zoek');
       const results = document.getElementById('vr-ontv-resultaten');
       if (e.target !== wrap && !results.contains(e.target)) results.style.display = 'none';
     });
+
+    // ---------------------------------------------------------------------
+    // Book in from an order (Ordered materials > Book in):
+    // voorraad-inboeken.html?order_line=<id> fills in ingredient, supplier,
+    // order date, order number, quantity (what is still open) and unit; all
+    // can be changed. The lot is linked to the order line
+    // (lots.purchase_order_line_id) as long as the ingredient stays the same.
+    // ---------------------------------------------------------------------
+    let orderContext = null; // { lineId, orderId, orderNumber, ingredientIds }
+
+    async function loadOrderLine(lineId) {
+      const box = document.getElementById('vr-ontv-order');
+      const { data: line, error } = await supabaseClient.from('purchase_order_line_status')
+        .select('id, purchase_order_id, ingredient_id, quantity, unit, booked, state').eq('id', lineId).maybeSingle();
+      if (error || !line) {
+        box.style.display = 'block';
+        box.textContent = 'This order line was not found' + (error ? ': ' + error.message : '.') + ' You can still book in without an order.';
+        return;
+      }
+      const [{ data: order }, { data: ingRow }] = await Promise.all([
+        supabaseClient.from('purchase_orders').select('id, supplier, order_number, order_date, cancelled_at').eq('id', line.purchase_order_id).single(),
+        supabaseClient.from('ingredients').select('id, name, ingredient_group_id, version_status').eq('id', line.ingredient_id).single(),
+      ]);
+      if (!order || !ingRow) return;
+      // The order may name an older version of the ingredient: book in on the current one.
+      let ing = alleIngredienten.find((i) => i.id === ingRow.id);
+      if (!ing && ingRow.ingredient_group_id) {
+        const { data: cur } = await supabaseClient.from('ingredients').select('id')
+          .eq('ingredient_group_id', ingRow.ingredient_group_id).eq('version_status', 'current').maybeSingle();
+        if (cur) ing = alleIngredienten.find((i) => i.id === cur.id);
+      }
+      orderContext = { lineId: line.id, orderId: order.id, orderNumber: order.order_number,
+        ingredientIds: [line.ingredient_id].concat(ing ? [ing.id] : []) };
+      const open = openQuantity({ quantity: Number(line.quantity), booked: Number(line.booked), state: line.state });
+      const num = (v) => Number(v).toLocaleString('en-GB', { maximumFractionDigits: 3 });
+      box.style.display = 'block';
+      box.innerHTML = `<b>From order ${escapeHtml(order.order_number)}</b> · ${escapeHtml(order.supplier)} · ordered ${escapeHtml(poDmy(order.order_date))} — `
+        + `${escapeHtml(ingRow.name)}: ${num(open)} ${escapeHtml(line.unit)} still open of ${num(line.quantity)} ${escapeHtml(line.unit)}.`
+        + ` <a href="ordered-materials.html?order=${order.id}">Back to the order</a>`
+        + (order.cancelled_at ? '<div class="vr-hint" style="color:#a33f2c;">This order is cancelled.</div>' : '')
+        + (line.state === 'done' ? '<div class="vr-hint">This line is already fully booked in.</div>' : '')
+        + '<div class="vr-hint">The fields in green come from the order and can be changed.</div>';
+      const mark = (id) => document.getElementById(id).classList.add('vr-prefilled');
+      if (ing) {
+        kiesIngredientOntv(ing);
+        mark('vr-ontv-ingredient-zoek');
+      }
+      const supplierSelect = document.getElementById('vr-ontv-leverancier');
+      if (![...supplierSelect.options].some((o) => o.value === order.supplier)) {
+        supplierSelect.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(order.supplier)}">${escapeHtml(order.supplier)}</option>`);
+      }
+      supplierSelect.value = order.supplier;
+      document.getElementById('vr-ontv-order-date').value = order.order_date || '';
+      document.getElementById('vr-ontv-order-number').value = order.order_number;
+      if (open > 0) document.getElementById('vr-ontv-hoeveelheid').value = String(open);
+      if (VR_FYSIEKE_EENHEDEN.includes(line.unit)) document.getElementById('vr-ontv-eenheid').value = line.unit;
+      ['vr-ontv-leverancier', 'vr-ontv-order-date', 'vr-ontv-order-number', 'vr-ontv-hoeveelheid', 'vr-ontv-eenheid'].forEach(mark);
+      updateContractPreview();
+      werkOntvKnopBij();
+      document.getElementById('vr-ontv-lotcode').focus();
+    }
+
+    function clearOrderContext() {
+      orderContext = null;
+      document.getElementById('vr-ontv-order').style.display = 'none';
+      document.querySelectorAll('.vr-prefilled').forEach((el) => el.classList.remove('vr-prefilled'));
+      if (window.location.search) history.replaceState(null, '', window.location.pathname);
+    }
 
     // Shows which contract this book-in will count against (the database
     // picks it on save with the same function: pick_contract_line).
@@ -345,7 +421,8 @@
         notitie: document.getElementById('vr-ontv-notitie').value.trim() || null,
         ontvangen_door: document.getElementById('vr-ontv-ontvangen-door').value || null,
         aangemaakt_door: session?.user?.id ?? null,
-      })).select('id, ingredient_id, received_date, contract_line_id').single();
+        purchase_order_line_id: orderContext && orderContext.ingredientIds.includes(geselecteerdIngredientOntv.id) ? orderContext.lineId : null,
+      })).select('id, ingredient_id, received_date, contract_line_id, purchase_order_line_id').single();
 
       if (error) {
         melding.textContent = 'Could not save: ' + error.message;
@@ -353,7 +430,10 @@
         return;
       }
       melding.textContent = savedLot && savedLot.contract_line_id ? 'Lot registered · counted against the contract.' : 'Lot registered.';
+      if (savedLot && savedLot.purchase_order_line_id) melding.textContent += ` Booked in on order ${orderContext.orderNumber}.`;
+      else if (orderContext) melding.textContent += ` Not linked to order ${orderContext.orderNumber}: the ingredient was changed.`;
       melding.className = 'vr-melding ok';
+      const bookedOrderId = orderContext ? orderContext.orderId : null;
       // Optional CoA: stored as the lot's CoA (lot-coa.js). The lot is saved
       // either way; a failed upload can be redone on Intake control.
       const coaInput = document.getElementById('vr-ontv-coa');
@@ -373,6 +453,10 @@
       document.getElementById('vr-ontv-ingredient-zoek').value = '';
       document.getElementById('vr-ontv-alpha-veld').style.display = 'none';
       geselecteerdIngredientOntv = null;
+      clearOrderContext();
+      if (bookedOrderId) {
+        melding.insertAdjacentHTML('beforeend', ` <a href="ordered-materials.html?order=${bookedOrderId}">Back to the order</a>`);
+      }
       fillSupplierSelect(null);
       updateContractPreview();
       werkOntvKnopBij();
@@ -393,6 +477,8 @@
       await loadSuppliers();
       await laadOntvangenDoorOpties();
       werkOntvKnopBij();
+      const orderLine = Number(new URLSearchParams(window.location.search).get('order_line'));
+      if (magBewerken && orderLine) await loadOrderLine(orderLine);
     });
   </script>
 </body>

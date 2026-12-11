@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Order materials</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <style>
+    /* ------------------------------------------------------------------
+       Order materials: one order at one supplier (purchase_orders) with its
+       materials (purchase_order_lines). "Order" saves it and opens an email
+       in the user's mail program (mailto) to the supplier's Orders contact
+       (contacts.is_order_contact, else the main contact) via
+       supplier_order_contact(). Follow-up: ordered-materials.html.
+       ------------------------------------------------------------------ */
+    :root { --hop-dark: #33473a; --line: #e4e1d8; --paper: #f6f4ee; }
+    main.om-main { max-width: 1250px; margin: 0 auto; padding: 24px; }
+    .om-card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 16px 18px; margin-bottom: 14px; }
+    .om-card h2 { font-size: 0.8em; text-transform: uppercase; letter-spacing: .06em; color: #8a6a2d; margin: 0 0 12px; }
+    .om-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; }
+    .om-field { display: flex; flex-direction: column; gap: 4px; }
+    .om-field label { font-size: 0.78em; text-transform: uppercase; color: #666; letter-spacing: .04em; }
+    .om-field input, .om-field select, table.om-lines input, table.om-lines select {
+      padding: 7px 9px; border: 1px solid #ccc; border-radius: 5px; font-size: 0.95em; font-family: inherit; width: 100%; box-sizing: border-box; }
+    .om-hint { font-size: 0.8em; color: #777; }
+    .om-hint.warn { color: #a85a10; }
+    .om-two { display: grid; grid-template-columns: 340px 1fr; gap: 14px; }
+    .om-pick { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+    .om-pick .om-grp { font-size: 0.75em; color: #8a6a2d; text-transform: uppercase; padding: 8px 10px 2px; }
+    .om-pick button { display: flex; justify-content: space-between; width: 100%; text-align: left; padding: 6px 10px; border: 0; border-bottom: 1px solid #f0ede5; background: #fff; cursor: pointer; font: inherit; }
+    .om-pick button:hover, .om-pick button:focus { background: var(--paper); }
+    .om-pick button span { color: #888; font-size: 0.85em; }
+    .om-pick .om-empty { padding: 14px; color: #888; }
+    #om-search { width: 100%; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; margin-bottom: 8px; box-sizing: border-box; }
+    table.om-lines { width: 100%; border-collapse: collapse; font-size: 0.94em; }
+    table.om-lines th { font-size: 0.74em; text-transform: uppercase; color: #666; text-align: left; padding: 6px 8px; border-bottom: 2px solid var(--hop-dark); }
+    table.om-lines td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+    table.om-lines th.n { text-align: right; }
+    table.om-lines td.om-empty { color: #888; padding: 16px 8px; }
+    .om-btn { padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 0.95em; border: 1px solid #bbb; background: #fff; font-family: inherit; }
+    .om-btn-primary { background: var(--hop-dark); border-color: var(--hop-dark); color: #fff; font-weight: 600; }
+    .om-btn-small { padding: 3px 10px; font-size: 0.85em; }
+    .om-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .om-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+    .om-no-access { padding: 40px 0; color: #555; }
+    @media (max-width: 860px) { .om-two { grid-template-columns: 1fr; } main.om-main { padding: 16px; } }
+  </style>
+</head>
+<body>
+
+  <div id="jopen-nav"></div>
+
+  <main class="jopen-pagina om-main">
+    <h1>Order materials</h1>
+    <p class="jopen-subtitel">Choose a supplier, add the materials and amounts, then click Order: the order is saved on <a href="ordered-materials.html">Ordered materials</a> and an email to the supplier opens in Outlook.</p>
+
+    <div id="om-no-access" class="om-no-access" style="display:none;">You need edit rights on Inventory to order materials. Ask an admin.</div>
+
+    <div id="om-content" style="display:none;">
+      <div class="om-card">
+        <h2>Order</h2>
+        <div class="om-grid">
+          <div class="om-field"><label for="om-supplier">Supplier *</label>
+            <select id="om-supplier"><option value="">Choose a supplier…</option></select>
+            <span class="om-hint" id="om-to"></span></div>
+          <div class="om-field"><label for="om-number">Order number *</label>
+            <input type="text" id="om-number" autocomplete="off" />
+            <span class="om-hint" id="om-number-hint">Suggestion in grey: yymmdd + your initials + order of the day. Type your own, or press Tab to accept it.</span></div>
+          <div class="om-field"><label for="om-date">Order date</label><input type="date" id="om-date" /></div>
+          <div class="om-field"><label for="om-expected">Expected delivery (optional)</label><input type="date" id="om-expected" />
+            <span class="om-hint">Goes in the email as the requested delivery date. Can be filled in later.</span></div>
+        </div>
+        <div class="om-field" style="margin-top:12px;"><label for="om-note">Note (internal, optional)</label><input type="text" id="om-note" placeholder="Not in the email" /></div>
+      </div>
+
+      <div class="om-two">
+        <div class="om-card">
+          <h2>Materials</h2>
+          <input type="search" id="om-search" placeholder="Search material…" aria-label="Search material" />
+          <div class="om-pick" id="om-pick"><div class="om-empty">Choose a supplier first.</div></div>
+        </div>
+        <div class="om-card">
+          <h2>Order lines</h2>
+          <table class="om-lines">
+            <thead><tr><th>Material</th><th class="n" style="width:150px;">Quantity</th><th style="width:96px;">Unit</th><th style="width:40px;"></th></tr></thead>
+            <tbody id="om-lines"></tbody>
+          </table>
+          <div class="om-actions">
+            <button type="button" class="om-btn om-btn-primary" data-lang="nl" id="om-order-nl" disabled>Order (Dutch email)</button>
+            <button type="button" class="om-btn om-btn-primary" data-lang="en" id="om-order-en" disabled>Order (English email)</button>
+            <span class="om-hint" id="om-why"></span>
+          </div>
+          <p id="om-message" class="jopen-form-melding"></p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="purchase-orders.js"></script>
+  <script src="nav.js"></script>
+  <script>
+    const page = {
+      user: null, initials: '',
+      suppliers: [], ingredients: [],
+      lines: [],            // { ingredient_id, name, quantity (text), unit }
+      contact: null,        // { name, email, is_order_contact } of the chosen supplier
+      contactSeq: 0, numberSeq: 0,
+    };
+    const $ = (id) => document.getElementById(id);
+    const today = () => new Date().toISOString().slice(0, 10);
+    const parseQuantity = (text) => {
+      const t = String(text ?? '').trim().replace(',', '.');
+      const n = Number(t);
+      return t !== '' && Number.isFinite(n) && n > 0 ? n : null;
+    };
+    // The physical unit of an ingredient: its stock unit, else the part before
+    // a "/" of its recipe unit (g/hl -> g), else kg.
+    const defaultUnit = (ing) => {
+      const u = ing.stock_unit || (ing.unit ? ing.unit.split('/')[0] : '');
+      return PO_UNITS.includes(u) ? u : 'kg';
+    };
+    const suppliersOf = (ing) => [ing.supplier, ing.supplier_2, ing.supplier_3].filter(Boolean);
+
+    function showMessage(html, kind) {
+      const el = $('om-message');
+      el.innerHTML = html;
+      el.className = 'jopen-form-melding' + (kind ? ' ' + kind : '');
+    }
+
+    // ----------------------------------------------------------------
+    // Supplier and its order address
+    // ----------------------------------------------------------------
+    async function onSupplierChange() {
+      const supplier = $('om-supplier').value;
+      const seq = ++page.contactSeq;
+      page.contact = null;
+      $('om-to').textContent = '';
+      renderPick();
+      check();
+      if (!supplier) return;
+      $('om-to').textContent = 'Looking up the order address…';
+      const { data, error } = await supabaseClient.rpc('supplier_order_contact', { p_supplier: supplier });
+      if (seq !== page.contactSeq) return;
+      page.contact = (data && data[0]) || null;
+      const to = $('om-to');
+      if (error) { to.className = 'om-hint warn'; to.textContent = 'Could not look up the email address: ' + error.message; return; }
+      if (!page.contact) {
+        to.className = 'om-hint warn';
+        to.innerHTML = 'No email address for this supplier: fill in "To" in the email yourself, or add one on <a href="suppliers.html" target="_blank" rel="noopener">Suppliers &amp; brewers</a>.';
+        return;
+      }
+      to.className = 'om-hint';
+      to.innerHTML = `Email to: <b>${escapeHtml(page.contact.email)}</b> `
+        + (page.contact.is_order_contact ? '(order address)' : '<span class="warn">(main contact — no order address set)</span>');
+    }
+
+    // ----------------------------------------------------------------
+    // Order number: suggestion in grey (placeholder)
+    // ----------------------------------------------------------------
+    async function refreshSuggestion() {
+      const date = $('om-date').value || today();
+      const prefix = orderDatePrefix(date) + page.initials;
+      const seq = ++page.numberSeq;
+      const { data } = await supabaseClient.from('purchase_orders').select('order_number').like('order_number', prefix + '%');
+      if (seq !== page.numberSeq) return;
+      $('om-number').placeholder = suggestOrderNumber(date, page.initials, (data || []).map((r) => r.order_number));
+      check();
+    }
+
+    let duplicateSeq = 0;
+    async function checkDuplicate() {
+      const number = $('om-number').value.trim();
+      const hint = $('om-number-hint');
+      const seq = ++duplicateSeq;
+      const reset = () => { hint.className = 'om-hint'; hint.textContent = 'Suggestion in grey: yymmdd + your initials + order of the day. Type your own, or press Tab to accept it.'; };
+      if (!number) return reset();
+      const { data } = await supabaseClient.from('purchase_orders').select('supplier, order_date').eq('order_number', number).limit(1);
+      if (seq !== duplicateSeq) return;
+      if (data && data.length) {
+        hint.className = 'om-hint warn';
+        hint.textContent = `${number} is already used for ${data[0].supplier} (${poDmy(data[0].order_date)}). That is allowed, but check it is not a typo.`;
+      } else reset();
+    }
+
+    // ----------------------------------------------------------------
+    // Materials and lines
+    // ----------------------------------------------------------------
+    function renderPick() {
+      const supplier = $('om-supplier').value;
+      const box = $('om-pick');
+      if (!supplier) { box.innerHTML = '<div class="om-empty">Choose a supplier first.</div>'; return; }
+      const q = $('om-search').value.trim().toLowerCase();
+      const taken = new Set(page.lines.map((l) => l.ingredient_id));
+      const list = page.ingredients.filter((i) => !taken.has(i.id) && (!q || i.name.toLowerCase().includes(q)));
+      const own = list.filter((i) => suppliersOf(i).includes(supplier));
+      const other = list.filter((i) => !suppliersOf(i).includes(supplier));
+      const item = (i) => `<button type="button" data-ingredient="${i.id}">${escapeHtml(i.name)}<span>+ add</span></button>`;
+      const shownOther = q ? other : other.slice(0, 200);
+      box.innerHTML = (own.length ? `<div class="om-grp">Materials of ${escapeHtml(supplier)}</div>${own.map(item).join('')}` : '')
+        + (shownOther.length ? `<div class="om-grp">All other materials${shownOther.length < other.length ? ' (search to see more)' : ''}</div>${shownOther.map(item).join('')}` : '')
+        || '<div class="om-empty">No matches.</div>';
+    }
+
+    function renderLines() {
+      const body = $('om-lines');
+      if (!page.lines.length) {
+        body.innerHTML = '<tr><td colspan="4" class="om-empty">Click a material on the left to add it.</td></tr>';
+      } else {
+        body.innerHTML = page.lines.map((l, i) => `<tr>
+          <td>${escapeHtml(l.name)}</td>
+          <td><input type="text" inputmode="decimal" data-quantity="${i}" value="${escapeHtml(l.quantity)}" style="text-align:right;" aria-label="Quantity of ${escapeHtml(l.name)}" /></td>
+          <td><select data-unit="${i}" aria-label="Unit">${PO_UNITS.map((u) => `<option${u === l.unit ? ' selected' : ''}>${u}</option>`).join('')}</select></td>
+          <td><button type="button" class="om-btn om-btn-small" data-remove="${i}" aria-label="Remove ${escapeHtml(l.name)}">×</button></td></tr>`).join('');
+      }
+      check();
+    }
+
+    function check() {
+      const number = $('om-number').value.trim() || $('om-number').placeholder;
+      const why = !$('om-supplier').value ? 'Choose a supplier.'
+        : !number ? 'Fill in the order number.'
+        : !page.lines.length ? 'Add at least one material.'
+        : page.lines.some((l) => parseQuantity(l.quantity) === null) ? 'Fill in a quantity on every line.'
+        : '';
+      $('om-why').textContent = why;
+      $('om-order-nl').disabled = $('om-order-en').disabled = !!why;
+    }
+
+    // ----------------------------------------------------------------
+    // Order: save, then open the email
+    // ----------------------------------------------------------------
+    async function placeOrder(lang) {
+      const supplier = $('om-supplier').value;
+      const orderNumber = $('om-number').value.trim() || $('om-number').placeholder;
+      const head = {
+        supplier,
+        order_number: orderNumber,
+        order_date: $('om-date').value || today(),
+        expected_delivery_date: $('om-expected').value || null,
+        note: $('om-note').value.trim() || null,
+        email_language: lang,
+      };
+      const lines = page.lines.map((l, i) => ({ ingredient_id: l.ingredient_id, quantity: parseQuantity(l.quantity), unit: l.unit, sort_order: i }));
+      $('om-order-nl').disabled = $('om-order-en').disabled = true;
+      showMessage('Saving…');
+      const { data: order, error } = await supabaseClient.from('purchase_orders').insert(head).select('id').single();
+      if (error) { showMessage('Could not save the order: ' + escapeHtml(error.message), 'fout'); check(); return; }
+      const { error: lineError } = await supabaseClient.from('purchase_order_lines')
+        .insert(lines.map((l) => ({ ...l, purchase_order_id: order.id })));
+      if (lineError) {
+        // No half orders: remove the head again (it has no lines).
+        await supabaseClient.from('purchase_orders').delete().eq('id', order.id);
+        showMessage('Could not save the order lines: ' + escapeHtml(lineError.message), 'fout');
+        check();
+        return;
+      }
+      const mail = orderEmail(lang, {
+        orderNumber, expectedDeliveryDate: head.expected_delivery_date,
+        lines: page.lines.map((l) => ({ name: l.name, quantity: parseQuantity(l.quantity), unit: l.unit })),
+      }, page.contact ? page.contact.name : null, page.user.name);
+      const url = mailtoUrl(page.contact ? page.contact.email : '', mail.subject, mail.body);
+      window.location.href = url;
+      showMessage(`Order <b>${escapeHtml(orderNumber)}</b> saved and the email opened in Outlook: check it, add your message and press Send. `
+        + `<a href="${escapeHtml(url)}">Open the email again</a> · <a href="ordered-materials.html">Ordered materials</a>`, 'ok');
+      page.lines = [];
+      ['om-number', 'om-expected', 'om-note', 'om-search'].forEach((id) => { $(id).value = ''; });
+      renderLines();
+      renderPick();
+      checkDuplicate();
+      refreshSuggestion();
+    }
+
+    // ----------------------------------------------------------------
+    // Events and start
+    // ----------------------------------------------------------------
+    $('om-supplier').addEventListener('change', onSupplierChange);
+    $('om-search').addEventListener('input', renderPick);
+    $('om-date').addEventListener('change', refreshSuggestion);
+    $('om-number').addEventListener('input', () => { check(); checkDuplicate(); });
+    $('om-number').addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' && !e.shiftKey && !$('om-number').value && $('om-number').placeholder) {
+        $('om-number').value = $('om-number').placeholder;
+        checkDuplicate();
+      }
+    });
+    $('om-pick').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ingredient]');
+      if (!b) return;
+      const ing = page.ingredients.find((i) => String(i.id) === b.dataset.ingredient);
+      page.lines.push({ ingredient_id: ing.id, name: ing.name, quantity: '', unit: defaultUnit(ing) });
+      renderLines();
+      renderPick();
+      const inputs = $('om-lines').querySelectorAll('[data-quantity]');
+      inputs[inputs.length - 1].focus();
+    });
+    $('om-lines').addEventListener('input', (e) => {
+      if (e.target.dataset.quantity !== undefined) { page.lines[e.target.dataset.quantity].quantity = e.target.value; check(); }
+    });
+    $('om-lines').addEventListener('change', (e) => {
+      if (e.target.dataset.unit !== undefined) page.lines[e.target.dataset.unit].unit = e.target.value;
+    });
+    $('om-lines').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-remove]');
+      if (!b) return;
+      page.lines.splice(Number(b.dataset.remove), 1);
+      renderLines();
+      renderPick();
+    });
+    document.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('click', () => placeOrder(b.dataset.lang)));
+
+    async function initOrderPage() {
+      const user = await getCurrentUser();
+      if (!user) return; // nav.js redirects to login
+      if (!(await magBewerkenModule('inventory'))) { $('om-no-access').style.display = 'block'; return; }
+      page.user = user;
+      page.initials = initialsOf(user.name);
+      $('om-content').style.display = 'block';
+      $('om-date').value = today();
+      const [suppliers, ingredients] = await Promise.all([
+        supabaseClient.from('suppliers').select('name').eq('is_active', true).order('name'),
+        fetchAllRows(supabaseClient.from('ingredients').select('id, name, unit, stock_unit, supplier, supplier_2, supplier_3')
+          .eq('version_status', 'current').order('name').order('id')),
+      ]);
+      const failed = [suppliers, ingredients].find((r) => r.error);
+      if (failed) { showMessage('Could not load suppliers and materials: ' + escapeHtml(failed.error.message), 'fout'); return; }
+      page.suppliers = (suppliers.data || []).map((s) => s.name);
+      page.ingredients = ingredients.data || [];
+      $('om-supplier').insertAdjacentHTML('beforeend', page.suppliers.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join(''));
+      renderLines();
+      await refreshSuggestion();
+    }
+    document.addEventListener('DOMContentLoaded', initOrderPage);
+  </script>
+</body>
+</html>

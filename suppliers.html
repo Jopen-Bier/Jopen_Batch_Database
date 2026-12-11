@@ -64,6 +64,7 @@
     table.sp-edit-contacts { width: 100%; border-collapse: collapse; }
     table.sp-edit-contacts th { font-size: 0.75em; text-transform: uppercase; color: #666; text-align: left; padding: 4px; }
     table.sp-edit-contacts td { padding: 3px 4px; }
+    table.sp-edit-contacts .sp-c-order-cell { text-align: center; width: 64px; }
     .sp-dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
     .sp-dialog .sp-msg { color: #b3261e; font-size: 0.9em; min-height: 1.2em; margin-top: 8px; }
 
@@ -132,7 +133,7 @@
       const [suppliers, breweries, contacts, ingredients, lots, contracts, recipes] = await Promise.all([
         supabaseClient.from('suppliers').select('id, name, product, is_active').order('name'),
         supabaseClient.from('breweries').select('id, name, sort_order, is_active').order('sort_order').order('name'),
-        supabaseClient.from('contacts').select('id, supplier_id, brewery_id, name, email, phone, sort_order').order('sort_order').order('id'),
+        supabaseClient.from('contacts').select('id, supplier_id, brewery_id, name, email, phone, sort_order, is_order_contact').order('sort_order').order('id'),
         fetchAllRows(supabaseClient.from('ingredients').select('id, supplier, supplier_2, supplier_3, version_status').order('id')),
         fetchAllRows(supabaseClient.from('lots').select('id, supplier').order('id')),
         supabaseClient.from('contracts').select('id, supplier'),
@@ -221,7 +222,7 @@
 
     function detailRow(c, contacts, cols) {
       const people = contacts.length ? `<table class="sp-contacts"><tbody>${contacts.map((x, i) => `<tr>
-          <td><b>${escapeHtml(x.name)}</b>${i === 0 ? ' <span class="sp-muted">main</span>' : ''}</td>
+          <td><b>${escapeHtml(x.name)}</b>${i === 0 ? ' <span class="sp-muted">main</span>' : ''}${x.is_order_contact ? ' <span class="sp-muted" title="Receives order emails from Order materials">orders</span>' : ''}</td>
           <td>${x.email ? `<a href="mailto:${escapeHtml(x.email)}">${escapeHtml(x.email)}</a>` : '<span class="sp-muted">no email</span>'}</td>
           <td style="white-space:nowrap;">${x.phone ? `<a href="${escapeHtml(telHref(x.phone))}">${escapeHtml(x.phone)}</a>` : '<span class="sp-muted">no phone</span>'}</td></tr>`).join('')}</tbody></table>`
         : '<p class="sp-muted" style="margin:0 0 8px;">No contacts yet.</p>';
@@ -243,6 +244,7 @@
         <td><input type="text" class="sp-c-name" value="${escapeHtml(x.name || '')}" aria-label="Name" placeholder="Name or e.g. Sales" /></td>
         <td><input type="email" class="sp-c-email" value="${escapeHtml(x.email || '')}" aria-label="Email" /></td>
         <td style="width:190px;"><input type="tel" class="sp-c-phone" value="${escapeHtml(x.phone || '')}" aria-label="Phone" /></td>
+        ${page.tab === 'suppliers' ? `<td class="sp-c-order-cell"><input type="radio" name="sp-c-order" class="sp-c-order"${x.is_order_contact ? ' checked' : ''} aria-label="Receives order emails" title="Receives order emails from Order materials" /></td>` : ''}
         <td style="width:84px; white-space:nowrap;">
           <button type="button" class="sp-btn sp-btn-small sp-c-up" aria-label="Move up" title="Move up (the first is the main contact)">↑</button>
           <button type="button" class="sp-btn sp-btn-small sp-c-remove" aria-label="Remove contact">×</button></td>
@@ -267,10 +269,11 @@
         </div>
         <h3>Contacts <span class="sp-muted" style="font-weight:400;">· the first one is the main contact</span></h3>
         <table class="sp-edit-contacts">
-          <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Email</th><th>Phone</th>${page.tab === 'suppliers' ? '<th class="sp-c-order-cell" title="Receives order emails from Order materials">Orders</th>' : ''}<th></th></tr></thead>
           <tbody id="sp-f-contacts">${contacts.map(contactRow).join('')}</tbody>
         </table>
         <button type="button" class="sp-btn sp-btn-small" id="sp-f-add-contact" style="margin-top:6px;">+ Contact</button>
+        ${page.tab === 'suppliers' ? '<p class="sp-muted" style="margin:6px 0 0;">Orders: who receives order emails from Order materials (click again to clear). None chosen: the main contact.</p>' : ''}
         <div class="sp-msg" id="sp-f-msg"></div>
         <div class="sp-dialog-buttons">
           <button type="button" class="sp-btn" id="sp-f-cancel">Cancel</button>
@@ -281,6 +284,11 @@
       const body = $('#sp-f-contacts');
       const wire = (tr) => {
         tr.querySelector('.sp-c-remove').addEventListener('click', () => tr.remove());
+        const radio = tr.querySelector('.sp-c-order');
+        if (radio) { // a radio cannot be unchecked by itself: a second click clears it
+          radio.addEventListener('mousedown', () => { radio.dataset.was = radio.checked ? '1' : ''; });
+          radio.addEventListener('click', () => { if (radio.dataset.was === '1') radio.checked = false; radio.dataset.was = ''; });
+        }
         tr.querySelector('.sp-c-up').addEventListener('click', () => { if (tr.previousElementSibling) body.insertBefore(tr, tr.previousElementSibling); });
       };
       body.querySelectorAll('tr').forEach(wire);
@@ -317,9 +325,11 @@
         email: tr.querySelector('.sp-c-email').value.trim() || null,
         phone: tr.querySelector('.sp-c-phone').value.trim() || null,
         sort_order: i,
+        is_order_contact: !!(tr.querySelector('.sp-c-order') && tr.querySelector('.sp-c-order').checked),
       })).filter((r) => r.id || r.name || r.email || r.phone); // an untouched new row is ignored
       if (rows.some((r) => !r.name)) return msg('Every contact needs a name (e.g. "Sales" for a general address).');
       if (rows.some((r) => r.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email))) return msg('An email address is not valid.');
+      if (rows.some((r) => r.is_order_contact && !r.email)) return msg('The Orders contact needs an email address.');
       // A supplier name is referenced by ingredients, book-ins and contracts
       // (ON UPDATE CASCADE): a rename applies there too.
       if (existing && page.tab === 'suppliers' && head.name !== existing.name && existing.inUse
@@ -345,8 +355,11 @@
         const { error } = await supabaseClient.from('contacts').delete().eq('id', gone.id);
         if (error) return fail(error);
       }
-      for (const r of rows) {
+      // The Orders contact last: at most one per supplier (unique index), so
+      // the old one is cleared before the new one is set.
+      for (const r of rows.slice().sort((a, b) => a.is_order_contact - b.is_order_contact)) {
         const values = { name: r.name, email: r.email, phone: r.phone, sort_order: r.sort_order };
+        if (page.tab === 'suppliers') values.is_order_contact = r.is_order_contact;
         const { error } = r.id
           ? await supabaseClient.from('contacts').update(values).eq('id', r.id)
           : await supabaseClient.from('contacts').insert({ ...values, [t.fk]: id });
