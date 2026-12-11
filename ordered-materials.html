@@ -241,6 +241,7 @@
           ${open ? `<tr class="od-detail"><td colspan="7">
             ${o.status === 'cancelled' ? `<div class="od-muted" style="margin-bottom:6px;">Cancelled${o.cancel_reason ? ': ' + escapeHtml(o.cancel_reason) : ''}</div>` : ''}
             ${o.note ? `<div class="od-muted" style="margin-bottom:6px;">Note: ${escapeHtml(o.note)}</div>` : ''}
+            ${!o.email_language ? '<div class="od-muted" style="margin-bottom:6px;">Ordered without email (e.g. in a webshop).</div>' : ''}
             <table class="od-lines"><thead><tr><th style="width:30px;"></th><th>Material</th><th class="n">Ordered</th><th class="n">Booked in</th><th class="n od-hide-narrow">Still open</th><th class="od-hide-narrow">Lots</th><th></th></tr></thead>
             <tbody>${o.lines.map((l) => lineRow(o, l)).join('')}</tbody></table></td></tr>` : ''}`;
       }).join('') || '<tr><td colspan="7" class="od-empty">No orders match.</td></tr>';
@@ -311,7 +312,7 @@
           ${cancelled
             ? '<button type="button" class="od-btn" id="od-e-cancel-order">Reopen order</button>'
             : `<button type="button" class="od-btn od-btn-danger" id="od-e-cancel-order"${order.book_ins > 0 ? ' disabled title="Something is already booked in: close the open lines instead"' : ''}>Cancel order…</button>`}
-          <button type="button" class="od-btn" id="od-e-mail" title="Open the order email again, in ${order.email_language === 'en' ? 'English' : 'Dutch'}">Email again</button>
+          <button type="button" class="od-btn" id="od-e-mail" title="Open the order email${order.email_language ? ' again' : ''}, in ${order.email_language === 'en' ? 'English' : 'Dutch'}">${order.email_language ? 'Email again' : 'Email (Dutch)'}</button>
           <span class="od-spacer"></span>
           <button type="button" class="od-btn" id="od-e-close">Close</button>
           <button type="button" class="od-btn od-btn-primary" id="od-e-save">Save</button>
@@ -405,12 +406,16 @@
     }
 
     async function emailAgain(order) {
-      const { data } = await supabaseClient.rpc('supplier_order_contact', { p_supplier: order.supplier });
+      const lang = order.email_language || 'nl';
+      const [{ data }, { data: tpl }] = await Promise.all([
+        supabaseClient.rpc('supplier_order_contact', { p_supplier: order.supplier }),
+        supabaseClient.from('order_email_templates').select('subject, body').eq('language', lang).maybeSingle(),
+      ]);
       const contact = (data && data[0]) || null;
-      const mail = orderEmail(order.email_language || 'nl', {
+      const mail = orderEmail(lang, {
         orderNumber: order.order_number, expectedDeliveryDate: order.expected_delivery_date,
         lines: order.lines.map((l) => ({ name: l.ingredient_name, quantity: l.quantity, unit: l.unit })),
-      }, contact ? contact.name : null, page.user.name);
+      }, contact ? contact.name : null, page.user.name, tpl || null);
       window.location.href = mailtoUrl(contact ? contact.email : '', mail.subject, mail.body);
     }
 

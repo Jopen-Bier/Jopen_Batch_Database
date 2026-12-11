@@ -50,6 +50,25 @@
     .om-btn:disabled { opacity: .45; cursor: not-allowed; }
     .om-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
     .om-no-access { padding: 40px 0; color: #555; }
+    .om-btn-link { border: 0; background: none; color: var(--hop-dark); text-decoration: underline; cursor: pointer; font: inherit; font-size: 0.9em; padding: 4px; }
+    /* Edit email dialog */
+    .om-overlay { position: fixed; inset: 0; background: rgba(28,43,38,.35); display: flex; align-items: flex-start; justify-content: center; z-index: 100; overflow-y: auto; padding: 32px 16px; }
+    .om-dialog { background: #fff; border-radius: 10px; padding: 20px 22px; width: 100%; max-width: 1000px; box-shadow: 0 12px 40px rgba(0,0,0,.2); }
+    .om-dialog h2 { margin: 0 0 6px; font-size: 1.15em; }
+    .om-langs { display: flex; gap: 6px; margin: 10px 0 12px; }
+    .om-langs button { border: 1px solid #ccc; background: #fff; border-radius: 16px; padding: 5px 14px; cursor: pointer; font: inherit; font-size: 0.9em; }
+    .om-langs button[aria-pressed="true"] { background: var(--hop-dark); color: #fff; border-color: var(--hop-dark); }
+    .om-edit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .om-dialog textarea { width: 100%; box-sizing: border-box; min-height: 330px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 5px; font: 0.92em/1.45 Calibri, Arial, sans-serif; }
+    .om-dialog input[type=text] { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid #ccc; border-radius: 5px; font: inherit; }
+    .om-preview { border: 1px solid #c8d3e3; border-radius: 6px; overflow: hidden; }
+    .om-preview .om-ph { background: #eef3fa; padding: 7px 10px; font-size: 0.86em; border-bottom: 1px solid #c8d3e3; }
+    .om-preview pre { margin: 0; padding: 10px; white-space: pre-wrap; font: 0.92em/1.45 Calibri, Arial, sans-serif; min-height: 300px; }
+    .om-placeholders { font-size: 0.82em; color: #555; margin: 8px 0 0; padding-left: 18px; }
+    .om-placeholders code { background: var(--paper); padding: 0 4px; border-radius: 3px; }
+    .om-dialog-buttons { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+    .om-dialog .om-msg { color: #b3261e; font-size: 0.9em; min-height: 1.2em; margin-top: 8px; }
+    @media (max-width: 760px) { .om-edit-grid { grid-template-columns: 1fr; } }
     @media (max-width: 860px) { .om-two { grid-template-columns: 1fr; } main.om-main { padding: 16px; } }
   </style>
 </head>
@@ -59,7 +78,7 @@
 
   <main class="jopen-pagina om-main">
     <h1>Order materials</h1>
-    <p class="jopen-subtitel">Choose a supplier, add the materials and amounts, then click Order: the order is saved on <a href="ordered-materials.html">Ordered materials</a> and an email to the supplier opens in Outlook.</p>
+    <p class="jopen-subtitel">Choose a supplier, add the materials and amounts, then click Order: the order is saved on <a href="ordered-materials.html">Ordered materials</a> and an email to the supplier opens in Outlook (or order without email, e.g. in a webshop).</p>
 
     <div id="om-no-access" class="om-no-access" style="display:none;">You need edit rights on Inventory to order materials. Ask an admin.</div>
 
@@ -95,7 +114,13 @@
           <div class="om-actions">
             <button type="button" class="om-btn om-btn-primary" data-lang="nl" id="om-order-nl" disabled>Order (Dutch email)</button>
             <button type="button" class="om-btn om-btn-primary" data-lang="en" id="om-order-en" disabled>Order (English email)</button>
+            <button type="button" class="om-btn" data-lang="" id="om-order-none" disabled title="Saves the order without opening an email, e.g. when you order in the supplier's webshop">Order without email</button>
             <span class="om-hint" id="om-why"></span>
+          </div>
+          <div class="om-actions" style="margin-top:6px;">
+            <span class="om-hint">Order without email: for materials you order in a webshop.</span>
+            <span class="om-spacer" style="flex:1;"></span>
+            <button type="button" class="om-btn-link" id="om-edit-email">Edit email</button>
           </div>
           <p id="om-message" class="jopen-form-melding"></p>
         </div>
@@ -115,6 +140,7 @@
       lines: [],            // { ingredient_id, name, quantity (text), unit }
       contact: null,        // { name, email, is_order_contact } of the chosen supplier
       contactSeq: 0, numberSeq: 0,
+      templates: {},        // language -> { subject, body, updated_at, editor } (order_email_templates)
     };
     const $ = (id) => document.getElementById(id);
     const today = () => new Date().toISOString().slice(0, 10);
@@ -233,12 +259,13 @@
         : page.lines.some((l) => parseQuantity(l.quantity) === null) ? 'Fill in a quantity on every line.'
         : '';
       $('om-why').textContent = why;
-      $('om-order-nl').disabled = $('om-order-en').disabled = !!why;
+      $('om-order-nl').disabled = $('om-order-en').disabled = $('om-order-none').disabled = !!why;
     }
 
     // ----------------------------------------------------------------
     // Order: save, then open the email
     // ----------------------------------------------------------------
+    // lang 'nl' / 'en': save and open the email; '' : save only (webshop order).
     async function placeOrder(lang) {
       const supplier = $('om-supplier').value;
       const orderNumber = $('om-number').value.trim() || $('om-number').placeholder;
@@ -248,10 +275,10 @@
         order_date: $('om-date').value || today(),
         expected_delivery_date: $('om-expected').value || null,
         note: $('om-note').value.trim() || null,
-        email_language: lang,
+        email_language: lang || null,
       };
       const lines = page.lines.map((l, i) => ({ ingredient_id: l.ingredient_id, quantity: parseQuantity(l.quantity), unit: l.unit, sort_order: i }));
-      $('om-order-nl').disabled = $('om-order-en').disabled = true;
+      $('om-order-nl').disabled = $('om-order-en').disabled = $('om-order-none').disabled = true;
       showMessage('Saving…');
       const { data: order, error } = await supabaseClient.from('purchase_orders').insert(head).select('id').single();
       if (error) { showMessage('Could not save the order: ' + escapeHtml(error.message), 'fout'); check(); return; }
@@ -264,20 +291,125 @@
         check();
         return;
       }
-      const mail = orderEmail(lang, {
-        orderNumber, expectedDeliveryDate: head.expected_delivery_date,
-        lines: page.lines.map((l) => ({ name: l.name, quantity: parseQuantity(l.quantity), unit: l.unit })),
-      }, page.contact ? page.contact.name : null, page.user.name);
-      const url = mailtoUrl(page.contact ? page.contact.email : '', mail.subject, mail.body);
-      window.location.href = url;
-      showMessage(`Order <b>${escapeHtml(orderNumber)}</b> saved and the email opened in Outlook: check it, add your message and press Send. `
-        + `<a href="${escapeHtml(url)}">Open the email again</a> · <a href="ordered-materials.html">Ordered materials</a>`, 'ok');
+      if (lang) {
+        const mail = orderEmail(lang, {
+          orderNumber, expectedDeliveryDate: head.expected_delivery_date,
+          lines: page.lines.map((l) => ({ name: l.name, quantity: parseQuantity(l.quantity), unit: l.unit })),
+        }, page.contact ? page.contact.name : null, page.user.name, page.templates[lang]);
+        const url = mailtoUrl(page.contact ? page.contact.email : '', mail.subject, mail.body);
+        window.location.href = url;
+        showMessage(`Order <b>${escapeHtml(orderNumber)}</b> saved and the email opened in Outlook: check it, add your message and press Send. `
+          + `<a href="${escapeHtml(url)}">Open the email again</a> · <a href="ordered-materials.html">Ordered materials</a>`, 'ok');
+      } else {
+        showMessage(`Order <b>${escapeHtml(orderNumber)}</b> saved, without an email. <a href="ordered-materials.html">Ordered materials</a>`, 'ok');
+      }
       page.lines = [];
       ['om-number', 'om-expected', 'om-note', 'om-search'].forEach((id) => { $(id).value = ''; });
       renderLines();
       renderPick();
       checkDuplicate();
       refreshSuggestion();
+    }
+
+    // ----------------------------------------------------------------
+    // Edit email: the standard text per language, for everyone
+    // (order_email_templates; nothing saved = DEFAULT_ORDER_EMAILS)
+    // ----------------------------------------------------------------
+    async function loadTemplates() {
+      const { data, error } = await supabaseClient.from('order_email_templates')
+        .select('language, subject, body, updated_at, editor:users!order_email_templates_updated_by_fkey(name)');
+      if (error) { console.error('Could not load the order email texts:', error); return; }
+      page.templates = {};
+      (data || []).forEach((t) => { page.templates[t.language] = t; });
+    }
+
+    function openEmailEditor() {
+      const draft = {
+        nl: Object.assign({}, page.templates.nl || DEFAULT_ORDER_EMAILS.nl),
+        en: Object.assign({}, page.templates.en || DEFAULT_ORDER_EMAILS.en),
+      };
+      let lang = 'nl';
+      const overlay = document.createElement('div');
+      overlay.className = 'om-overlay';
+      overlay.innerHTML = `<div class="om-dialog" role="dialog" aria-modal="true" aria-labelledby="om-e-title">
+        <h2 id="om-e-title">Edit the order email</h2>
+        <p class="om-hint" style="margin:0;">The standard text for everyone who orders. You can still change a single email in Outlook before you send it.</p>
+        <div class="om-langs" role="group" aria-label="Language">
+          <button type="button" data-elang="nl" aria-pressed="true">Dutch</button>
+          <button type="button" data-elang="en" aria-pressed="false">English</button>
+        </div>
+        <div class="om-edit-grid">
+          <div>
+            <div class="om-field"><label for="om-e-subject">Subject</label><input type="text" id="om-e-subject" /></div>
+            <div class="om-field" style="margin-top:10px;"><label for="om-e-body">Text</label><textarea id="om-e-body" spellcheck="true"></textarea></div>
+            <ul class="om-placeholders">${ORDER_EMAIL_PLACEHOLDERS.map((x) => `<li><code>${x.key}</code> ${escapeHtml(x.label)}</li>`).join('')}</ul>
+          </div>
+          <div>
+            <div class="om-field"><label>Preview${page.lines.length ? ' (with this order)' : ' (example order)'}</label></div>
+            <div class="om-preview"><div class="om-ph" id="om-e-psubject"></div><pre id="om-e-pbody"></pre></div>
+            <p class="om-hint" id="om-e-changed"></p>
+          </div>
+        </div>
+        <div class="om-msg" id="om-e-msg"></div>
+        <div class="om-dialog-buttons">
+          <button type="button" class="om-btn" id="om-e-default" title="Put the built-in text back in the fields (save to use it)">Standard text</button>
+          <span style="flex:1;"></span>
+          <button type="button" class="om-btn" id="om-e-cancel">Cancel</button>
+          <button type="button" class="om-btn om-btn-primary" id="om-e-save">Save for everyone</button>
+        </div>
+      </div>`;
+      const q = (sel) => overlay.querySelector(sel);
+      const sampleLines = page.lines.length
+        ? page.lines.map((l) => ({ name: l.name, quantity: parseQuantity(l.quantity) || 0, unit: l.unit }))
+        : [{ name: 'Pilsner Malt', quantity: 5000, unit: 'kg' }, { name: 'CaraHell', quantity: 200, unit: 'kg' }];
+      const preview = () => {
+        const sample = orderEmail(lang, {
+          orderNumber: $('om-number').value.trim() || $('om-number').placeholder || '261211JL01',
+          expectedDeliveryDate: $('om-expected').value || null, lines: sampleLines,
+        }, page.contact ? page.contact.name : 'Order desk', page.user.name, draft[lang]);
+        q('#om-e-psubject').innerHTML = `<b>Subject:</b> ${escapeHtml(sample.subject)}`;
+        q('#om-e-pbody').textContent = sample.body;
+        q('#om-e-msg').textContent = orderEmailTemplateProblem(draft[lang]);
+      };
+      const show = () => {
+        q('#om-e-subject').value = draft[lang].subject;
+        q('#om-e-body').value = draft[lang].body;
+        overlay.querySelectorAll('[data-elang]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.elang === lang)));
+        const saved = page.templates[lang];
+        q('#om-e-changed').textContent = saved
+          ? `Last changed${saved.editor ? ' by ' + saved.editor.name : ''} on ${poDmy(saved.updated_at)}.`
+          : 'This is the built-in standard text.';
+        preview();
+      };
+      overlay.querySelectorAll('[data-elang]').forEach((b) => b.addEventListener('click', () => { lang = b.dataset.elang; show(); }));
+      q('#om-e-subject').addEventListener('input', (e) => { draft[lang].subject = e.target.value; preview(); });
+      q('#om-e-body').addEventListener('input', (e) => { draft[lang].body = e.target.value; preview(); });
+      q('#om-e-default').addEventListener('click', () => { draft[lang] = Object.assign({}, DEFAULT_ORDER_EMAILS[lang]); show(); });
+      const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+      const onKey = (e) => { if (e.key === 'Escape') close(); };
+      q('#om-e-cancel').addEventListener('click', close);
+      q('#om-e-save').addEventListener('click', async () => {
+        for (const l of ['nl', 'en']) {
+          const problem = orderEmailTemplateProblem(draft[l]);
+          if (problem) { lang = l; show(); return; }
+        }
+        // Only languages that differ from what is in use now are written.
+        const rows = ['nl', 'en'].filter((l) => {
+          const cur = page.templates[l] || DEFAULT_ORDER_EMAILS[l];
+          return draft[l].subject !== cur.subject || draft[l].body !== cur.body;
+        }).map((l) => ({ language: l, subject: draft[l].subject.trim(), body: draft[l].body, updated_by: page.user.id }));
+        if (!rows.length) { close(); return; }
+        q('#om-e-save').disabled = true;
+        const { error } = await supabaseClient.from('order_email_templates').upsert(rows, { onConflict: 'language' });
+        if (error) { q('#om-e-save').disabled = false; q('#om-e-msg').textContent = 'Save failed: ' + error.message; return; }
+        await loadTemplates();
+        close();
+        showMessage(`Order email saved (${rows.map((r) => (r.language === 'nl' ? 'Dutch' : 'English')).join(' and ')}). It is used for every new order email.`, 'ok');
+      });
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(overlay);
+      show();
+      q('#om-e-body').focus();
     }
 
     // ----------------------------------------------------------------
@@ -317,6 +449,7 @@
       renderPick();
     });
     document.querySelectorAll('[data-lang]').forEach((b) => b.addEventListener('click', () => placeOrder(b.dataset.lang)));
+    $('om-edit-email').addEventListener('click', openEmailEditor);
 
     async function initOrderPage() {
       const user = await getCurrentUser();
@@ -337,7 +470,7 @@
       page.ingredients = ingredients.data || [];
       $('om-supplier').insertAdjacentHTML('beforeend', page.suppliers.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join(''));
       renderLines();
-      await refreshSuggestion();
+      await Promise.all([refreshSuggestion(), loadTemplates()]);
     }
     document.addEventListener('DOMContentLoaded', initOrderPage);
   </script>

@@ -67,28 +67,63 @@ function poDmy(iso) {
   return iso ? String(iso).slice(0, 10).split('-').reverse().join('-') : '';
 }
 
+// The standard order email per language. Editable on Order materials (Edit
+// email, table order_email_templates); this is the text when nothing is saved.
+// Placeholders: {contact} {lines} {order_number} {delivery_date} {sender}.
+// A line with {delivery_date} is left out when no delivery date is filled in;
+// without a contact name, " {contact}" is left out ("Beste," / "Dear,").
+const ORDER_EMAIL_PLACEHOLDERS = [
+  { key: '{contact}', label: 'name of the contact the email goes to' },
+  { key: '{lines}', label: 'the ordered materials, one per line (required)' },
+  { key: '{order_number}', label: 'the order number' },
+  { key: '{delivery_date}', label: 'requested delivery date (the whole line is left out when empty)' },
+  { key: '{sender}', label: 'your name' },
+];
+const DEFAULT_ORDER_EMAILS = {
+  nl: {
+    subject: 'Bestelling {order_number} – Jopen',
+    body: 'Beste {contact},\n\nGraag bestellen wij het volgende:\n\n{lines}\n\nOrdernummer: {order_number}\n'
+      + 'Gewenste leverdatum: {delivery_date}\nGraag het ordernummer vermelden op de pakbon en factuur.\n\n\n'
+      + 'Met vriendelijke groet,\n{sender}\nJopen Bier',
+  },
+  en: {
+    subject: 'Order {order_number} – Jopen',
+    body: 'Dear {contact},\n\nWe would like to order the following:\n\n{lines}\n\nOrder number: {order_number}\n'
+      + 'Requested delivery date: {delivery_date}\nPlease mention the order number on the delivery note and invoice.\n\n\n'
+      + 'Kind regards,\n{sender}\nJopen Bier',
+  },
+};
+
+/** Problem with an edited template (text), or '' when it can be saved. */
+function orderEmailTemplateProblem(template) {
+  if (!template || !String(template.subject || '').trim()) return 'The subject is empty.';
+  if (!String(template.body || '').includes('{lines}')) return 'The text must contain {lines}: that is where the materials go.';
+  return '';
+}
+
+/** Fill in a template text. values: { contact, lines, order_number, delivery_date, sender }. */
+function fillOrderEmailText(text, values) {
+  let t = String(text || '').replace(/\r\n/g, '\n');
+  if (!values.delivery_date) t = t.split('\n').filter((line) => !line.includes('{delivery_date}')).join('\n');
+  if (!values.contact) t = t.replace(/[ \t]?\{contact\}/g, '');
+  return t.replace(/\{(contact|lines|order_number|delivery_date|sender)\}/g, (m, k) => (values[k] == null ? '' : String(values[k])));
+}
+
 /**
  * The order email. order: { orderNumber, expectedDeliveryDate, lines: [{ name, quantity, unit }] },
- * contactName: who it goes to (optional), senderName: the user.
- * Returns { subject, body } as plain text.
+ * contactName: who it goes to (optional), senderName: the user, template: { subject, body }
+ * (optional; default DEFAULT_ORDER_EMAILS[lang]). Returns { subject, body } as plain text.
  */
-function orderEmail(lang, order, contactName, senderName) {
-  const nl = lang === 'nl';
-  const list = (order.lines || [])
-    .map((l) => `- ${poFormatQuantity(l.quantity, lang)} ${l.unit}  ${l.name}`).join('\n');
-  const greeting = contactName ? (nl ? `Beste ${contactName},` : `Dear ${contactName},`) : (nl ? 'Beste,' : 'Hello,');
-  const lines = nl
-    ? [greeting, '', 'Graag bestellen wij het volgende:', '', list, '', `Ordernummer: ${order.orderNumber}`]
-    : [greeting, '', 'We would like to order the following:', '', list, '', `Order number: ${order.orderNumber}`];
-  if (order.expectedDeliveryDate) {
-    lines.push(nl ? `Gewenste leverdatum: ${poDmy(order.expectedDeliveryDate)}` : `Requested delivery date: ${poDmy(order.expectedDeliveryDate)}`);
-  }
-  lines.push(nl ? 'Graag het ordernummer vermelden op de pakbon en factuur.' : 'Please mention the order number on the delivery note and invoice.');
-  lines.push('', '', nl ? 'Met vriendelijke groet,' : 'Kind regards,', senderName || '', 'Jopen Bier');
-  return {
-    subject: nl ? `Bestelling ${order.orderNumber} – Jopen` : `Order ${order.orderNumber} – Jopen`,
-    body: lines.join('\n'),
+function orderEmail(lang, order, contactName, senderName, template) {
+  const tpl = template || DEFAULT_ORDER_EMAILS[lang === 'en' ? 'en' : 'nl'];
+  const values = {
+    contact: contactName || '',
+    lines: (order.lines || []).map((l) => `- ${poFormatQuantity(l.quantity, lang)} ${l.unit}  ${l.name}`).join('\n'),
+    order_number: order.orderNumber,
+    delivery_date: order.expectedDeliveryDate ? poDmy(order.expectedDeliveryDate) : '',
+    sender: senderName || '',
   };
+  return { subject: fillOrderEmailText(tpl.subject, values), body: fillOrderEmailText(tpl.body, values) };
 }
 
 /** mailto: link that opens a new email in the user's mail program (Outlook). */
@@ -145,6 +180,6 @@ function isLate(order, todayText) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     PO_UNITS, PO_STATUSES, PO_OPEN_STATUSES, PO_LINE_MARKS, poStatusLabel, initialsOf, orderDatePrefix,
-    suggestOrderNumber, poFormatQuantity, poDmy, orderEmail, mailtoUrl, openQuantity, filterOrders, sortOrders, isLate,
+    suggestOrderNumber, poFormatQuantity, poDmy, orderEmail, ORDER_EMAIL_PLACEHOLDERS, DEFAULT_ORDER_EMAILS, orderEmailTemplateProblem, fillOrderEmailText, mailtoUrl, openQuantity, filterOrders, sortOrders, isLate,
   };
 }
