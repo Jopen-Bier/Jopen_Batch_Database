@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Ordered materials</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <style>
+    /* ------------------------------------------------------------------
+       Ordered materials: the orders of Order materials with their status
+       (view purchase_order_status) and lines (purchase_order_line_status).
+       Book in opens Book in material with the line prefilled
+       (voorraad-inboeken.html?order_line=<id>); the lot is linked to the line
+       (lots.purchase_order_line_id). Status is never set by hand: in order /
+       partly delivered / delivered follow the book-ins and closed lines,
+       cancelled follows purchase_orders.cancelled_at.
+       ------------------------------------------------------------------ */
+    :root { --hop-dark: #33473a; --line: #e4e1d8; --paper: #f6f4ee; --partial: #d9822b; }
+    main.od-main { max-width: 1400px; margin: 0 auto; padding: 24px; }
+    .od-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+    .od-toolbar input[type=search] { flex: 1; min-width: 220px; max-width: 380px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; }
+    .od-toolbar select { padding: 7px 8px; border: 1px solid #ccc; border-radius: 6px; }
+    .od-chip { border: 1px solid #ccc; background: #fff; border-radius: 16px; padding: 5px 12px; cursor: pointer; font-size: 0.88em; font-family: inherit; }
+    .od-chip[aria-pressed="true"] { background: var(--hop-dark); color: #fff; border-color: var(--hop-dark); }
+    .od-spacer { flex: 1; }
+    .od-muted { color: #777; font-size: 0.86em; }
+    .od-card { background: #fff; border: 1px solid #ddd; border-radius: 8px; overflow: auto; }
+    table.od { width: 100%; border-collapse: collapse; font-size: 0.94em; }
+    table.od th { font-size: 0.74em; text-transform: uppercase; color: #666; text-align: left; padding: 8px; border-bottom: 2px solid var(--hop-dark); white-space: nowrap; }
+    table.od th button { all: unset; cursor: pointer; }
+    table.od th button:hover, table.od th button:focus-visible { color: #000; text-decoration: underline; }
+    table.od td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    table.od td.n, table.od th.n { text-align: right; white-space: nowrap; }
+    table.od tr.od-order { cursor: pointer; }
+    table.od tr.od-order:hover td { background: #faf9f5; }
+    table.od tr.od-order td:first-child::before { content: '▸ '; color: #888; }
+    table.od tr.od-order.open td:first-child::before { content: '▾ '; }
+    table.od tr.od-order.cancelled td { color: #8a8a8a; }
+    table.od tr.od-order.cancelled td.od-num { text-decoration: line-through; }
+    tr.od-detail > td { background: var(--paper); padding: 10px 14px 14px 34px; }
+    table.od-lines { width: 100%; border-collapse: collapse; background: #fff; font-size: 0.95em; }
+    table.od-lines th { font-size: 0.72em; text-transform: uppercase; color: #666; text-align: left; padding: 6px 8px; border-bottom: 2px solid var(--hop-dark); }
+    table.od-lines td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+    table.od-lines td.n, table.od-lines th.n { text-align: right; white-space: nowrap; }
+    .od-status { font-size: 0.78em; font-weight: 700; padding: 2px 9px; border-radius: 10px; white-space: nowrap; }
+    .od-status.in_order { background: #e6ecf5; color: #2c4a78; }
+    .od-status.partly_delivered { background: #fbe9d6; color: #a85a10; }
+    .od-status.delivered { background: #dfeee2; color: #2f6b3c; }
+    .od-status.cancelled { background: #eee; color: #777; }
+    .od-mark { display: inline-block; width: 22px; text-align: center; font-weight: 700; font-size: 1.15em; }
+    .od-mark.done { color: #2f8a46; } .od-mark.partial { color: var(--partial); } .od-mark.open { color: #bbb; }
+    .od-booked-partial { color: var(--partial); font-weight: 600; }
+    .od-late { color: #b3261e; font-weight: 600; }
+    .od-lots { font-size: 0.82em; color: #777; }
+    .od-btn { padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 0.95em; border: 1px solid #bbb; background: #fff; font-family: inherit; color: inherit; text-decoration: none; display: inline-block; }
+    .od-btn-primary { background: var(--hop-dark); border-color: var(--hop-dark); color: #fff; font-weight: 600; }
+    .od-btn-small { padding: 3px 10px; font-size: 0.85em; }
+    .od-btn-danger { border-color: #a33f2c; color: #a33f2c; }
+    .od-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .od-empty { padding: 24px; color: #777; }
+    .od-no-access { padding: 40px 0; color: #555; }
+    /* Edit dialog */
+    .od-overlay { position: fixed; inset: 0; background: rgba(28,43,38,.35); display: flex; align-items: flex-start; justify-content: center; z-index: 100; overflow-y: auto; padding: 40px 16px; }
+    .od-dialog { background: #fff; border-radius: 10px; padding: 20px 22px; width: 100%; max-width: 820px; box-shadow: 0 12px 40px rgba(0,0,0,.2); }
+    .od-dialog h2 { margin: 0 0 14px; font-size: 1.15em; }
+    .od-dialog h3 { font-size: 0.95em; margin: 18px 0 6px; }
+    .od-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; }
+    .od-form-grid label, .od-dialog label.od-wide { display: flex; flex-direction: column; gap: 4px; font-size: 0.82em; color: #555; }
+    .od-dialog input[type=text], .od-dialog input[type=date], .od-dialog select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 0.95em; width: 100%; box-sizing: border-box; font-family: inherit; }
+    .od-dialog label.od-wide { margin-top: 10px; }
+    .od-dialog-buttons { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; align-items: center; }
+    .od-dialog .od-msg { color: #b3261e; font-size: 0.9em; min-height: 1.2em; margin-top: 8px; }
+    @media (max-width: 699px) { main.od-main { padding: 16px; } .od-hide-narrow { display: none; } tr.od-detail > td { padding-left: 10px; } }
+  </style>
+</head>
+<body>
+
+  <div id="jopen-nav"></div>
+
+  <main class="jopen-pagina od-main">
+    <h1>Ordered materials</h1>
+    <p class="jopen-subtitel">All orders from <a href="order-materials.html">Order materials</a> with their status. Click an order to see its materials and book them in when they arrive.</p>
+
+    <div id="od-no-access" class="od-no-access" style="display:none;">You do not have access to Inventory. Ask an admin for view rights on "Inventory".</div>
+
+    <div id="od-content" style="display:none;">
+      <div class="od-toolbar">
+        <input type="search" id="od-search" placeholder="Search order number, supplier or material…" aria-label="Search orders" />
+        <select id="od-supplier" aria-label="Supplier"><option value="">All suppliers</option></select>
+        <span id="od-chips" role="group" aria-label="Status"></span>
+        <span class="od-spacer"></span>
+        <span class="od-muted" id="od-count"></span>
+        <a class="od-btn od-btn-primary" id="od-new" href="order-materials.html" style="display:none;">+ New order</a>
+      </div>
+      <div class="od-card">
+        <table class="od">
+          <thead><tr>
+            <th><button type="button" data-sort="order_date">Order date</button></th>
+            <th><button type="button" data-sort="order_number">Order number</button></th>
+            <th><button type="button" data-sort="supplier">Supplier</button></th>
+            <th><button type="button" data-sort="expected_delivery_date">Expected delivery</button></th>
+            <th class="n od-hide-narrow">Articles</th>
+            <th><button type="button" data-sort="status">Status</button></th>
+            <th></th>
+          </tr></thead>
+          <tbody id="od-body"><tr><td colspan="7" class="od-empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="od-muted"><span class="od-mark done">✓</span> booked in &nbsp; <span class="od-mark partial">~</span> partly delivered, still open &nbsp; <span class="od-mark open">○</span> not yet delivered.
+        "Open" = In order + Partly delivered. A red expected date has passed.</p>
+      <p id="od-message" class="jopen-form-melding"></p>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="purchase-orders.js"></script>
+  <script src="nav.js"></script>
+  <script>
+    const page = {
+      user: null, canEdit: false, canDelete: false,
+      orders: [], ingredients: new Map(),
+      q: '', supplier: '', status: 'open', sortKey: 'order_date', sortDir: -1,
+      open: new Set(),
+    };
+    const $ = (id) => document.getElementById(id);
+    const today = () => new Date().toISOString().slice(0, 10);
+    const fmt = (v) => Number(v).toLocaleString('en-GB', { maximumFractionDigits: 3 });
+    const dmy = (iso) => poDmy(iso) || '—';
+
+    function showMessage(html, kind) {
+      const el = $('od-message');
+      el.innerHTML = html;
+      el.className = 'jopen-form-melding' + (kind ? ' ' + kind : '');
+    }
+
+    // ----------------------------------------------------------------
+    // Loading
+    // ----------------------------------------------------------------
+    async function loadAll() {
+      const [orders, lines, lots] = await Promise.all([
+        fetchAllRows(supabaseClient.from('purchase_order_status').select('*').order('id')),
+        fetchAllRows(supabaseClient.from('purchase_order_line_status').select('*').order('id')),
+        fetchAllRows(supabaseClient.from('lots').select('id, purchase_order_line_id, lot_code, quantity_received, unit, received_date')
+          .not('purchase_order_line_id', 'is', null).order('received_date').order('id')),
+      ]);
+      const failed = [orders, lines, lots].find((r) => r.error);
+      if (failed) {
+        $('od-body').innerHTML = `<tr><td colspan="7" class="od-empty">Could not load the orders: ${escapeHtml(failed.error.message)}</td></tr>`;
+        return;
+      }
+      const ids = [...new Set((lines.data || []).map((l) => l.ingredient_id))].filter((id) => !page.ingredients.has(id));
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data } = await supabaseClient.from('ingredients').select('id, name').in('id', ids.slice(i, i + 200));
+        (data || []).forEach((x) => page.ingredients.set(x.id, x.name));
+      }
+      const lotsByLine = new Map();
+      (lots.data || []).forEach((l) => {
+        if (!lotsByLine.has(l.purchase_order_line_id)) lotsByLine.set(l.purchase_order_line_id, []);
+        lotsByLine.get(l.purchase_order_line_id).push(l);
+      });
+      const linesByOrder = new Map();
+      (lines.data || []).forEach((l) => {
+        const line = { ...l, quantity: Number(l.quantity), booked: Number(l.booked), book_ins: Number(l.book_ins),
+          ingredient_name: page.ingredients.get(l.ingredient_id) || `#${l.ingredient_id}`, lots: lotsByLine.get(l.id) || [] };
+        if (!linesByOrder.has(l.purchase_order_id)) linesByOrder.set(l.purchase_order_id, []);
+        linesByOrder.get(l.purchase_order_id).push(line);
+      });
+      page.orders = (orders.data || []).map((o) => ({ ...o, book_ins: Number(o.book_ins), line_count: Number(o.line_count),
+        lines: (linesByOrder.get(o.id) || []).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id) }));
+      const suppliers = [...new Set(page.orders.map((o) => o.supplier))].sort((a, b) => a.localeCompare(b));
+      const sel = $('od-supplier');
+      const keep = sel.value;
+      sel.innerHTML = '<option value="">All suppliers</option>' + suppliers.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+      sel.value = suppliers.includes(keep) ? keep : '';
+      page.supplier = sel.value;
+      render();
+    }
+
+    // ----------------------------------------------------------------
+    // Rendering
+    // ----------------------------------------------------------------
+    function renderChips() {
+      const count = (key) => filterOrders(page.orders, { q: page.q, supplier: page.supplier, status: key }).length;
+      const chips = [{ key: 'open', label: 'Open' }, ...PO_STATUSES, { key: '', label: 'All' }];
+      $('od-chips').innerHTML = chips.map((c) => `<button type="button" class="od-chip" data-status="${c.key}" aria-pressed="${page.status === c.key}">${c.label} · ${count(c.key)}</button>`).join(' ');
+    }
+
+    function lineRow(o, l) {
+      const state = l.state;
+      const mark = PO_LINE_MARKS[state];
+      const open = openQuantity(l);
+      const actions = [];
+      if (page.canEdit && o.status !== 'cancelled' && state !== 'done') {
+        actions.push(`<a class="od-btn od-btn-small od-btn-primary" href="voorraad-inboeken.html?order_line=${l.id}">Book in</a>`);
+      }
+      if (page.canEdit && o.status !== 'cancelled' && state === 'partial') {
+        actions.push(`<button type="button" class="od-btn od-btn-small" data-close-line="${l.id}" title="The rest will not be delivered">Close line</button>`);
+      }
+      if (page.canEdit && l.closed_at) {
+        actions.push(`<button type="button" class="od-btn od-btn-small" data-reopen-line="${l.id}" title="The rest is still coming after all">Reopen line</button>`);
+      }
+      const lots = l.lots.map((x) => `${escapeHtml(x.lot_code || 'no lot code')} · ${fmt(x.quantity_received)} ${escapeHtml(x.unit || '')} · ${dmy(x.received_date)}`).join('<br>');
+      return `<tr>
+        <td><span class="od-mark ${state}" title="${mark.label}">${mark.mark}</span></td>
+        <td>${escapeHtml(l.ingredient_name)}${l.closed_at ? ` <span class="od-muted">(closed: ${fmt(Math.max(0, l.quantity - l.booked))} ${escapeHtml(l.unit)} will not come)</span>` : ''}</td>
+        <td class="n">${fmt(l.quantity)} ${escapeHtml(l.unit)}</td>
+        <td class="n${state === 'partial' ? ' od-booked-partial' : ''}">${l.book_ins ? `${fmt(l.booked)} ${escapeHtml(l.unit)}` : '—'}</td>
+        <td class="n od-hide-narrow">${open ? `${fmt(open)} ${escapeHtml(l.unit)}` : '—'}</td>
+        <td class="od-lots od-hide-narrow">${lots}</td>
+        <td style="white-space:nowrap;text-align:right;">${actions.join(' ')}</td></tr>`;
+    }
+
+    function render() {
+      renderChips();
+      const rows = sortOrders(filterOrders(page.orders, { q: page.q, supplier: page.supplier, status: page.status }), page.sortKey, page.sortDir);
+      $('od-count').textContent = `${rows.length} of ${page.orders.length} orders`;
+      document.querySelectorAll('[data-sort]').forEach((b) => {
+        b.textContent = b.textContent.replace(/ [▲▼]$/, '') + (b.dataset.sort === page.sortKey ? (page.sortDir < 0 ? ' ▼' : ' ▲') : '');
+      });
+      const t = today();
+      $('od-body').innerHTML = rows.map((o) => {
+        const open = page.open.has(o.id);
+        const late = isLate(o, t);
+        return `<tr class="od-order${open ? ' open' : ''}${o.status === 'cancelled' ? ' cancelled' : ''}" data-order="${o.id}" aria-expanded="${open}">
+          <td>${dmy(o.order_date)}</td>
+          <td class="od-num"><b>${escapeHtml(o.order_number)}</b></td>
+          <td>${escapeHtml(o.supplier)}</td>
+          <td>${o.expected_delivery_date ? `<span class="${late ? 'od-late' : ''}"${late ? ' title="The expected date has passed"' : ''}>${dmy(o.expected_delivery_date)}</span>` : '<span class="od-muted">not known yet</span>'}</td>
+          <td class="n od-hide-narrow">${o.line_count}</td>
+          <td><span class="od-status ${o.status}">${poStatusLabel(o.status)}</span></td>
+          <td style="text-align:right;">${page.canEdit ? `<button type="button" class="od-btn od-btn-small" data-edit="${o.id}">Edit</button>` : ''}</td></tr>
+          ${open ? `<tr class="od-detail"><td colspan="7">
+            ${o.status === 'cancelled' ? `<div class="od-muted" style="margin-bottom:6px;">Cancelled${o.cancel_reason ? ': ' + escapeHtml(o.cancel_reason) : ''}</div>` : ''}
+            ${o.note ? `<div class="od-muted" style="margin-bottom:6px;">Note: ${escapeHtml(o.note)}</div>` : ''}
+            <table class="od-lines"><thead><tr><th style="width:30px;"></th><th>Material</th><th class="n">Ordered</th><th class="n">Booked in</th><th class="n od-hide-narrow">Still open</th><th class="od-hide-narrow">Lots</th><th></th></tr></thead>
+            <tbody>${o.lines.map((l) => lineRow(o, l)).join('')}</tbody></table></td></tr>` : ''}`;
+      }).join('') || '<tr><td colspan="7" class="od-empty">No orders match.</td></tr>';
+    }
+
+    // ----------------------------------------------------------------
+    // Lines: close / reopen
+    // ----------------------------------------------------------------
+    function findLine(id) {
+      for (const o of page.orders) { const l = o.lines.find((x) => x.id === id); if (l) return { o, l }; }
+      return null;
+    }
+
+    async function setLineClosed(id, closed) {
+      const { o, l } = findLine(id);
+      if (closed && !confirm(`Close ${l.ingredient_name} on order ${o.order_number}? ${fmt(openQuantity(l))} ${l.unit} will not be delivered.`)) return;
+      const { error } = await supabaseClient.from('purchase_order_lines')
+        .update(closed ? { closed_at: new Date().toISOString(), closed_by: page.user.id } : { closed_at: null, closed_by: null }).eq('id', id);
+      if (error) return showMessage('Could not save: ' + escapeHtml(error.message), 'fout');
+      showMessage(`${escapeHtml(l.ingredient_name)} ${closed ? 'closed' : 'reopened'} on order ${escapeHtml(o.order_number)}.`, 'ok');
+      await loadAll();
+    }
+
+    // ----------------------------------------------------------------
+    // Edit dialog: order details, lines, cancel / reopen, email again
+    // ----------------------------------------------------------------
+    let allIngredients = null; // loaded the first time a line is added
+    async function ingredientOptions() {
+      if (!allIngredients) {
+        const { data } = await fetchAllRows(supabaseClient.from('ingredients').select('id, name, unit, stock_unit')
+          .eq('version_status', 'current').order('name').order('id'));
+        allIngredients = data || [];
+      }
+      return allIngredients;
+    }
+
+    function editLineRow(l) {
+      const locked = l.book_ins > 0;
+      return `<tr data-line="${l.id || ''}" data-ingredient="${l.ingredient_id}">
+        <td>${escapeHtml(l.ingredient_name)}</td>
+        <td style="width:140px;"><input type="text" inputmode="decimal" class="od-e-qty" value="${l.quantity ?? ''}" style="text-align:right;" aria-label="Quantity" /></td>
+        <td style="width:96px;"><select class="od-e-unit" aria-label="Unit"${locked ? ' disabled title="Already booked in"' : ''}>${PO_UNITS.map((u) => `<option${u === l.unit ? ' selected' : ''}>${u}</option>`).join('')}</select></td>
+        <td style="width:40px;"><button type="button" class="od-btn od-btn-small od-e-remove"${locked ? ' disabled title="Already booked in: close the line instead"' : ''} aria-label="Remove">×</button></td></tr>`;
+    }
+
+    function openEdit(order) {
+      const cancelled = order.status === 'cancelled';
+      const overlay = document.createElement('div');
+      overlay.className = 'od-overlay';
+      overlay.innerHTML = `<div class="od-dialog" role="dialog" aria-modal="true" aria-labelledby="od-e-title">
+        <h2 id="od-e-title">Edit order ${escapeHtml(order.order_number)} · ${escapeHtml(order.supplier)}</h2>
+        <div class="od-form-grid">
+          <label>Order number<input type="text" id="od-e-number" value="${escapeHtml(order.order_number)}" /></label>
+          <label>Order date<input type="date" id="od-e-date" value="${order.order_date || ''}" /></label>
+          <label>Expected delivery<input type="date" id="od-e-expected" value="${order.expected_delivery_date || ''}" /></label>
+        </div>
+        <label class="od-wide">Note<input type="text" id="od-e-note" value="${escapeHtml(order.note || '')}" /></label>
+        <h3>Materials</h3>
+        <table class="od-lines"><thead><tr><th>Material</th><th class="n">Quantity</th><th>Unit</th><th></th></tr></thead>
+          <tbody id="od-e-lines">${order.lines.map(editLineRow).join('')}</tbody></table>
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
+          <input type="text" id="od-e-add" list="od-e-add-list" placeholder="Add a material…" style="max-width:320px;" aria-label="Add a material" />
+          <datalist id="od-e-add-list"></datalist>
+          <span class="od-muted">Lines with book-ins cannot be removed: close them instead.</span>
+        </div>
+        <div class="od-msg" id="od-e-msg"></div>
+        <div class="od-dialog-buttons">
+          ${cancelled
+            ? '<button type="button" class="od-btn" id="od-e-cancel-order">Reopen order</button>'
+            : `<button type="button" class="od-btn od-btn-danger" id="od-e-cancel-order"${order.book_ins > 0 ? ' disabled title="Something is already booked in: close the open lines instead"' : ''}>Cancel order…</button>`}
+          <button type="button" class="od-btn" id="od-e-mail" title="Open the order email again, in ${order.email_language === 'en' ? 'English' : 'Dutch'}">Email again</button>
+          <span class="od-spacer"></span>
+          <button type="button" class="od-btn" id="od-e-close">Close</button>
+          <button type="button" class="od-btn od-btn-primary" id="od-e-save">Save</button>
+        </div>
+      </div>`;
+      const q = (sel) => overlay.querySelector(sel);
+      const msg = (text) => { q('#od-e-msg').textContent = text; };
+      const body = q('#od-e-lines');
+      const wire = (tr) => tr.querySelector('.od-e-remove').addEventListener('click', () => tr.remove());
+      body.querySelectorAll('tr').forEach(wire);
+      ingredientOptions().then((list) => {
+        q('#od-e-add-list').innerHTML = list.map((i) => `<option value="${escapeHtml(i.name)}"></option>`).join('');
+      });
+      q('#od-e-add').addEventListener('change', async (e) => {
+        const ing = (await ingredientOptions()).find((i) => i.name === e.target.value);
+        if (!ing) return;
+        const u = ing.stock_unit || (ing.unit ? ing.unit.split('/')[0] : '');
+        body.insertAdjacentHTML('beforeend', editLineRow({ ingredient_id: ing.id, ingredient_name: ing.name, quantity: '', unit: PO_UNITS.includes(u) ? u : 'kg', book_ins: 0 }));
+        wire(body.lastElementChild);
+        body.lastElementChild.querySelector('.od-e-qty').focus();
+        e.target.value = '';
+      });
+      const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+      const onKey = (e) => { if (e.key === 'Escape') close(); };
+      q('#od-e-close').addEventListener('click', close);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+      q('#od-e-save').addEventListener('click', () => saveEdit(overlay, order, close, msg));
+      q('#od-e-cancel-order').addEventListener('click', () => cancelOrReopen(order, close));
+      q('#od-e-mail').addEventListener('click', () => emailAgain(order));
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(overlay);
+      q('#od-e-number').focus();
+    }
+
+    async function saveEdit(overlay, order, close, msg) {
+      const q = (sel) => overlay.querySelector(sel);
+      const head = {
+        order_number: q('#od-e-number').value.trim(),
+        order_date: q('#od-e-date').value,
+        expected_delivery_date: q('#od-e-expected').value || null,
+        note: q('#od-e-note').value.trim() || null,
+      };
+      if (!head.order_number) return msg('Fill in the order number.');
+      if (!head.order_date) return msg('Fill in the order date.');
+      const rows = [...overlay.querySelectorAll('#od-e-lines tr')].map((tr, i) => ({
+        id: Number(tr.dataset.line) || null,
+        ingredient_id: Number(tr.dataset.ingredient),
+        quantity: Number(tr.querySelector('.od-e-qty').value.trim().replace(',', '.')),
+        unit: tr.querySelector('.od-e-unit').value,
+        sort_order: i,
+      }));
+      if (!rows.length) return msg('An order needs at least one material (cancel it instead).');
+      if (rows.some((r) => !(r.quantity > 0))) return msg('Fill in a quantity on every line.');
+      q('#od-e-save').disabled = true;
+      msg('Saving…');
+      const fail = (error) => { q('#od-e-save').disabled = false; msg('Save failed: ' + error.message); };
+      let { error } = await supabaseClient.from('purchase_orders').update(head).eq('id', order.id);
+      if (error) return fail(error);
+      for (const gone of order.lines.filter((l) => !rows.some((r) => r.id === l.id))) {
+        const { data: removed, error: delError } = await supabaseClient.from('purchase_order_lines').delete().eq('id', gone.id).select('id');
+        if (delError) return fail(delError.code === '23503' ? { message: `${gone.ingredient_name} already has a book-in.` } : delError);
+        if (!removed || !removed.length) return fail({ message: `No rights to remove ${gone.ingredient_name} (delete rights on Inventory are needed).` });
+      }
+      for (const r of rows) {
+        const values = { quantity: r.quantity, unit: r.unit, sort_order: r.sort_order };
+        ({ error } = r.id
+          ? await supabaseClient.from('purchase_order_lines').update(values).eq('id', r.id)
+          : await supabaseClient.from('purchase_order_lines').insert({ ...values, ingredient_id: r.ingredient_id, purchase_order_id: order.id }));
+        if (error) return fail(error);
+      }
+      close();
+      showMessage(`Saved order ${escapeHtml(head.order_number)}.`, 'ok');
+      page.open.add(order.id);
+      await loadAll();
+    }
+
+    async function cancelOrReopen(order, close) {
+      let values;
+      if (order.status === 'cancelled') {
+        values = { cancelled_at: null, cancelled_by: null, cancel_reason: null };
+      } else {
+        const reason = prompt(`Cancel order ${order.order_number} at ${order.supplier}? Reason (shown with the order):`);
+        if (reason === null) return;
+        values = { cancelled_at: new Date().toISOString(), cancelled_by: page.user.id, cancel_reason: reason.trim() || null };
+      }
+      const { error } = await supabaseClient.from('purchase_orders').update(values).eq('id', order.id);
+      if (error) return alert('Could not save: ' + error.message);
+      close();
+      showMessage(`Order ${escapeHtml(order.order_number)} ${order.status === 'cancelled' ? 'reopened' : 'cancelled'}. Tell the supplier yourself if needed.`, 'ok');
+      await loadAll();
+    }
+
+    async function emailAgain(order) {
+      const { data } = await supabaseClient.rpc('supplier_order_contact', { p_supplier: order.supplier });
+      const contact = (data && data[0]) || null;
+      const mail = orderEmail(order.email_language || 'nl', {
+        orderNumber: order.order_number, expectedDeliveryDate: order.expected_delivery_date,
+        lines: order.lines.map((l) => ({ name: l.ingredient_name, quantity: l.quantity, unit: l.unit })),
+      }, contact ? contact.name : null, page.user.name);
+      window.location.href = mailtoUrl(contact ? contact.email : '', mail.subject, mail.body);
+    }
+
+    // ----------------------------------------------------------------
+    // Events and start
+    // ----------------------------------------------------------------
+    $('od-search').addEventListener('input', (e) => { page.q = e.target.value; render(); });
+    $('od-supplier').addEventListener('change', (e) => { page.supplier = e.target.value; render(); });
+    $('od-chips').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-status]');
+      if (b) { page.status = b.dataset.status; render(); }
+    });
+    document.querySelectorAll('[data-sort]').forEach((b) => b.addEventListener('click', () => {
+      const key = b.dataset.sort;
+      page.sortDir = page.sortKey === key ? -page.sortDir : (key === 'order_date' ? -1 : 1);
+      page.sortKey = key;
+      render();
+    }));
+    $('od-body').addEventListener('click', (e) => {
+      const b = e.target.closest('button, a');
+      if (b) {
+        if (b.dataset.edit) openEdit(page.orders.find((o) => o.id === Number(b.dataset.edit)));
+        else if (b.dataset.closeLine) setLineClosed(Number(b.dataset.closeLine), true);
+        else if (b.dataset.reopenLine) setLineClosed(Number(b.dataset.reopenLine), false);
+        return;
+      }
+      const row = e.target.closest('tr.od-order');
+      if (!row) return;
+      const id = Number(row.dataset.order);
+      if (page.open.has(id)) page.open.delete(id); else page.open.add(id);
+      render();
+    });
+
+    async function initOrderedPage() {
+      const user = await getCurrentUser();
+      if (!user) return; // nav.js redirects to login
+      if (!(await magBekijkenModule('inventory'))) { $('od-no-access').style.display = 'block'; return; }
+      page.user = user;
+      page.canEdit = await magBewerkenModule('inventory');
+      $('od-new').style.display = page.canEdit ? '' : 'none';
+      $('od-content').style.display = 'block';
+      // ordered-materials.html?order=<id> opens that order (back link from Book in)
+      const focus = Number(new URLSearchParams(window.location.search).get('order'));
+      if (focus) { page.open.add(focus); page.status = ''; }
+      await loadAll();
+    }
+    document.addEventListener('DOMContentLoaded', initOrderedPage);
+  </script>
+</body>
+</html>
