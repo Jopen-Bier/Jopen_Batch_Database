@@ -487,6 +487,21 @@ Built 20-10 (migration `20261020150212_batch_report_filling_report`):
   materials). Counts as packaged; measured like a keg (CO2 / O2, keg spec).
   The format checks on `packaging_articles`, `filling_sessions`,
   `batch_hbts.intended_formats` and `hbt_readings.co2_target` include it.
+- **Transport tank** (Jaap, 11-12-2026, migration `20261212100000_transport_tank`):
+  `tanks.transport_article_id` (FK packaging_articles) marks a transport
+  tank and names the article it is booked as. TT60 (own tank, now active,
+  article `tank_jopenkerk`) and **TTxx** (external tank, 240 hl, article
+  `tank_external` "Tank beer external (TTxx)", no Mdrank number yet). On
+  Processing it is its own choice next to the HBTs (a `batch_hbts` row,
+  `intended_formats` `{tank}`, same readings and Release); "Tank" is no
+  longer offered as "Intended for" on a normal HBT. `sync_transport_filling()`
+  (SECURITY DEFINER, called by triggers on `hbt_readings`, `batch_hbts` and
+  `processing_sessions.processing_date`) keeps one filling session per fill:
+  package tank, volume = end value, date = processing date of the end
+  reading's session, HBT finished; plus one `filling_session_articles` line
+  (the tank's article, count = hl × 100 / litres per unit). No end value or
+  the fill deleted → the session is removed. Filling and Filling report show
+  it read-only.
 
 Documents (Jaap, 21-10; migration `20261021061848_batch_documents`):
 `batch_documents`: `id`, `batch_id` (cascade), `document_type`

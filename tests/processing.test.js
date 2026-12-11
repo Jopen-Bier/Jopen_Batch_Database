@@ -106,4 +106,16 @@ assert.strictEqual(p.hbtFilledOn({ id: 7 }, rd, sess), null);
   assert.ok(flagged.html.includes('More out than in') && flagged.html.includes('background:#a3492f'));
 }
 
+// transport tank (11-12-2026)
+{
+  assert.strictEqual(p.isTransportTank({ id: 53, transport_article_id: 20 }), true);
+  assert.strictEqual(p.isTransportTank({ id: 1, transport_article_id: null }), false);
+  assert.strictEqual(p.isTransportTank({ id: 1 }), false);
+  assert.strictEqual(p.isTransportTank(null), false);
+  const F = [{ code: 'bottle' }, { code: 'can' }, { code: 'keg' }, { code: 'tank' }];
+  assert.deepStrictEqual(p.hbtFormatChoices(F, ['keg']).map((f) => f.code), ['bottle', 'can', 'keg']);
+  assert.deepStrictEqual(p.hbtFormatChoices(F, []).map((f) => f.code), ['bottle', 'can', 'keg']);
+  assert.deepStrictEqual(p.hbtFormatChoices(F, ['tank']).map((f) => f.code), ['bottle', 'can', 'keg', 'tank']);   // older fill keeps it
+}
+
 console.log('processing: all tests passed');

@@ -50,7 +50,7 @@
   <script src="batch-ingredients.js"></script>
   <script src="batch-brews.js?v=20261103"></script>
   <script src="fermentation-log.js?v=20261030"></script>
-  <script src="processing.js?v=20261029b"></script>
+  <script src="processing.js?v=20261212a"></script>
   <script src="splits.js"></script>
   <script src="dosing-checks.js"></script>
   <script src="batch-report-shell.js"></script>
@@ -97,7 +97,7 @@
         byBatch('hbt_readings').order('sort_order').order('id'),
         supabaseClient.from('batch_transfers').select(TRANSFER_SELECT).eq('batch_id', batchId).order('transferred_at').order('id'),
         byBatch('batch_brews').order('brew_number'),
-        supabaseClient.from('tanks').select('id, code, tank_type, number, location, volume_hl, is_active').order('number'),
+        supabaseClient.from('tanks').select('id, code, tank_type, number, location, volume_hl, is_active, transport_article_id').order('number'),
         loadUserInitials(),
         one('recipe_fermentation'), one('recipe_packaging'), one('recipe_process_steps'),
         supabaseClient.from('batch_ingredients').select('id, ingredient_id, addition_type, unit, quantity, timing, note, is_removed').eq('batch_id', batchId),
@@ -135,6 +135,8 @@
     const saveBatch = (patch) => saveRowPatch({ table: 'batches', row: page.ctx.batch, patch, saveStatus: page.save, renderSoon, stampUpdatedBy: false });
     const saveRow = (table, row, patch) => saveRowPatch({ table, row, patch, saveStatus: page.save, renderSoon, userId: page.user.id });
     const insertRow = (table, values, list, opts = {}) => insertBatchRow({ table, values, list, saveStatus: page.save, userId: page.user.id, ...opts });
+    const tankById = (id) => page.tanks.find((t) => t.id === id) || null;
+    const onTransportTank = (hbt) => isTransportTank(tankById(hbt.tank_id));
     const activeSession = () => page.sessions.find((s) => s.id === page.activeSessionId) || null;
     const hbtName = (h) => hbtLabel(h, page.hbts, tankCode, (x) => hbtFilledOn(x, page.readings, page.sessions));
     const hbtsInOrder = () => page.hbts.slice().sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || a.id - b.id);
@@ -188,19 +190,23 @@
     async function addHbt(tankId) {
       // One HBT row = one fill, from empty to empty. Filling over more days is the
       // same fill; a new row with the same tank only after it was emptied (26278).
+      // A transport tank is done once it has an end value (its filling session is made from it).
+      const transport = isTransportTank(tankById(tankId));
       const open = page.hbts.filter((h) => h.tank_id === tankId)
-        .filter((h) => !(page.fills || []).some((f) => f.batch_hbt_id === h.id && f.is_hbt_finished));
+        .filter((h) => (transport ? !hbtEnd(readingsOf(h)) : !(page.fills || []).some((f) => f.batch_hbt_id === h.id && f.is_hbt_finished)));
       if (open.length) {
-        const code = (page.tanks.find((t) => t.id === tankId) || {}).code || 'This HBT';
+        const code = (tankById(tankId) || {}).code || 'This HBT';
         const ok = await confirmDialog({
           title: `${code} is not finished yet`,
-          text: `${code} has a fill on this batch that is not finished (no filling session ticked "HBT finished"). Filling over more days is the same HBT: add a reading there. Only start a new fill when ${code} was emptied and is filled again.`,
+          text: transport
+            ? `${code} has a fill on this batch without an end value yet. Filling over more days is the same tank: add a reading there. Only start a new fill when ${code} was emptied and is filled again.`
+            : `${code} has a fill on this batch that is not finished (no filling session ticked "HBT finished"). Filling over more days is the same HBT: add a reading there. Only start a new fill when ${code} was emptied and is filled again.`,
           okLabel: 'Start a new fill',
         });
         if (!ok) return renderSoon();
       }
       const hbt = await insertRow('batch_hbts', {
-        batch_id: page.ctx.batch.id, tank_id: tankId, intended_formats: [], sort_order: Math.max(0, ...page.hbts.map((h) => h.sort_order || 0)) + 1,
+        batch_id: page.ctx.batch.id, tank_id: tankId, intended_formats: transport ? ['tank'] : [], sort_order: Math.max(0, ...page.hbts.map((h) => h.sort_order || 0)) + 1,
       }, page.hbts);
       if (hbt) await addReading(hbt);
       renderSoon();
@@ -525,8 +531,8 @@
           </div></div>`;
     }
 
-    function readingRow(r, isEnd) {
-      const spec = co2Spec(page.specs, r.co2_target);
+    function readingRow(r, isEnd, transport) {
+      const spec = co2Spec(page.specs, transport ? 'tank' : r.co2_target);
       const status = co2Status(r.co2_gl, spec);
       const sessionOptions = '<option value="">—</option>' + page.sessions.map((s) =>
         `<option value="${s.id}"${s.id === r.processing_session_id ? ' selected' : ''}>${s.session_number} · ${sessionDay(s.processing_date)}</option>`).join('');
@@ -535,8 +541,8 @@
         <td class="small"><b>${isEnd ? 'End' : r.sort_order}</b></td>
         <td><select class="br-in" data-reading="${r.id}" data-field="processing_session_id" aria-label="Session"${dis()}>${sessionOptions}</select></td>
         ${num('level_hl')}${num('o2_ppb', o2High(r.o2_ppb) ? ' bad' : '')}${num('co2_gl', status && status !== 'OK' ? ' bad' : '')}
-        <td><select class="br-in" data-reading="${r.id}" data-field="co2_target" aria-label="CO2 target"${dis()}><option value="">—</option>
-          ${PACKAGE_FORMATS.map((f) => `<option value="${f.code}"${f.code === r.co2_target ? ' selected' : ''}>${f.label}</option>`).join('')}</select></td>
+        <td>${transport ? '<span class="small">Tank (fixed)</span>' : `<select class="br-in" data-reading="${r.id}" data-field="co2_target" aria-label="CO2 target"${dis()}><option value="">—</option>
+          ${hbtFormatChoices(PACKAGE_FORMATS, [r.co2_target]).map((f) => `<option value="${f.code}"${f.code === r.co2_target ? ' selected' : ''}>${f.label}</option>`).join('')}</select>`}</td>
         <td class="small${status && status !== 'OK' ? ' pr-bad' : status ? ' pr-ok' : ''}">${status ? `${status} · ${fmt(spec.spec, 1)}` : '—'}</td>
         ${num('flow_hl_h')}${num('turbidity_ebc')}
         <td><input class="br-in l" data-reading="${r.id}" data-field="comment" value="${val(r.comment)}" aria-label="Comment"${dis()}></td>
@@ -546,24 +552,28 @@
     function renderHbts() {
       // A tank can be used again on the same batch (filled, emptied, filled again).
       const used = new Set(page.hbts.map((h) => h.tank_id));
-      const free = page.tanks.filter((t) => t.tank_type === 'hbt' && t.is_active);
+      const free = page.tanks.filter((t) => t.tank_type === 'hbt' && t.is_active && !isTransportTank(t));
+      const transportFree = page.tanks.filter((t) => t.is_active && isTransportTank(t));
       const blocks = hbtsInOrder().map((h) => {
+        const transport = onTransportTank(h);
         const rows = readingsOf(h);
         const end = hbtEnd(rows);
         const sessions = [...new Set(rows.map((r) => r.processing_session_id).filter(Boolean))]
           .map((id) => page.sessions.find((s) => s.id === id)).filter(Boolean).sort((a, b) => a.session_number - b.session_number)
           .map((s) => `${s.session_number} · ${sessionDay(s.processing_date)}`);
         // The fill's own tank always (also an inactive one or, one-off, a CKT filled from directly; Jaap 21-10).
-        const tankChoices = page.tanks.filter((t) => t.id === h.tank_id || (t.tank_type === 'hbt' && t.is_active));
+        // A transport tank only swaps for another transport tank, an HBT for another HBT.
+        const tankChoices = page.tanks.filter((t) => t.id === h.tank_id || (t.tank_type === 'hbt' && t.is_active && isTransportTank(t) === transport));
         const name = hbtName(h);
-        return `<div class="pr-hbt" data-hbt-block="${h.id}">
+        return `<div class="pr-hbt${transport ? ' pr-transport' : ''}" data-hbt-block="${h.id}">
           <div class="pr-hbt-head">
-            <div class="br-field pr-field" style="width:120px;"><label class="br-label">HBT</label>
-              <select class="br-input" data-hbt="${h.id}" data-field="tank_id" aria-label="HBT"${dis()}>${tankChoices.map((t) => `<option value="${t.id}"${t.id === h.tank_id ? ' selected' : ''}>${escapeHtml(t.code)}</option>`).join('')}</select>
+            <div class="br-field pr-field" style="width:${transport ? 140 : 120}px;"><label class="br-label">${transport ? 'Transport tank' : 'HBT'}</label>
+              <select class="br-input" data-hbt="${h.id}" data-field="tank_id" aria-label="${transport ? 'Transport tank' : 'HBT'}"${dis()}>${tankChoices.map((t) => `<option value="${t.id}"${t.id === h.tank_id ? ' selected' : ''}>${escapeHtml(t.code)}</option>`).join('')}</select>
               ${name !== tankCode(h.tank_id) ? `<span class="br-note">${escapeHtml(name.slice(tankCode(h.tank_id).length).trim())}</span>` : ''}</div>
             <div class="br-field pr-field"><span class="br-label">Filled in session</span><div class="pr-text">${sessions.join(' + ') || '—'}</div></div>
-            <div class="br-field pr-field"><span class="br-label">Intended for</span><div class="br-seg" role="group">
-              ${PACKAGE_FORMATS.map((f) => `<button type="button" data-format="${f.code}" data-hbt="${h.id}" class="${h.intended_formats.includes(f.code) ? 'on' : ''}"${dis()}>${f.label}</button>`).join('')}</div></div>
+            ${transport ? `<div class="br-field pr-field"><span class="br-label">For</span><div class="pr-text"><b>Tank beer</b> <span class="pr-transport-badge">transport tank</span></div></div>`
+            : `<div class="br-field pr-field"><span class="br-label">Intended for</span><div class="br-seg" role="group">
+              ${hbtFormatChoices(PACKAGE_FORMATS, h.intended_formats).map((f) => `<button type="button" data-format="${f.code}" data-hbt="${h.id}" class="${h.intended_formats.includes(f.code) ? 'on' : ''}"${dis()}>${f.label}</button>`).join('')}</div></div>`}
             <div class="br-field pr-field"><span class="br-label">Release</span>
               <button type="button" class="pr-release${h.released_at ? ' on' : ''}" data-release="${h.id}" aria-pressed="${h.released_at ? 'true' : 'false'}"${dis()}>
                 ${h.released_at ? `✓ Released · ${escapeHtml(page.initialsOf(h.released_by))} ${stamp(h.released_at)}` : 'Mark as released'}</button></div>
@@ -575,17 +585,22 @@
             <thead><tr><th style="width:44px;"></th><th style="width:110px;">Session</th><th class="r" style="width:80px;">HL</th><th class="r" style="width:80px;">O2 ppb</th>
               <th class="r" style="width:80px;">CO2 g/l</th><th style="width:100px;">CO2 target</th><th style="width:90px;">Spec</th>
               <th class="r" style="width:80px;">Flow hl/h</th><th class="r" style="width:80px;">Turbidity EBC</th><th>Comments</th><th style="width:34px;"></th></tr></thead>
-            <tbody>${rows.map((r) => readingRow(r, !!end && r.id === end.id)).join('') || '<tr><td colspan="11" class="small">No readings yet.</td></tr>'}</tbody></table></div>
+            <tbody>${rows.map((r) => readingRow(r, !!end && r.id === end.id, transport)).join('') || '<tr><td colspan="11" class="small">No readings yet.</td></tr>'}</tbody></table></div>
           ${page.canEdit ? `<div><button class="br-ghost" type="button" data-add-reading="${h.id}">+ Reading</button></div>` : ''}
+          ${transport ? `<div class="br-note">${end && end.level_hl !== null
+            ? `The end value (<b>${fmt(end.level_hl, 1)} hl</b>) is the filling session (Tank, finished) and its filling report line, made automatically: nothing to enter on Filling or Filling report. Change the HL here and those follow.`
+            : 'Once this tank has an end value, its filling session (Tank, finished) and filling report line are made automatically.'}</div>` : ''}
         </div>`;
       }).join('');
       document.getElementById('pr-hbts').innerHTML = `
         <div class="br-head" style="align-items:center;">
-          <div class="br-label">Bright beer tanks (HBT)</div>
-          ${page.canEdit ? `<select class="br-input" id="pr-add-hbt" style="width:auto;"${free.length ? '' : ' disabled'}>
-            <option value="">${free.length ? '+ Add HBT…' : 'No free HBT'}</option>${free.map((t) => `<option value="${t.id}">${escapeHtml(t.code)} · ${fmt(t.volume_hl)} hl${used.has(t.id) ? ' · fill again' : ''}</option>`).join('')}</select>` : ''}
+          <div class="br-label">Bright beer tanks (HBT) and transport tank</div>
+          ${page.canEdit ? `<select class="br-input" id="pr-add-hbt" style="width:auto;"${free.length || transportFree.length ? '' : ' disabled'}>
+            <option value="">${free.length || transportFree.length ? '+ Add HBT or transport tank…' : 'No free HBT'}</option>
+            ${[['Bright beer tanks', free], ['Transport tank', transportFree]].filter(([, list]) => list.length).map(([group, list]) => `<optgroup label="${group}">${list.map((t) =>
+              `<option value="${t.id}">${escapeHtml(t.code)} · ${fmt(t.volume_hl)} hl${used.has(t.id) ? ' · fill again' : ''}</option>`).join('')}</optgroup>`).join('')}</select>` : ''}
         </div>
-        ${blocks || '<div class="br-note">No HBT yet. Add the bright beer tank(s) this batch goes into; the last reading of an HBT is its end value.</div>'}`;
+        ${blocks || '<div class="br-note">No HBT yet. Add the bright beer tank(s) this batch goes into, or the transport tank when it is processed straight into one; the last reading of a tank is its end value.</div>'}`;
     }
 
     function gltVolumeHl() {

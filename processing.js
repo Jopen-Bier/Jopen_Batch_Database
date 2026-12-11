@@ -101,6 +101,25 @@ function cellarLoss({ gltVolumeHl, transfers = [], hbtTankIds = [], hbtEndTotalH
 }
 
 /**
+ * Transport tank (Jaap, 11-12-2026): a tanks row with transport_article_id set.
+ * Beer is processed straight into it (not through an HBT); the database makes
+ * its filling session and filling report line from the end value on Processing.
+ */
+function isTransportTank(tank) {
+  return !!tank && tank.transport_article_id !== null && tank.transport_article_id !== undefined;
+}
+
+/**
+ * "Intended for" choices of a normal HBT: tank beer goes into a transport tank,
+ * so 'tank' is only offered when an older fill already has it.
+ * formats = PACKAGE_FORMATS, current = the HBT's intended_formats.
+ */
+function hbtFormatChoices(formats, current) {
+  const have = new Set(current || []);
+  return formats.filter((f) => f.code !== 'tank' || have.has('tank'));
+}
+
+/**
  * Day an HBT was filled ('YYYY-MM-DD'): the first processing date of the
  * sessions its readings belong to, else the day the HBT row was made.
  */
@@ -221,7 +240,7 @@ ${rows.map((cells, i) => `<tr>${cells.map((c) => c(i % 2 ? C.zebra : '#ffffff'))
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     processingSummary,
-    O2_HBT_MAX_PPB, durationMinutes, durationText, hbtEnd, hbtFilledOn,
+    O2_HBT_MAX_PPB, durationMinutes, durationText, hbtEnd, hbtFilledOn, isTransportTank, hbtFormatChoices,
     co2Spec, co2Status, o2High, turbidityHigh, puOutOfSpec, maturation, cellarLoss,
   };
 }
