@@ -371,7 +371,7 @@ const PACKAGE_FORMATS = [
   { code: 'bottle', label: 'Bottle' },
   { code: 'can', label: 'Can' },
   { code: 'keg', label: 'Keg' },
-  { code: 'tank', label: 'Tank' },   // tank beer for the Jopenkerk (TT60), measured like a keg
+  { code: 'tank', label: 'Tank' },   // tank beer in a transport tank (TT60, TTxx), measured like a keg; not offered on a normal HBT
 ];
 
 /** 'Bottle + Keg' from ['keg', 'bottle']. */

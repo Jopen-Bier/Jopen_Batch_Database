@@ -37,7 +37,7 @@
   <script src="nav.js"></script>
   <script src="recipe-values.js"></script>
   <script src="batch-stages.js"></script>
-  <script src="processing.js?v=20261029b"></script>
+  <script src="processing.js?v=20261212a"></script>
   <script src="filling.js"></script>
   <script src="pallet-labels.js"></script>
   <script src="batch-report-shell.js"></script>
@@ -71,6 +71,8 @@
     const tankCode = (id) => (page.tanks.find((t) => t.id === id) || {}).code || '—';
     const hbtName = (h) => hbtLabel(h, page.hbts, tankCode, (x) => hbtFilledOn(x, page.readings, page.processingSessions));
     const hbtById = (id) => page.hbts.find((h) => h.id === id) || null;
+    // A fill on a transport tank: its filling session is made by the database from Processing.
+    const onTransportTank = (h) => !!h && isTransportTank(page.tanks.find((t) => t.id === h.tank_id));
     const hbtEndHl = (h) => { const end = hbtEnd(page.readings.filter((r) => r.batch_hbt_id === h.id)); return end ? end.level_hl : null; };
     const formatLabel = (code) => (PACKAGE_FORMATS.find((f) => f.code === code) || {}).label || '—';
 
@@ -93,7 +95,7 @@
         byBatch('batch_hbts').order('sort_order').order('id'),
         byBatch('hbt_readings').order('sort_order').order('id'),
         byBatch('processing_sessions').order('session_number'),
-        supabaseClient.from('tanks').select('id, code, tank_type, number, volume_hl').eq('tank_type', 'hbt').order('number'),
+        supabaseClient.from('tanks').select('id, code, tank_type, number, volume_hl, transport_article_id').eq('tank_type', 'hbt').order('number'),
         loadUserInitials(),
         one('recipe_packaging'), one('recipe_fermentation'),
         one('recipe_specs'),   // CO2 specs bottle / can / keg (Recipe › Specifications)
@@ -210,8 +212,9 @@
 
     async function addSession() {
       const last = page.sessions[page.sessions.length - 1];
-      const openHbt = page.hbts.find((h) => hbtFillStatus(h, page.sessions) !== 'finished');
-      const hbt = last && last.batch_hbt_id && hbtFillStatus(hbtById(last.batch_hbt_id) || {}, page.sessions) !== 'finished' ? hbtById(last.batch_hbt_id) : openHbt;
+      const openHbt = page.hbts.find((h) => !onTransportTank(h) && hbtFillStatus(h, page.sessions) !== 'finished');
+      const lastHbt = last && hbtById(last.batch_hbt_id);
+      const hbt = lastHbt && !onTransportTank(lastHbt) && hbtFillStatus(lastHbt, page.sessions) !== 'finished' ? lastHbt : openHbt;
       const session = await insertRow('filling_sessions', {
         batch_id: page.ctx.batch.id, session_number: last ? last.session_number + 1 : 1,
         filling_date: toDateTimeLocal(new Date()).slice(0, 10), batch_hbt_id: hbt ? hbt.id : null,
@@ -339,9 +342,29 @@
         ${page.canEdit ? `<div><button class="br-ghost" type="button" data-add-measurement="${s.id}">+ Measurement</button></div>` : ''}`;
     }
 
+    // Transport tank (11-12-2026): made and kept up to date from Processing, read-only here.
+    function transportSession(s, hbt) {
+      const ro = (label, value) => `<div class="br-field pr-field"><span class="br-label">${label}</span><div class="br-calc-box">${value}</div></div>`;
+      return `<div class="pr-hbt fi-session finished pr-transport" data-transport-session="${s.id}">
+          <div class="pr-hbt-head">
+            <b class="fi-title">Session ${s.session_number} · ${escapeHtml(hbtName(hbt))} · ${formatLabel(s.package_format)}</b>
+            <span class="pr-transport-badge">transport tank</span>
+          </div>
+          <div class="pr-grid">
+            ${ro(`Date${s.filling_date ? ` <span class="br-note">· day ${dayNumber(s.filling_date)}</span>` : ''}`, (s.filling_date ? `${s.filling_date.slice(8, 10)}-${s.filling_date.slice(5, 7)}-${s.filling_date.slice(0, 4)}` : '—'))}
+            ${ro('Transport tank', escapeHtml(hbtName(hbt)))}
+            ${ro('Package', formatLabel(s.package_format))}
+            ${ro('Volume (hl)', fmt(s.volume_hl, 1))}
+            ${ro('Status', s.is_hbt_finished ? '✓ Filled (finished)' : '—')}
+          </div>
+          <div class="br-note">Made automatically from the transport tank's end value on <a href="${batchTabHref('processing', page.ctx.batch.id)}">Processing</a>: no measurements or checks needed. Change the HL there and this session follows.</div>
+        </div>`;
+    }
+
     function renderSessions() {
       const blocks = page.sessions.map((s) => {
         const hbt = hbtById(s.batch_hbt_id);
+        if (onTransportTank(hbt)) return transportSession(s, hbt);
         // Every format can be chosen: last-minute changes happen (wishlist). The
         // formats planned on Processing are marked; one planned format is still
         // filled in by default on a new session.
@@ -360,9 +383,9 @@
           <div class="pr-grid">
             ${field(`fi-date-${s.id}`, `Date${s.filling_date ? ` <span class="br-note">· day ${dayNumber(s.filling_date)}</span>` : ''}`, `<input class="br-input" id="fi-date-${s.id}" type="date" data-session="${s.id}" data-field="filling_date" value="${val(s.filling_date)}"${dis()}>`)}
             ${field(`fi-hbt-${s.id}`, 'HBT', `<select class="br-input" id="fi-hbt-${s.id}" data-session="${s.id}" data-field="batch_hbt_id"${dis()}><option value="">Choose HBT</option>
-              ${page.hbts.map((h) => `<option value="${h.id}"${h.id === s.batch_hbt_id ? ' selected' : ''}>${escapeHtml(hbtName(h))} · ${fmt(hbtEndHl(h), 1)} hl</option>`).join('')}</select>`)}
+              ${page.hbts.filter((h) => h.id === s.batch_hbt_id || !onTransportTank(h)).map((h) => `<option value="${h.id}"${h.id === s.batch_hbt_id ? ' selected' : ''}>${escapeHtml(hbtName(h))} · ${fmt(hbtEndHl(h), 1)} hl</option>`).join('')}</select>`)}
             ${field(`fi-pkg-${s.id}`, 'Package', `<select class="br-input" id="fi-pkg-${s.id}" data-session="${s.id}" data-field="package_format"${dis()}><option value="">Choose</option>
-              ${PACKAGE_FORMATS.map(({ code: c }) => `<option value="${c}"${c === s.package_format ? ' selected' : ''}>${formatLabel(c)}${planned.includes(c) ? ' (planned)' : ''}</option>`).join('')}</select>`)}
+              ${hbtFormatChoices(PACKAGE_FORMATS, [s.package_format]).map(({ code: c }) => `<option value="${c}"${c === s.package_format ? ' selected' : ''}>${formatLabel(c)}${planned.includes(c) ? ' (planned)' : ''}</option>`).join('')}</select>`)}
             ${field(`fi-vol-${s.id}`, 'Volume (hl)', `<input class="br-input" id="fi-vol-${s.id}" inputmode="decimal" data-session="${s.id}" data-field="volume_hl" value="${val(s.volume_hl)}"${dis()}>`)}
             ${field(`fi-start-${s.id}`, 'Start filling', `<input class="br-input" id="fi-start-${s.id}" ${TIME_INPUT_ATTRS} data-session="${s.id}" data-field="start_time" value="${val((s.start_time || '').slice(0, 5))}"${dis()}>`)}
             ${field(`fi-end-${s.id}`, 'End filling', `<input class="br-input" id="fi-end-${s.id}" ${TIME_INPUT_ATTRS} data-session="${s.id}" data-field="end_time" value="${val((s.end_time || '').slice(0, 5))}"${dis()}>`)}

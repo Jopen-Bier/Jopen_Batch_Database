@@ -37,7 +37,7 @@
   <script src="batch-stages.js"></script>
   <script src="batch-brews.js?v=20261103"></script>
   <script src="fermentation-log.js?v=20261030"></script>
-  <script src="processing.js?v=20261029b"></script>
+  <script src="processing.js?v=20261212a"></script>
   <script src="batch-ingredients.js"></script>
   <script src="filling-report.js"></script>
   <script src="splits.js"></script>
@@ -86,7 +86,7 @@
         byBatch('processing_sessions').order('session_number'),
         supabaseClient.from('batch_transfers').select(TRANSFER_SELECT).eq('batch_id', batchId).order('transferred_at').order('id'),
         byBatch('batch_brews').order('brew_number'),
-        supabaseClient.from('tanks').select('id, code, tank_type, number, location, volume_hl, is_active').order('number'),
+        supabaseClient.from('tanks').select('id, code, tank_type, number, location, volume_hl, is_active, transport_article_id').order('number'),
         supabaseClient.from('packaging_articles').select('*').order('sort_order').order('id'),
         supabaseClient.from('packaging_materials').select('*').order('sort_order').order('id'),
         supabaseClient.from('packaging_article_materials').select('article_id, material_id, quantity, sort_order').order('sort_order').order('id'),
@@ -271,6 +271,21 @@
       return `<input class="br-input" style="margin-top:4px; font-size:12px;" data-comment-table="${table}" data-comment-row="${row.id}" value="${val(row.comment)}" placeholder="Which keg?" aria-label="Comment"${dis()}>`;
     }
 
+    // Transport tank (11-12-2026): the article line is made from the end value on
+    // Processing by the database, so it is shown without inputs.
+    function transportArticleTable(s, book) {
+      const rows = book.articles.map(({ row, article, litres }) => `<tr data-transport-article="${row.id}">
+        <td><b>${escapeHtml(article ? article.name : '?')}</b></td><td class="n">${fmt(row.quantity)}</td><td class="c">${fmt(litres)}</td></tr>`).join('');
+      return `<div class="fr-book">
+        <div class="br-label" style="color:var(--br-hop-dark);">Book in (+) · produced <span class="pr-transport-badge">transport tank</span></div>
+        <div class="br-table-wrap"><table class="br-ing" style="min-width:440px;">
+          <thead><tr><th>Article</th><th class="r" style="width:90px;">Count</th><th class="r" style="width:80px;">Litres</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="3" class="small">Made once the transport tank has an end value on Processing.</td></tr>'}
+            <tr class="tot"><td colspan="2">Total</td><td class="n">${fmt(book.litres)}</td></tr></tbody></table></div>
+        <div class="br-note">Made automatically from the transport tank's end value on <a href="${batchTabHref('processing', page.ctx.batch.id)}">Processing</a> (1 count = 100 l). No materials are booked out for a transport tank.</div>
+      </div>`;
+    }
+
     function articleTable(s, book) {
       const booked = new Set(articlesOf(s).map((r) => r.article_id));
       const options = [...page.articles.values()].filter((a) => a.is_active && !booked.has(a.id) && (!s.package_format || a.package_format === s.package_format)).sort(byOrder);
@@ -322,6 +337,7 @@
       }
       el.innerHTML = page.sessions.map((s) => {
         const hbt = hbtById(s.batch_hbt_id);
+        const transport = !!hbt && isTransportTank(page.tanks.find((t) => t.id === hbt.tank_id));
         const book = bookOf(s);
         const diff = sessionDifference(book.litres, s.volume_hl);
         const sub = [dayMonthYear(s.filling_date), hbt ? hbtLabel(hbt, page.hbts, tankCode, (x) => hbtFilledOn(x, page.readings, page.processingSessions)) : null, s.package_format ? formatLabel(s.package_format) : null].filter(Boolean).join(' · ');
@@ -333,7 +349,7 @@
             <div style="display:flex; gap:10px; align-items:baseline; flex-wrap:wrap;"><b class="fi-title">Session ${s.session_number}</b><span class="br-note">${escapeHtml(sub)}</span></div>
             <div style="font-size:13px;">${filled}</div>
           </div>
-          <div class="fr-books">${articleTable(s, book)}${materialTable(s, book)}</div>
+          <div class="fr-books">${transport ? transportArticleTable(s, book) : articleTable(s, book) + materialTable(s, book)}</div>
         </div>`;
       }).join('');
     }
