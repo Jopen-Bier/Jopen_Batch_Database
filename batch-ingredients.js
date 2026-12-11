@@ -305,6 +305,55 @@ function addedTotal(row, tickedBrews) {
   return null;
 }
 
+// --- Materials summary (Overview) -------------------------------------------
+// All raw materials of a batch in one list, for booking out of stock: one line
+// per ingredient (boil hop + dry hop of the same hop together), the batch total
+// in one unit. Mass is added up in g, volume in ml; zinc sulphate solution
+// counts as the grams of zinc sulphate that leave the stock.
+
+const SUMMARY_TO_BASE = { mg: ['g', 0.001], g: ['g', 1], kg: ['g', 1000], ml: ['ml', 1], l: ['ml', 1000] };
+
+/** Batch amount of a row for the summary, as { q, unit } in g/ml where possible, or null. */
+function summaryAmount(row, ctx, name) {
+  if (isZincSulphate(name) && String(row.unit || '').trim().toLowerCase() === 'ml') {
+    const g = zincSulphateGrams(batchAmount(row.addition_type, row.unit, row.quantity, ctx)?.q);
+    return g === null ? null : { q: g, unit: 'g' };
+  }
+  const amount = batchAmount(row.addition_type, row.unit, row.quantity, ctx);
+  if (!amount) return null;
+  const base = SUMMARY_TO_BASE[amount.unit];
+  return base ? { q: amount.q * base[1], unit: base[0] } : amount;
+}
+
+/**
+ * Lines of the materials summary, in card order (malt, hops, brewing, yeast,
+ * cellar). keyOf(row) groups rows of the same ingredient (ingredient group);
+ * nameOf(row) names it. A yeast still dosed in g/hl has no total yet
+ * (pending: it is calculated on brew day). A line keeps its amounts per unit
+ * if an ingredient is dosed in units that cannot be added up (g and ml).
+ * Returns [{ key, name, roles: ['malt', …], rows, amounts: [{ q, unit }], pending }].
+ */
+function materialSummary(rows, ctx, keyOf, nameOf) {
+  const order = INGREDIENT_CARDS.flatMap((c) => c.types);
+  const lines = new Map();
+  rows.filter((r) => !r.is_removed && order.includes(r.addition_type))
+    .sort((a, b) => order.indexOf(a.addition_type) - order.indexOf(b.addition_type)
+      || (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id)
+    .forEach((r) => {
+      const key = keyOf(r);
+      const line = lines.get(key) || { key, name: nameOf(r), roles: [], rows: [], amounts: [], pending: false };
+      lines.set(key, line);
+      line.rows.push(r);
+      if (!line.roles.includes(r.addition_type)) line.roles.push(r.addition_type);
+      if (r.addition_type === 'yeast' && /\/\s*hl$/i.test(String(r.unit || '').trim())) { line.pending = true; return; }
+      const amount = summaryAmount(r, ctx, line.name);
+      if (!amount) return;
+      const same = line.amounts.find((a) => a.unit === amount.unit);
+      if (same) same.q += amount.q; else line.amounts.push({ ...amount });
+    });
+  return [...lines.values()];
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     INGREDIENT_CARDS, ADDITION_CATEGORY,
@@ -314,5 +363,6 @@ if (typeof module !== 'undefined' && module.exports) {
     ZINC_ML_PER_HL, ZINC_G_PER_ML, isZincSulphate, zincSulphateDose, zincSulphateGrams, zincLast,
     YEAST_ROUND_UP_G, yeastDose, yeastRatio, isCalculatedOnBrewDay,
     extraAdditionUnit, isPerBatchAddition, brewingAdditionOrder, addedTotal,
+    summaryAmount, materialSummary,
   };
 }

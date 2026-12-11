@@ -410,10 +410,12 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .fr-doc-other { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
 .fr-summary { max-width: 980px; max-height: calc(100vh - 32px); overflow: auto; gap: 16px; }
 @media print {
-  body:has(#fr-summary) > *:not(#fr-summary) { display: none !important; }
-  #fr-summary { position: static; background: none; padding: 0; }
-  #fr-summary .fr-summary { max-height: none; box-shadow: none; }
-  #fr-summary button { display: none; }
+  body:has(#fr-summary) > *:not(#fr-summary),
+  body:has(#ov-summary) > *:not(#ov-summary) { display: none !important; }
+  #fr-summary, #ov-summary { position: static; background: none; padding: 0; }
+  #fr-summary .fr-summary, #ov-summary .fr-summary { max-height: none; box-shadow: none; }
+  #fr-summary button, #ov-summary button { display: none; }
+  #ov-summary .br-table-wrap { overflow: visible; }
 }
 
 /* Split / transfer popup (batch-report-cards.js, mockup SplitBatch.dc.html) */

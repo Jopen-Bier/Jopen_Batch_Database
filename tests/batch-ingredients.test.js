@@ -169,3 +169,34 @@ assert.deepStrictEqual(zl, ['CaCl2', 'Gips', 'Zinksulfaat']);
 assert.deepStrictEqual(b.batchAmount('brewhouse_addition', 'ml', 640, { brewCount: 8, brewVolumeHl: 40 }), { q: 640, unit: 'ml' });
 
 console.log('batch-ingredients: all tests passed');
+
+// Materials summary (Overview): one line per ingredient, batch totals in g / ml
+{
+  const ctx = { brewCount: 2, brewVolumeHl: 40 };
+  const rows = [
+    { id: 1, addition_type: 'malt', ingredient_id: 10, unit: 'kg', quantity: 500 },
+    { id: 2, addition_type: 'boil_hop', ingredient_id: 20, unit: 'g', quantity: 1000 },
+    { id: 3, addition_type: 'dry_hop', ingredient_id: 21, unit: 'g', quantity: 2500 },     // same hop, newer version
+    { id: 4, addition_type: 'brewhouse_addition', ingredient_id: 30, unit: 'ml', quantity: 640 },   // zinc solution, batch total
+    { id: 5, addition_type: 'yeast', ingredient_id: 40, unit: 'g/hl', quantity: 50 },
+    { id: 6, addition_type: 'cellar_addition', ingredient_id: 50, unit: 'ml/hl', quantity: 10 },
+    { id: 7, addition_type: 'cellar_addition', ingredient_id: 50, unit: 'l', quantity: 1 },
+    { id: 8, addition_type: 'malt', ingredient_id: 11, unit: 'kg', quantity: 100, is_removed: true },
+    { id: 9, addition_type: 'cellar_addition', ingredient_id: 60, unit: 'g', quantity: 5 },
+    { id: 10, addition_type: 'cellar_addition', ingredient_id: 60, unit: 'ml', quantity: 7 },
+  ];
+  const group = { 10: 'pils', 11: 'cara', 20: 'citra', 21: 'citra', 30: 'zinc', 40: 'yeast', 50: 'aroma', 60: 'mixed' };
+  const names = { pils: 'Pils Malt', cara: 'Cara', citra: 'Citra T90', zinc: 'Zinc sulphate', yeast: 'US-05', aroma: 'Lime Aroma', mixed: 'Mixed' };
+  const lines = b.materialSummary(rows, ctx, (r) => group[r.ingredient_id], (r) => names[group[r.ingredient_id]]);
+  const by = Object.fromEntries(lines.map((l) => [l.key, l]));
+  assert.deepStrictEqual(lines.map((l) => l.key), ['pils', 'citra', 'zinc', 'yeast', 'aroma', 'mixed']);   // card order, removed row left out
+  assert.deepStrictEqual(by.pils.amounts, [{ q: 1000000, unit: 'g' }]);                 // 500 kg × 2 brews
+  assert.deepStrictEqual(by.citra.roles, ['boil_hop', 'dry_hop']);
+  assert.deepStrictEqual(by.citra.amounts, [{ q: 7000, unit: 'g' }]);                   // (1000 + 2500) g × 2 brews
+  assert.deepStrictEqual(by.zinc.amounts, [{ q: b.zincSulphateGrams(640), unit: 'g' }]); // grams of zinc sulphate, not ml solution
+  assert.strictEqual(by.yeast.pending, true);
+  assert.deepStrictEqual(by.yeast.amounts, []);
+  assert.deepStrictEqual(by.aroma.amounts, [{ q: 1800, unit: 'ml' }]);                  // 10 ml/hl × 80 hl + 1 l
+  assert.deepStrictEqual(by.mixed.amounts, [{ q: 5, unit: 'g' }, { q: 7, unit: 'ml' }]); // g and ml are not added up
+  assert.strictEqual(b.formatAmount(by.pils.amounts[0]), '1,000.0 kg');
+}
