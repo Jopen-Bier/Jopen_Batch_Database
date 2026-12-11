@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css" />
+  <link rel="stylesheet" href="batch-report.css?v=20261211" />
 </head>
 <body class="br-page">
 
@@ -31,7 +31,10 @@
         <div class="br-card br-cardpad" style="flex:3 1 600px; min-width:0;" id="ov-specs"></div>
       </div>
       <div class="br-head" style="align-items:center; margin-bottom:-4px;">
-        <div style="font-size:18px; font-weight:700;">Ingredients</div>
+        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+          <div style="font-size:18px; font-weight:700;">Ingredients</div>
+          <button class="br-ghost" type="button" id="ov-open-summary">Materials summary</button>
+        </div>
         <span class="br-note" id="ov-ing-note"></span>
       </div>
       <div id="ov-ingredients" style="display:flex; flex-direction:column; gap:16px;"></div>
@@ -49,7 +52,7 @@
   <script src="recipe-values.js"></script>
   <script src="brew-calculations.js"></script>
   <script src="batch-stages.js"></script>
-  <script src="batch-ingredients.js"></script>
+  <script src="batch-ingredients.js?v=20261211"></script>
   <script src="batch-report-shell.js"></script>
   <script>
     // ingredient_categories ids → the cards whose search lists them
@@ -72,6 +75,7 @@
       rows: [], names: {}, groupOf: {}, lotsByGroup: {}, searchList: [],
       specs: {}, ferm: {}, brewing: {}, packaging: {}, water: null, revision: null,
       draft: null,   // { type } while a new row waits for its ingredient
+      mdrankByGroup: {}, summaryOpen: false,
     };
 
     const num = (v) => toNumber(v);
@@ -115,7 +119,7 @@
           .order('id', { ascending: false }).limit(1),
         supabaseClient.from('stock_movements').select('lots(lot_code, ingredients(ingredient_group_id))')
           .eq('batch_id', batchId).eq('movement_type', 'consumption').order('id'),
-        fetchAllRows(supabaseClient.from('ingredients').select('id, name, category_id, ingredient_group_id')
+        fetchAllRows(supabaseClient.from('ingredients').select('id, name, category_id, ingredient_group_id, mdrank_code, mdrank_code_2')
           .eq('version_status', 'current').neq('status', 'inactive').order('name').order('id')),
       ]);
       if (rows.error) throw rows.error;
@@ -137,6 +141,10 @@
         ? await supabaseClient.from('ingredients').select('id, name, ingredient_group_id').in('id', ids)
         : { data: [] };
       (named.data || []).concat(page.searchList).forEach((i) => { page.names[i.id] = i.name; page.groupOf[i.id] = i.ingredient_group_id; });
+      // MDrank codes of the current version, per ingredient group (materials summary).
+      page.searchList.forEach((i) => {
+        page.mdrankByGroup[i.ingredient_group_id] = [i.mdrank_code, i.mdrank_code_2].filter(Boolean).join(' / ');
+      });
       const lots = {};
       (movements.data || []).forEach((m) => {
         const code = m.lots && m.lots.lot_code;
@@ -197,6 +205,7 @@
       renderSpecs();
       renderIngredients();
       renderChanges();
+      renderSummary();
     }
 
     function renderStrip() {
@@ -544,6 +553,57 @@
           : '<div class="br-note" style="padding:6px 0;">No changes from the recipe.</div>'}`;
     }
 
+    // ------------------------------------------------------------ materials summary
+    // All raw materials of the batch in one list, for booking out of stock:
+    // one line per ingredient with its batch total, MDrank code and lot numbers.
+    const ROLE_LABELS = { malt: 'Malt', boil_hop: 'Boil hop', dry_hop: 'Dry hop', brewhouse_addition: 'Brewing addition', yeast: 'Yeast', cellar_addition: 'Cellar addition' };
+    const rowKey = (r) => page.groupOf[r.ingredient_id] || 'row-' + r.id;
+
+    function renderSummary() {
+      document.getElementById('ov-summary')?.remove();
+      if (!page.summaryOpen) return;
+      const ctx = amountCtx();
+      const { batch, recipe } = page.ctx;
+      const lines = materialSummary(page.rows, ctx, rowKey, ingredientName);
+      const brews = num(ctx.brewCount);
+      const body = lines.map((l) => {
+        const lots = [...new Set(l.rows.map(lotText).filter((t) => t !== '—'))].join(' + ');
+        const ratio = l.pending ? l.rows.map(yeastRatio).find((x) => x !== null) : null;
+        const total = l.amounts.map((a) => formatAmount(a)).join(' + ');
+        const pending = l.pending ? `<span class="br-note">calculated on brew day${ratio !== null ? ` · ${fmt(ratio)} g/hl` : ''}</span>` : '';
+        return `<tr>
+          <td><b>${escapeHtml(l.name)}</b></td>
+          <td style="white-space:nowrap;">${escapeHtml(page.mdrankByGroup[l.key] || '—')}</td>
+          <td class="small">${escapeHtml(l.roles.map((t) => ROLE_LABELS[t] || t).join(', '))}</td>
+          <td class="n" style="white-space:nowrap;">${total ? `<b>${escapeHtml(total)}</b>` : ''}${total && pending ? '<br>' : ''}${pending || (total ? '' : '—')}</td>
+          <td class="small">${escapeHtml(lots || '—')}</td></tr>`;
+      }).join('');
+      const missingCodes = lines.filter((l) => !page.mdrankByGroup[l.key]).length;
+      const overlay = document.createElement('div');
+      overlay.className = 'br-dialog-overlay';
+      overlay.id = 'ov-summary';
+      overlay.innerHTML = `<div class="br-dialog fr-summary" role="dialog" aria-modal="true" aria-labelledby="ov-summary-title">
+        <div class="br-head" style="align-items:center;">
+          <div><div class="br-note">Batch ${escapeHtml(batch.batch_number)} · ${escapeHtml(recipe.name || '')} · ${brews === null ? '—' : fmt(brews)} brew${brews === 1 ? '' : 's'} · ${fmt(dosingVolumeHl(ctx), 1)} hl</div>
+            <div class="br-dialog-title" id="ov-summary-title" style="font-size:20px;">Materials summary</div></div>
+          <button class="br-ghost" type="button" id="ov-close-summary">Close</button>
+        </div>
+        ${brews ? '' : '<div class="br-note-box">The number of brews is not filled in: per brew amounts count as 0.</div>'}
+        <div><div class="br-label">Raw materials · book out (−)</div>
+          <div class="br-table-wrap"><table class="br-ing" style="min-width:760px;">
+            <thead><tr><th>Ingredient</th><th>MDrank code</th><th>Used as</th><th class="r">Batch total</th><th>Lot number</th></tr></thead>
+            <tbody>${body || '<tr><td colspan="5" class="small">No ingredients.</td></tr>'}</tbody></table></div></div>
+        <div class="br-dialog-buttons" style="justify-content:space-between; align-items:center;">
+          <span class="br-note">Batch amounts from the tables on this page · same ingredient added up over its uses${missingCodes ? ` · ${missingCodes} without MDrank code` : ''}</span>
+          <button class="br-ghost" type="button" id="ov-print-summary">Print / PDF</button>
+        </div></div>`;
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay || e.target.closest('#ov-close-summary')) { page.summaryOpen = false; renderSoon(); }
+        if (e.target.closest('#ov-print-summary')) window.print();
+      });
+      document.body.appendChild(overlay);
+    }
+
     // ------------------------------------------------------------ events
     function pickDraftIngredient(input) {
       if (!page.draft || page.draft.adding) return;
@@ -594,6 +654,7 @@
         if (e.target.id === 'ov-draft-input' && (!e.inputType || e.inputType === 'insertReplacementText')) pickDraftIngredient(e.target);
       });
       main.addEventListener('click', (e) => {
+        if (e.target.closest('#ov-open-summary')) { page.summaryOpen = true; renderSoon(); return; }
         const add = e.target.closest('button[data-add]');
         if (add) { page.draft = { type: add.dataset.add }; renderSoon('#ov-draft-input'); return; }
         const remove = e.target.closest('button[data-remove]');
@@ -602,6 +663,9 @@
       main.addEventListener('keydown', (e) => {
         if (e.target.id === 'ov-draft-input' && e.key === 'Escape') { page.draft = null; renderSoon(); }
         if (e.key === 'Enter' && e.target.matches('input.br-in')) e.target.blur();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && page.summaryOpen) { page.summaryOpen = false; renderSoon(); }
       });
     }
 
