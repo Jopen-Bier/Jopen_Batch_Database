@@ -212,6 +212,39 @@ $$;
 
 
 --
+-- Name: check_ingredient_mdrank_codes(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.check_ingredient_mdrank_codes() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_code text;
+  v_other text;
+begin
+  if new.version_status <> 'current' then
+    return new;
+  end if;
+  foreach v_code in array array_remove(array[new.mdrank_code, new.mdrank_code_2], null) loop
+    select i.name into v_other
+    from public.ingredients i
+    where i.version_status = 'current'
+      and i.ingredient_group_id is distinct from new.ingredient_group_id
+      and i.id <> new.id
+      and v_code in (i.mdrank_code, i.mdrank_code_2)
+    limit 1;
+    if found then
+      raise exception 'MDrank code % is already on another ingredient (%).', v_code, v_other
+        using errcode = 'unique_violation';
+    end if;
+  end loop;
+  return new;
+end;
+$$;
+
+
+--
 -- Name: coa_reset_qa_review(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -956,6 +989,26 @@ CREATE FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id uuid) 
 
 
 --
+-- Name: purchase_orders_guard_cancel(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.purchase_orders_guard_cancel() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  if new.cancelled_at is not null and old.cancelled_at is null and exists (
+    select 1 from lots l join purchase_order_lines pl on pl.id = l.purchase_order_line_id
+    where pl.purchase_order_id = new.id
+  ) then
+    raise exception 'Order % already has book-ins: close the open lines instead of cancelling', new.order_number;
+  end if;
+  return new;
+end;
+$$;
+
+
+--
 -- Name: qa_review_lot(bigint, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1634,6 +1687,106 @@ $_$;
 
 
 --
+-- Name: supplier_order_contact(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.supplier_order_contact(p_supplier text) RETURNS TABLE(name text, email text, is_order_contact boolean)
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  select c.name, btrim(c.email), c.is_order_contact
+  from contacts c
+  join suppliers s on s.id = c.supplier_id
+  where s.name = p_supplier
+    and coalesce(btrim(c.email), '') <> ''
+    and can_edit('inventory')
+  order by c.is_order_contact desc, c.sort_order, c.id
+  limit 1;
+$$;
+
+
+--
+-- Name: sync_transport_filling(bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_hbt     public.batch_hbts;
+  v_article bigint;
+  v_lpu     numeric;
+  v_end     public.hbt_readings;
+  v_date    date;
+  v_session public.filling_sessions;
+  v_qty     numeric;
+begin
+  select * into v_hbt from public.batch_hbts where id = p_batch_hbt_id;
+  if not found then return; end if;
+
+  select t.transport_article_id into v_article from public.tanks t where t.id = v_hbt.tank_id;
+  if v_article is null then return; end if;   -- a normal HBT: nothing to do
+
+  select * into v_session from public.filling_sessions
+   where batch_hbt_id = v_hbt.id order by id limit 1;
+
+  select * into v_end from public.hbt_readings
+   where batch_hbt_id = v_hbt.id and level_hl is not null
+   order by sort_order desc, id desc limit 1;
+
+  if not found then
+    -- no end value: no filling session (its article lines go with it)
+    if v_session.id is not null then
+      delete from public.filling_sessions where id = v_session.id;
+    end if;
+    return;
+  end if;
+
+  select ps.processing_date into v_date from public.processing_sessions ps where ps.id = v_end.processing_session_id;
+  if v_date is null then
+    select max(ps.processing_date) into v_date
+      from public.hbt_readings r join public.processing_sessions ps on ps.id = r.processing_session_id
+     where r.batch_hbt_id = v_hbt.id;
+  end if;
+  v_date := coalesce(v_date, v_session.filling_date, current_date);
+
+  if v_session.id is null then
+    insert into public.filling_sessions (batch_id, session_number, filling_date, batch_hbt_id, package_format, volume_hl, is_hbt_finished)
+    values (v_hbt.batch_id,
+            coalesce((select max(session_number) from public.filling_sessions where batch_id = v_hbt.batch_id), 0) + 1,
+            v_date, v_hbt.id, 'tank', v_end.level_hl, true)
+    returning * into v_session;
+  elsif v_session.filling_date is distinct from v_date or v_session.package_format is distinct from 'tank'
+     or v_session.volume_hl is distinct from v_end.level_hl or not v_session.is_hbt_finished then
+    update public.filling_sessions
+       set filling_date = v_date, package_format = 'tank', volume_hl = v_end.level_hl, is_hbt_finished = true
+     where id = v_session.id;
+  end if;
+
+  select liters_per_unit into v_lpu from public.packaging_articles where id = v_article;
+  v_qty := round(v_end.level_hl * 100 / v_lpu, 2);
+
+  -- one article line: the tank's transport article
+  delete from public.filling_session_articles
+   where filling_session_id = v_session.id and article_id <> v_article;
+  insert into public.filling_session_articles (batch_id, filling_session_id, article_id, quantity)
+  values (v_hbt.batch_id, v_session.id, v_article, v_qty)
+  on conflict (filling_session_id, article_id)
+  do update set quantity = excluded.quantity
+   where public.filling_session_articles.quantity is distinct from excluded.quantity;
+end;
+$$;
+
+
+--
+-- Name: FUNCTION sync_transport_filling(p_batch_hbt_id bigint); Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) IS 'Makes / updates / removes the filling session (and filling report line) of a fill on a transport tank from its Processing readings.';
+
+
+--
 -- Name: tolerance_value(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1642,6 +1795,65 @@ CREATE FUNCTION public.tolerance_value(p_text text) RETURNS numeric
     SET search_path TO 'public'
     AS $$
   select abs(nullif(replace(substring(coalesce(p_text, '') from '-?[0-9]+(?:[.,][0-9]+)?'), ',', '.'), '')::numeric)
+$$;
+
+
+--
+-- Name: trg_batch_hbts_transport(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.trg_batch_hbts_transport() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  if exists (select 1 from public.tanks where id = old.tank_id and transport_article_id is not null)
+     and (tg_op = 'DELETE' or not exists (select 1 from public.tanks where id = new.tank_id and transport_article_id is not null)) then
+    delete from public.filling_sessions where batch_hbt_id = old.id and package_format = 'tank';
+  end if;
+  if tg_op = 'DELETE' then return old; end if;
+  perform public.sync_transport_filling(new.id);
+  return new;
+end;
+$$;
+
+
+--
+-- Name: trg_hbt_readings_transport(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.trg_hbt_readings_transport() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  if tg_op <> 'INSERT' then perform public.sync_transport_filling(old.batch_hbt_id); end if;
+  if tg_op <> 'DELETE' and (tg_op = 'INSERT' or new.batch_hbt_id <> old.batch_hbt_id) then
+    perform public.sync_transport_filling(new.batch_hbt_id);
+  end if;
+  return null;
+end;
+$$;
+
+
+--
+-- Name: trg_processing_sessions_transport(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.trg_processing_sessions_transport() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_id bigint;
+begin
+  for v_id in
+    select distinct r.batch_hbt_id from public.hbt_readings r where r.processing_session_id = new.id
+  loop
+    perform public.sync_transport_filling(v_id);
+  end loop;
+  return null;
+end;
 $$;
 
 
@@ -2169,10 +2381,35 @@ CREATE TABLE public.batches (
     mdrank_processed_by uuid,
     lagering_started_at timestamp with time zone,
     first_day_brew_count integer,
+    is_received_beer boolean DEFAULT false NOT NULL,
+    received_at timestamp with time zone,
+    received_volume_hl numeric,
     CONSTRAINT batches_first_day_brew_count_check CHECK ((first_day_brew_count > 0)),
+    CONSTRAINT batches_received_beer_check CHECK (((is_received_beer OR ((received_at IS NULL) AND (received_volume_hl IS NULL))) AND ((NOT is_received_beer) OR (COALESCE(brew_count, (0)::numeric) = (0)::numeric)) AND ((received_volume_hl IS NULL) OR (received_volume_hl > (0)::numeric)))),
     CONSTRAINT batches_status_check CHECK ((status = ANY (ARRAY['planned'::text, 'brewing'::text, 'fermenting'::text, 'processing'::text, 'filling'::text, 'completed'::text]))),
     CONSTRAINT batches_tasting_result_check CHECK ((tasting_result = ANY (ARRAY['go'::text, 'no_go'::text])))
 );
+
+
+--
+-- Name: COLUMN batches.is_received_beer; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.batches.is_received_beer IS 'Beer brewed by another brewery (the recipe''s), received here only to process and fill: no brews.';
+
+
+--
+-- Name: COLUMN batches.received_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.batches.received_at IS 'When the received beer arrived (one delivery per batch).';
+
+
+--
+-- Name: COLUMN batches.received_volume_hl; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.batches.received_volume_hl IS 'Volume of the received beer in hl.';
 
 
 --
@@ -2315,10 +2552,18 @@ CREATE TABLE public.tanks (
     created_by uuid DEFAULT auth.uid(),
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by uuid,
+    transport_article_id bigint,
     CONSTRAINT tanks_location_check CHECK ((location = ANY (ARRAY['wp'::text, 'jk'::text]))),
     CONSTRAINT tanks_tank_type_check CHECK ((tank_type = ANY (ARRAY['ckt'::text, 'glt'::text, 'lt'::text, 'hbt'::text]))),
     CONSTRAINT tanks_volume_hl_check CHECK ((volume_hl > (0)::numeric))
 );
+
+
+--
+-- Name: COLUMN tanks.transport_article_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.tanks.transport_article_id IS 'Set = transport tank: processed into directly (not through an HBT); the filling session and its filling report line (this article) are made from Processing.';
 
 
 --
@@ -2370,12 +2615,21 @@ CREATE VIEW public.batch_stages WITH (security_invoker='true') AS
            FROM step_state
           GROUP BY step_state.batch_id
         ), incoming AS (
-         SELECT t.to_batch_id AS batch_id,
-            sum(t.volume_hl) AS volume_hl,
-            min(t.transferred_at) AS first_at
-           FROM public.batch_transfers t
-          WHERE (t.to_batch_id IS NOT NULL)
-          GROUP BY t.to_batch_id
+         SELECT x.batch_id,
+            sum(x.volume_hl) AS volume_hl,
+            min(x.at) AS first_at
+           FROM ( SELECT t.to_batch_id AS batch_id,
+                    t.volume_hl,
+                    t.transferred_at AS at
+                   FROM public.batch_transfers t
+                  WHERE (t.to_batch_id IS NOT NULL)
+                UNION ALL
+                 SELECT r.id,
+                    r.received_volume_hl,
+                    r.received_at
+                   FROM public.batches r
+                  WHERE (r.received_at IS NOT NULL)) x
+          GROUP BY x.batch_id
         ), base AS (
          SELECT b_1.id,
             b_1.status,
@@ -2932,8 +3186,10 @@ CREATE TABLE public.contacts (
     created_by uuid DEFAULT auth.uid(),
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by uuid,
+    is_order_contact boolean DEFAULT false NOT NULL,
     CONSTRAINT contacts_company_check CHECK ((num_nonnulls(supplier_id, brewery_id) = 1)),
-    CONSTRAINT contacts_name_check CHECK ((btrim(name) <> ''::text))
+    CONSTRAINT contacts_name_check CHECK ((btrim(name) <> ''::text)),
+    CONSTRAINT contacts_order_contact_check CHECK (((NOT is_order_contact) OR ((supplier_id IS NOT NULL) AND (COALESCE(btrim(email), ''::text) <> ''::text))))
 );
 
 
@@ -2942,6 +3198,13 @@ CREATE TABLE public.contacts (
 --
 
 COMMENT ON TABLE public.contacts IS 'Contact people of a supplier or a (contract) brewery; exactly one of supplier_id / brewery_id. People data.';
+
+
+--
+-- Name: COLUMN contacts.is_order_contact; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.contacts.is_order_contact IS 'This contact receives order emails from Order materials. At most one per supplier.';
 
 
 --
@@ -3456,7 +3719,11 @@ CREATE TABLE public.ingredients (
     minimum_stock numeric,
     malt_equivalent numeric,
     stock_unit text,
+    mdrank_code text,
+    mdrank_code_2 text,
     CONSTRAINT ingredients_malt_equivalent_check CHECK (((malt_equivalent > (0)::numeric) AND (malt_equivalent <= 1.5))),
+    CONSTRAINT ingredients_mdrank_code_2_check CHECK (((mdrank_code_2 IS NULL) OR ((mdrank_code_2 = btrim(mdrank_code_2)) AND (mdrank_code_2 <> ''::text) AND (mdrank_code IS NOT NULL) AND (mdrank_code_2 <> mdrank_code)))),
+    CONSTRAINT ingredients_mdrank_code_check CHECK (((mdrank_code IS NULL) OR ((mdrank_code = btrim(mdrank_code)) AND (mdrank_code <> ''::text)))),
     CONSTRAINT ingredients_shelf_life_after_opening_unit_check CHECK (((shelf_life_after_opening_unit IS NULL) OR (shelf_life_after_opening_unit = ANY (ARRAY['hours'::text, 'days'::text, 'weeks'::text, 'months'::text, 'years'::text])))),
     CONSTRAINT ingredients_shelf_life_unit_check CHECK (((shelf_life_unit IS NULL) OR (shelf_life_unit = ANY (ARRAY['hours'::text, 'days'::text, 'weeks'::text, 'months'::text, 'years'::text])))),
     CONSTRAINT ingredients_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'active'::text, 'phasing_out'::text]))),
@@ -3508,6 +3775,20 @@ COMMENT ON COLUMN public.ingredients.stock_unit IS 'Unit stock and minimum_stock
 
 
 --
+-- Name: COLUMN ingredients.mdrank_code; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.ingredients.mdrank_code IS 'MDrank article code of this ingredient (e.g. 010690): the link to the same material in MDrank.';
+
+
+--
+-- Name: COLUMN ingredients.mdrank_code_2; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.ingredients.mdrank_code_2 IS 'Second MDrank article code, when MDrank holds this ingredient under two articles.';
+
+
+--
 -- Name: lots; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3538,6 +3819,7 @@ CREATE TABLE public.lots (
     qa_reviewed_by uuid,
     qa_reviewed_at timestamp with time zone,
     qa_note text,
+    purchase_order_line_id bigint,
     CONSTRAINT lots_qa_status_check CHECK (((qa_status IS NULL) OR (qa_status = ANY (ARRAY['approved'::text, 'rejected'::text])))),
     CONSTRAINT lots_status_check CHECK ((status = ANY (ARRAY['active'::text, 'empty'::text, 'closed'::text])))
 );
@@ -3576,6 +3858,13 @@ COMMENT ON COLUMN public.lots.qa_status IS 'QA intake control: approved / reject
 --
 
 COMMENT ON COLUMN public.lots.qa_note IS 'QA intake control: reason of a rejection.';
+
+
+--
+-- Name: COLUMN lots.purchase_order_line_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lots.purchase_order_line_id IS 'Order line this book-in delivers (Book in from Ordered materials).';
 
 
 --
@@ -3690,6 +3979,29 @@ ALTER TABLE public.lots ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     NO MAXVALUE
     CACHE 1
 );
+
+
+--
+-- Name: order_email_templates; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.order_email_templates (
+    language text NOT NULL,
+    subject text NOT NULL,
+    body text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid DEFAULT auth.uid(),
+    CONSTRAINT order_email_templates_body_check CHECK ((POSITION(('{lines}'::text) IN (body)) > 0)),
+    CONSTRAINT order_email_templates_language_check CHECK ((language = ANY (ARRAY['nl'::text, 'en'::text]))),
+    CONSTRAINT order_email_templates_subject_check CHECK ((btrim(subject) <> ''::text))
+);
+
+
+--
+-- Name: TABLE order_email_templates; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.order_email_templates IS 'Standard order email per language for Order materials; placeholders {contact} {lines} {order_number} {delivery_date} {sender}.';
 
 
 --
@@ -3946,6 +4258,136 @@ CREATE VIEW public.product_sheet_status WITH (security_invoker='true') AS
 
 ALTER TABLE public.product_sheets ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME public.product_sheets_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: purchase_order_line_status; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.purchase_order_line_status AS
+SELECT
+    NULL::bigint AS id,
+    NULL::bigint AS purchase_order_id,
+    NULL::bigint AS ingredient_id,
+    NULL::numeric AS quantity,
+    NULL::text AS unit,
+    NULL::integer AS sort_order,
+    NULL::timestamp with time zone AS closed_at,
+    NULL::numeric AS booked,
+    NULL::bigint AS book_ins,
+    NULL::text AS state;
+
+
+--
+-- Name: purchase_order_lines; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.purchase_order_lines (
+    id bigint NOT NULL,
+    purchase_order_id bigint NOT NULL,
+    ingredient_id bigint NOT NULL,
+    quantity numeric NOT NULL,
+    unit text NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    closed_at timestamp with time zone,
+    closed_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT purchase_order_lines_quantity_check CHECK ((quantity > (0)::numeric)),
+    CONSTRAINT purchase_order_lines_unit_check CHECK ((unit = ANY (ARRAY['g'::text, 'kg'::text, 'ml'::text, 'l'::text, 'pcs'::text])))
+);
+
+
+--
+-- Name: COLUMN purchase_order_lines.closed_at; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.purchase_order_lines.closed_at IS 'Set when a partly delivered line is closed by hand: the rest will not come.';
+
+
+--
+-- Name: purchase_order_lines_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.purchase_order_lines ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.purchase_order_lines_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: purchase_order_status; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.purchase_order_status AS
+SELECT
+    NULL::bigint AS id,
+    NULL::text AS supplier,
+    NULL::text AS order_number,
+    NULL::date AS order_date,
+    NULL::date AS expected_delivery_date,
+    NULL::text AS note,
+    NULL::text AS email_language,
+    NULL::timestamp with time zone AS cancelled_at,
+    NULL::text AS cancel_reason,
+    NULL::timestamp with time zone AS created_at,
+    NULL::bigint AS line_count,
+    NULL::bigint AS lines_done,
+    NULL::numeric AS book_ins,
+    NULL::text AS status;
+
+
+--
+-- Name: purchase_orders; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.purchase_orders (
+    id bigint NOT NULL,
+    supplier text NOT NULL,
+    order_number text NOT NULL,
+    order_date date DEFAULT CURRENT_DATE NOT NULL,
+    expected_delivery_date date,
+    note text,
+    email_language text,
+    cancelled_at timestamp with time zone,
+    cancelled_by uuid,
+    cancel_reason text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    CONSTRAINT purchase_orders_email_language_check CHECK ((email_language = ANY (ARRAY['nl'::text, 'en'::text]))),
+    CONSTRAINT purchase_orders_order_number_check CHECK ((btrim(order_number) <> ''::text))
+);
+
+
+--
+-- Name: TABLE purchase_orders; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.purchase_orders IS 'Orders placed at a supplier on Order materials. Status comes from purchase_order_status.';
+
+
+--
+-- Name: COLUMN purchase_orders.email_language; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.purchase_orders.email_language IS 'Language of the order email (nl / en); null = ordered without an email (e.g. in a webshop).';
+
+
+--
+-- Name: purchase_orders_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.purchase_orders ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.purchase_orders_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -5022,6 +5464,14 @@ ALTER TABLE ONLY public.lots
 
 
 --
+-- Name: order_email_templates order_email_templates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.order_email_templates
+    ADD CONSTRAINT order_email_templates_pkey PRIMARY KEY (language);
+
+
+--
 -- Name: packaging_article_materials packaging_article_materials_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5123,6 +5573,22 @@ ALTER TABLE ONLY public.product_sheet_revisions
 
 ALTER TABLE ONLY public.product_sheets
     ADD CONSTRAINT product_sheets_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: purchase_order_lines purchase_order_lines_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.purchase_order_lines
+    ADD CONSTRAINT purchase_order_lines_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: purchase_orders purchase_orders_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.purchase_orders
+    ADD CONSTRAINT purchase_orders_pkey PRIMARY KEY (id);
 
 
 --
@@ -5359,6 +5825,13 @@ CREATE INDEX brew_planning_splits_brew_planning_id_idx ON public.brew_planning_s
 --
 
 CREATE UNIQUE INDEX breweries_name_key ON public.breweries USING btree (lower(name));
+
+
+--
+-- Name: contacts_one_order_contact; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX contacts_one_order_contact ON public.contacts USING btree (supplier_id) WHERE is_order_contact;
 
 
 --
@@ -5964,6 +6437,20 @@ CREATE UNIQUE INDEX ingredient_documents_one_coa_per_lot ON public.ingredient_do
 
 
 --
+-- Name: ingredients_mdrank_code_current_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ingredients_mdrank_code_current_key ON public.ingredients USING btree (mdrank_code) WHERE ((version_status = 'current'::text) AND (mdrank_code IS NOT NULL));
+
+
+--
+-- Name: lots_purchase_order_line; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lots_purchase_order_line ON public.lots USING btree (purchase_order_line_id) WHERE (purchase_order_line_id IS NOT NULL);
+
+
+--
 -- Name: product_sheet_revisions_product_sheet_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5975,6 +6462,27 @@ CREATE INDEX product_sheet_revisions_product_sheet_id_idx ON public.product_shee
 --
 
 CREATE UNIQUE INDEX product_sheets_recipe_group_id_active_idx ON public.product_sheets USING btree (recipe_group_id) WHERE (status <> 'archived'::text);
+
+
+--
+-- Name: purchase_order_lines_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX purchase_order_lines_order ON public.purchase_order_lines USING btree (purchase_order_id);
+
+
+--
+-- Name: purchase_orders_order_date; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX purchase_orders_order_date ON public.purchase_orders USING btree (order_date DESC);
+
+
+--
+-- Name: purchase_orders_order_number; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX purchase_orders_order_number ON public.purchase_orders USING btree (order_number);
 
 
 --
@@ -6015,6 +6523,60 @@ CREATE OR REPLACE VIEW public.contract_line_status WITH (security_invoker='true'
      JOIN public.ingredients i ON ((i.id = cl.ingredient_id)))
      LEFT JOIN public.lots l ON ((l.contract_line_id = cl.id)))
   GROUP BY cl.id, i.ingredient_group_id, c.id;
+
+
+--
+-- Name: purchase_order_line_status _RETURN; Type: RULE; Schema: public; Owner: -
+--
+
+CREATE OR REPLACE VIEW public.purchase_order_line_status WITH (security_invoker='true') AS
+ SELECT pl.id,
+    pl.purchase_order_id,
+    pl.ingredient_id,
+    pl.quantity,
+    pl.unit,
+    pl.sort_order,
+    pl.closed_at,
+    COALESCE(sum(COALESCE(public.convert_quantity(l.quantity_received, COALESCE(l.unit, pl.unit), pl.unit), l.quantity_received)), (0)::numeric) AS booked,
+    count(l.id) AS book_ins,
+        CASE
+            WHEN (pl.closed_at IS NOT NULL) THEN 'done'::text
+            WHEN (COALESCE(sum(COALESCE(public.convert_quantity(l.quantity_received, COALESCE(l.unit, pl.unit), pl.unit), l.quantity_received)), (0)::numeric) >= pl.quantity) THEN 'done'::text
+            WHEN (count(l.id) > 0) THEN 'partial'::text
+            ELSE 'open'::text
+        END AS state
+   FROM (public.purchase_order_lines pl
+     LEFT JOIN public.lots l ON ((l.purchase_order_line_id = pl.id)))
+  GROUP BY pl.id;
+
+
+--
+-- Name: purchase_order_status _RETURN; Type: RULE; Schema: public; Owner: -
+--
+
+CREATE OR REPLACE VIEW public.purchase_order_status WITH (security_invoker='true') AS
+ SELECT po.id,
+    po.supplier,
+    po.order_number,
+    po.order_date,
+    po.expected_delivery_date,
+    po.note,
+    po.email_language,
+    po.cancelled_at,
+    po.cancel_reason,
+    po.created_at,
+    count(ls.id) AS line_count,
+    count(ls.id) FILTER (WHERE (ls.state = 'done'::text)) AS lines_done,
+    COALESCE(sum(ls.book_ins), (0)::numeric) AS book_ins,
+        CASE
+            WHEN (po.cancelled_at IS NOT NULL) THEN 'cancelled'::text
+            WHEN ((count(ls.id) > 0) AND (count(ls.id) FILTER (WHERE (ls.state = 'done'::text)) = count(ls.id))) THEN 'delivered'::text
+            WHEN (count(ls.id) FILTER (WHERE (ls.state <> 'open'::text)) > 0) THEN 'partly_delivered'::text
+            ELSE 'in_order'::text
+        END AS status
+   FROM (public.purchase_orders po
+     LEFT JOIN public.purchase_order_line_status ls ON ((ls.purchase_order_id = po.id)))
+  GROUP BY po.id;
 
 
 --
@@ -6085,6 +6647,20 @@ CREATE TRIGGER trg_batch_dosing_checks_audit AFTER INSERT OR DELETE OR UPDATE ON
 --
 
 CREATE TRIGGER trg_batch_hbts_audit AFTER INSERT OR DELETE OR UPDATE ON public.batch_hbts FOR EACH ROW EXECUTE FUNCTION public.log_batch_change();
+
+
+--
+-- Name: batch_hbts trg_batch_hbts_transport_delete; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_hbts_transport_delete BEFORE DELETE ON public.batch_hbts FOR EACH ROW EXECUTE FUNCTION public.trg_batch_hbts_transport();
+
+
+--
+-- Name: batch_hbts trg_batch_hbts_transport_tank; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_hbts_transport_tank AFTER UPDATE OF tank_id ON public.batch_hbts FOR EACH ROW WHEN ((old.tank_id IS DISTINCT FROM new.tank_id)) EXECUTE FUNCTION public.trg_batch_hbts_transport();
 
 
 --
@@ -6270,10 +6846,24 @@ CREATE TRIGGER trg_hbt_readings_audit AFTER INSERT OR DELETE OR UPDATE ON public
 
 
 --
+-- Name: hbt_readings trg_hbt_readings_transport; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_hbt_readings_transport AFTER INSERT OR DELETE OR UPDATE OF level_hl, sort_order, processing_session_id, batch_hbt_id ON public.hbt_readings FOR EACH ROW EXECUTE FUNCTION public.trg_hbt_readings_transport();
+
+
+--
 -- Name: hbt_readings trg_hbt_readings_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER trg_hbt_readings_updated_at BEFORE UPDATE ON public.hbt_readings FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: ingredients trg_ingredients_mdrank_codes; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_ingredients_mdrank_codes BEFORE INSERT OR UPDATE OF mdrank_code, mdrank_code_2, version_status ON public.ingredients FOR EACH ROW EXECUTE FUNCTION public.check_ingredient_mdrank_codes();
 
 
 --
@@ -6302,6 +6892,13 @@ CREATE TRIGGER trg_lots_guard_qa BEFORE INSERT OR UPDATE ON public.lots FOR EACH
 --
 
 CREATE TRIGGER trg_lots_pick_contract_line BEFORE INSERT OR UPDATE ON public.lots FOR EACH ROW EXECUTE FUNCTION public.lots_pick_contract_line();
+
+
+--
+-- Name: order_email_templates trg_order_email_templates_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_order_email_templates_updated_at BEFORE UPDATE ON public.order_email_templates FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
@@ -6347,10 +6944,38 @@ CREATE TRIGGER trg_processing_sessions_audit AFTER INSERT OR DELETE OR UPDATE ON
 
 
 --
+-- Name: processing_sessions trg_processing_sessions_transport; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_processing_sessions_transport AFTER UPDATE OF processing_date ON public.processing_sessions FOR EACH ROW WHEN ((old.processing_date IS DISTINCT FROM new.processing_date)) EXECUTE FUNCTION public.trg_processing_sessions_transport();
+
+
+--
 -- Name: processing_sessions trg_processing_sessions_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER trg_processing_sessions_updated_at BEFORE UPDATE ON public.processing_sessions FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: purchase_order_lines trg_purchase_order_lines_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_purchase_order_lines_audit AFTER INSERT OR DELETE OR UPDATE ON public.purchase_order_lines FOR EACH ROW EXECUTE FUNCTION public.log_inventory_change();
+
+
+--
+-- Name: purchase_orders trg_purchase_orders_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_purchase_orders_audit AFTER INSERT OR DELETE OR UPDATE ON public.purchase_orders FOR EACH ROW EXECUTE FUNCTION public.log_inventory_change();
+
+
+--
+-- Name: purchase_orders trg_purchase_orders_guard_cancel; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_purchase_orders_guard_cancel BEFORE UPDATE ON public.purchase_orders FOR EACH ROW EXECUTE FUNCTION public.purchase_orders_guard_cancel();
 
 
 --
@@ -7393,6 +8018,14 @@ ALTER TABLE ONLY public.lots
 
 
 --
+-- Name: lots lots_purchase_order_line_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lots
+    ADD CONSTRAINT lots_purchase_order_line_id_fkey FOREIGN KEY (purchase_order_line_id) REFERENCES public.purchase_order_lines(id);
+
+
+--
 -- Name: lots lots_qa_reviewed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7414,6 +8047,14 @@ ALTER TABLE ONLY public.lots
 
 ALTER TABLE ONLY public.lots
     ADD CONSTRAINT lots_supplier_fkey FOREIGN KEY (supplier) REFERENCES public.suppliers(name) ON UPDATE CASCADE;
+
+
+--
+-- Name: order_email_templates order_email_templates_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.order_email_templates
+    ADD CONSTRAINT order_email_templates_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
 
 
 --
@@ -7574,6 +8215,54 @@ ALTER TABLE ONLY public.product_sheets
 
 ALTER TABLE ONLY public.product_sheets
     ADD CONSTRAINT product_sheets_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: purchase_order_lines purchase_order_lines_closed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.purchase_order_lines
+    ADD CONSTRAINT purchase_order_lines_closed_by_fkey FOREIGN KEY (closed_by) REFERENCES public.users(id);
+
+
+--
+-- Name: purchase_order_lines purchase_order_lines_ingredient_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.purchase_order_lines
+    ADD CONSTRAINT purchase_order_lines_ingredient_id_fkey FOREIGN KEY (ingredient_id) REFERENCES public.ingredients(id);
+
+
+--
+-- Name: purchase_order_lines purchase_order_lines_purchase_order_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.purchase_order_lines
+    ADD CONSTRAINT purchase_order_lines_purchase_order_id_fkey FOREIGN KEY (purchase_order_id) REFERENCES public.purchase_orders(id);
+
+
+--
+-- Name: purchase_orders purchase_orders_cancelled_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.purchase_orders
+    ADD CONSTRAINT purchase_orders_cancelled_by_fkey FOREIGN KEY (cancelled_by) REFERENCES public.users(id);
+
+
+--
+-- Name: purchase_orders purchase_orders_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.purchase_orders
+    ADD CONSTRAINT purchase_orders_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: purchase_orders purchase_orders_supplier_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.purchase_orders
+    ADD CONSTRAINT purchase_orders_supplier_fkey FOREIGN KEY (supplier) REFERENCES public.suppliers(name) ON UPDATE CASCADE;
 
 
 --
@@ -7790,6 +8479,14 @@ ALTER TABLE ONLY public.stock_movements
 
 ALTER TABLE ONLY public.tanks
     ADD CONSTRAINT tanks_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: tanks tanks_transport_article_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tanks
+    ADD CONSTRAINT tanks_transport_article_id_fkey FOREIGN KEY (transport_article_id) REFERENCES public.packaging_articles(id);
 
 
 --
@@ -9029,6 +9726,40 @@ CREATE POLICY lots_update ON public.lots FOR UPDATE USING (( SELECT public.can_e
 
 
 --
+-- Name: order_email_templates; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.order_email_templates ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: order_email_templates order_email_templates_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY order_email_templates_delete ON public.order_email_templates FOR DELETE TO authenticated USING (( SELECT public.can_delete('inventory'::text) AS can_delete));
+
+
+--
+-- Name: order_email_templates order_email_templates_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY order_email_templates_insert ON public.order_email_templates FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('inventory'::text) AS can_edit));
+
+
+--
+-- Name: order_email_templates order_email_templates_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY order_email_templates_select ON public.order_email_templates FOR SELECT TO authenticated USING (( SELECT public.can_view('inventory'::text) AS can_view));
+
+
+--
+-- Name: order_email_templates order_email_templates_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY order_email_templates_update ON public.order_email_templates FOR UPDATE TO authenticated USING (( SELECT public.can_edit('inventory'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('inventory'::text) AS can_edit));
+
+
+--
 -- Name: packaging_article_materials; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -9263,6 +9994,74 @@ CREATE POLICY product_sheets_select ON public.product_sheets FOR SELECT USING ((
 --
 
 CREATE POLICY product_sheets_update ON public.product_sheets FOR UPDATE USING (( SELECT public.can_edit('product_sheets'::text) AS can_edit));
+
+
+--
+-- Name: purchase_order_lines; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.purchase_order_lines ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: purchase_order_lines purchase_order_lines_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY purchase_order_lines_delete ON public.purchase_order_lines FOR DELETE TO authenticated USING (( SELECT public.can_delete('inventory'::text) AS can_delete));
+
+
+--
+-- Name: purchase_order_lines purchase_order_lines_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY purchase_order_lines_insert ON public.purchase_order_lines FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('inventory'::text) AS can_edit));
+
+
+--
+-- Name: purchase_order_lines purchase_order_lines_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY purchase_order_lines_select ON public.purchase_order_lines FOR SELECT TO authenticated USING (( SELECT public.can_view('inventory'::text) AS can_view));
+
+
+--
+-- Name: purchase_order_lines purchase_order_lines_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY purchase_order_lines_update ON public.purchase_order_lines FOR UPDATE TO authenticated USING (( SELECT public.can_edit('inventory'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('inventory'::text) AS can_edit));
+
+
+--
+-- Name: purchase_orders; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.purchase_orders ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: purchase_orders purchase_orders_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY purchase_orders_delete ON public.purchase_orders FOR DELETE TO authenticated USING (( SELECT public.can_delete('inventory'::text) AS can_delete));
+
+
+--
+-- Name: purchase_orders purchase_orders_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY purchase_orders_insert ON public.purchase_orders FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('inventory'::text) AS can_edit));
+
+
+--
+-- Name: purchase_orders purchase_orders_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY purchase_orders_select ON public.purchase_orders FOR SELECT TO authenticated USING (( SELECT public.can_view('inventory'::text) AS can_view));
+
+
+--
+-- Name: purchase_orders purchase_orders_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY purchase_orders_update ON public.purchase_orders FOR UPDATE TO authenticated USING (( SELECT public.can_edit('inventory'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('inventory'::text) AS can_edit));
 
 
 --
@@ -10024,6 +10823,15 @@ GRANT ALL ON FUNCTION public.can_view(p_module_key text) TO authenticated;
 
 
 --
+-- Name: FUNCTION check_ingredient_mdrank_codes(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.check_ingredient_mdrank_codes() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.check_ingredient_mdrank_codes() TO service_role;
+GRANT ALL ON FUNCTION public.check_ingredient_mdrank_codes() TO authenticated;
+
+
+--
 -- Name: FUNCTION coa_reset_qa_review(); Type: ACL; Schema: public; Owner: -
 --
 
@@ -10203,6 +11011,14 @@ GRANT ALL ON FUNCTION public.product_sheet_relevant_recipe_id(p_recipe_group_id 
 
 
 --
+-- Name: FUNCTION purchase_orders_guard_cancel(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.purchase_orders_guard_cancel() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.purchase_orders_guard_cancel() TO service_role;
+
+
+--
 -- Name: FUNCTION qa_review_lot(p_lot_id bigint, p_decision text, p_note text); Type: ACL; Schema: public; Owner: -
 --
 
@@ -10345,6 +11161,24 @@ GRANT ALL ON FUNCTION public.split_batch(p_batch_id bigint, p_transferred_at tim
 
 
 --
+-- Name: FUNCTION supplier_order_contact(p_supplier text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.supplier_order_contact(p_supplier text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.supplier_order_contact(p_supplier text) TO service_role;
+GRANT ALL ON FUNCTION public.supplier_order_contact(p_supplier text) TO authenticated;
+
+
+--
+-- Name: FUNCTION sync_transport_filling(p_batch_hbt_id bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) TO service_role;
+GRANT ALL ON FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) TO authenticated;
+
+
+--
 -- Name: FUNCTION tolerance_value(p_text text); Type: ACL; Schema: public; Owner: -
 --
 
@@ -10352,6 +11186,30 @@ REVOKE ALL ON FUNCTION public.tolerance_value(p_text text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.tolerance_value(p_text text) TO service_role;
 GRANT ALL ON FUNCTION public.tolerance_value(p_text text) TO authenticated;
 GRANT ALL ON FUNCTION public.tolerance_value(p_text text) TO claude_reader;
+
+
+--
+-- Name: FUNCTION trg_batch_hbts_transport(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.trg_batch_hbts_transport() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.trg_batch_hbts_transport() TO service_role;
+
+
+--
+-- Name: FUNCTION trg_hbt_readings_transport(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.trg_hbt_readings_transport() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.trg_hbt_readings_transport() TO service_role;
+
+
+--
+-- Name: FUNCTION trg_processing_sessions_transport(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.trg_processing_sessions_transport() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.trg_processing_sessions_transport() TO service_role;
 
 
 --
@@ -11133,6 +11991,15 @@ GRANT ALL ON SEQUENCE public.lots_id_seq TO service_role;
 
 
 --
+-- Name: TABLE order_email_templates; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.order_email_templates TO authenticated;
+GRANT ALL ON TABLE public.order_email_templates TO service_role;
+GRANT SELECT ON TABLE public.order_email_templates TO claude_reader;
+
+
+--
 -- Name: TABLE packaging_article_materials; Type: ACL; Schema: public; Owner: -
 --
 
@@ -11249,6 +12116,58 @@ GRANT SELECT ON TABLE public.product_sheet_status TO claude_reader;
 
 GRANT SELECT,USAGE ON SEQUENCE public.product_sheets_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.product_sheets_id_seq TO service_role;
+
+
+--
+-- Name: TABLE purchase_order_line_status; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.purchase_order_line_status TO authenticated;
+GRANT ALL ON TABLE public.purchase_order_line_status TO service_role;
+GRANT SELECT ON TABLE public.purchase_order_line_status TO claude_reader;
+
+
+--
+-- Name: TABLE purchase_order_lines; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.purchase_order_lines TO authenticated;
+GRANT ALL ON TABLE public.purchase_order_lines TO service_role;
+GRANT SELECT ON TABLE public.purchase_order_lines TO claude_reader;
+
+
+--
+-- Name: SEQUENCE purchase_order_lines_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.purchase_order_lines_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.purchase_order_lines_id_seq TO service_role;
+
+
+--
+-- Name: TABLE purchase_order_status; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.purchase_order_status TO authenticated;
+GRANT ALL ON TABLE public.purchase_order_status TO service_role;
+GRANT SELECT ON TABLE public.purchase_order_status TO claude_reader;
+
+
+--
+-- Name: TABLE purchase_orders; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.purchase_orders TO authenticated;
+GRANT ALL ON TABLE public.purchase_orders TO service_role;
+GRANT SELECT ON TABLE public.purchase_orders TO claude_reader;
+
+
+--
+-- Name: SEQUENCE purchase_orders_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.purchase_orders_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.purchase_orders_id_seq TO service_role;
 
 
 --
