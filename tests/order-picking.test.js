@@ -9,6 +9,14 @@ assert.strictEqual(p.reasonLabel('spoilage'), 'Spoilage');
 assert.strictEqual(p.needsSignOff({ source: 'order_picking', reason: 'normal' }), false);
 assert.strictEqual(p.needsSignOff({ source: 'order_picking', reason: 'correction' }), true);
 assert.strictEqual(p.needsSignOff({ source: 'manual', reason: 'normal' }), true);   // Book out material: always
+// fully returned additions drop off the accounting list
+const add = (id, q, extra) => Object.assign({ id, source: 'addition', batch_id: 1, batch_ingredient_id: 5, lot_id: 9, quantity: q }, extra);
+assert.deepStrictEqual([...p.returnedAdditionIds([add(1, 5000), add(2, -5000, { reason: 'correction' })])], [1, 2]);
+assert.deepStrictEqual([...p.returnedAdditionIds([add(1, 5000), add(2, -3000)])], []);                                   // partly returned
+assert.deepStrictEqual([...p.returnedAdditionIds([add(1, 5000, { booked_in_accounting: true }), add(2, -5000)])], []);   // already signed off
+assert.deepStrictEqual([...p.returnedAdditionIds([add(1, 5000, { dosing_check_id: 3 }), add(2, -5000, { dosing_check_id: 4 })])], []); // other tick
+assert.deepStrictEqual([...p.returnedAdditionIds([add(1, 5000), Object.assign(add(2, -5000), { source: 'manual' })])], []); // only additions
+assert.deepStrictEqual([...p.returnedAdditionIds([add(1, 2), add(2, -2), add(3, 2)])], []);                              // booked again after the return
 assert.strictEqual(p.pickReason(false), 'normal');
 assert.strictEqual(p.pickReason(true), 'correction');
 

@@ -567,6 +567,7 @@
       const { data, error } = await supabaseClient
         .from('stock_movements')
         .select(`id, aangemaakt_op:created_at, notitie:note, hoeveelheid:quantity, reason, source,
+          batch_id, lot_id, batch_ingredient_id, dosing_check_id, log_entry_tag_id, booked_in_accounting,
           ingevoerde_hoeveelheid:entered_quantity, ingevoerde_eenheid:entered_unit, geboekt_in_boekhouding:booked_in_accounting, geboekt_op:booked_at,
           batches(batchnummer:batch_number, naam:name), grondstof_lots:lots(lotcode:lot_code, eenheid:unit, ingredients(id, naam:name)),
           users!stock_movements_created_by_fkey(name),
@@ -579,7 +580,9 @@
         return;
       }
       // Normal additions from order picking need no sign-off (Jaap, 14-12): not listed here.
-      vrBoekMutaties = (data || []).filter(needsSignOff);
+      // Neither are additions that were fully returned before sign-off (booking + return = 0).
+      const returned = returnedAdditionIds(data || []);
+      vrBoekMutaties = (data || []).filter((m) => needsSignOff(m) && !returned.has(m.id));
       if (!vrBoekMaand && vrBoekMutaties.length > 0) vrBoekMaand = vrMaandSleutel(vrBoekMutaties[0].aangemaakt_op);
       renderMaandTabs();
       vrBoekOpen = new Set();
