@@ -63,7 +63,8 @@ filling-report.js          Filling report tab: book in / out per session (BOM ex
 lot-coa.js                 CoA of a book-in: upload (replaces the old one) / open; shared by Book in material and Intake control (has a test)
 qa-intake.js               QA intake control: rows, states, search, sort, ISO-week groups (has a test)
 purchase-orders.js         Ordering materials: order number suggestion (yymmdd + initials + nn), order email NL/EN + mailto link, status labels, filter / sort of Ordered materials (has a test)
-filling-overview.js        Filling overview: one row per filling session from the articles booked in, package-size columns (variants grouped), checks, ISO weeks, totals (has a test)
+filling-overview.js        Filling overview: one row per filling session from the articles booked in, package-size columns (variants grouped), product (session, else recipe default), client, best before, checks, ISO weeks, totals (has a test)
+products.js                Products on the filling session: EAN check digit, best-before months per package, recipe default product, client and best before following product / package / date (has a test)
 recipe-losses.js           Recipe analytics › Losses: loss per closed batch from view batch_volume_balance, data checks, pooled loss per recipe, groupByRecipe() (has a test)
 brewhouse-efficiency.js    Recipe analytics › Brewhouse efficiency: wort extract vs malt potential per brew, brewhouse sugar taken out, steps Filtration / Boil / Whirlpool, data checks (has a test)
 batch-report-shell.js      shared frame of the batch tabs: header, tabs, autosave, confirm dialog, undo toast
@@ -246,7 +247,8 @@ Agreed table and column names per table: `supabase/rename-map.json`.
 | `verbruiksprognose.html` | brewing_planning (via menu) | ingredients, brew_planning, recipe_ingredients (via `voorraad-forecast.js`) |
 | `batchcreation.html` | batches; delete: batch_deletion | batches, recipes, recipe_fermentation (+ batch report via `batchrapport-vullen.js`); delete via `batch-delete.js` |
 | `all-batches.html` | batches; delete: batch_deletion | batches, recipes, batch_stages (view); delete a whole batch via `batch-delete.js` (+ storage bucket `batch-documents`) |
-| `filling-overview.html` | batches (view) | filling_sessions, filling_session_articles, batches, recipes, breweries, packaging_articles, users, batch_hbts, tanks; read-only, per ISO week; Excel export (via `filling-overview.js`) |
+| `filling-overview.html` | batches (view) | filling_sessions, filling_session_articles, batches, recipes, breweries, packaging_articles, users, batch_hbts, tanks, products, recipe_default_products; read-only, per ISO week; Excel export (via `filling-overview.js`) |
+| `products.html` | products | products, product_articles (EAN per packaging article), recipe_default_products (default product per recipe group); breweries, packaging_articles, recipes read (via `products.js`) |
 | `active-batches.html` | batches | batches, recipes, tanks, batch_stages (view) |
 | `batch-filling-report.html` | batches | batches, filling_sessions, filling_session_articles, filling_session_materials, packaging_articles/_materials/_article_materials, batch_hbts, hbt_readings, batch_transfers, batch_brews, tanks, incoming batch_transfers, `split_batch()` (Split / transfer popup), recipes, recipe_ingredients / batch_ingredients of the receiving batch (documents: Documentation tab) |
 | `batch-documentation.html` | batches | batch_documents + storage bucket `batch-documents` (Production order, Filling order, Filling report: one file each; Other: any number). All three uploaded = batch Closed (view `batch_stages`) |

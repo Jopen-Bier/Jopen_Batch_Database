@@ -81,7 +81,7 @@
         <select class="br-select" id="fo-from" aria-label="From week"></select>
         <select class="br-select" id="fo-to" aria-label="To week"></select>
         <select class="br-select" id="fo-client" aria-label="Client"></select>
-        <input class="br-search" type="search" id="fo-search" placeholder="Search beer or batch" aria-label="Search beer or batch">
+        <input class="br-search" type="search" id="fo-search" placeholder="Search beer, recipe or batch" aria-label="Search beer, recipe or batch">
         <div class="br-seg" id="fo-format" role="group" aria-label="Package">
           <button type="button" class="on" data-format="">All</button>
           <button type="button" data-format="bottle">Bottle</button>
@@ -115,7 +115,8 @@
         <div class="br-message" id="fo-empty" style="display:none;">No fillings match these filters.</div>
         <div class="br-note" style="padding-top:8px;">
           Volume = the articles booked in on the filling report. Variants of one size (KeyKeg, GdV keg, printed can, blanco) share a column and are named in the note.
-          Client = brewery of the recipe. Reported by = who booked the articles in. Checks = the checks on the Filling tab.
+          Beer = the product of the filling session (Filling tab), else the recipe's default product (Products page), else the recipe name (flagged).
+          Client = the session's client, else the product's. Reported by = set on the filling report, else who booked the articles in. Checks = the checks on the Filling tab.
         </div>
       </div>
     </div>
@@ -141,6 +142,7 @@
       batch: (r) => r.batchNumber,
       beer: (r) => r.beer.toLowerCase(),
       client: (r) => (r.client || '').toLowerCase(),
+      bestBefore: (r) => r.bestBefore || '',
       hl: (r) => r.hl,
       checks: (r) => r.missingChecks.length,
       reported: (r) => (r.reportedBy || '').toLowerCase(),
@@ -159,23 +161,26 @@
     async function loadRows() {
       const q = (table, cols) => fetchAllRows(supabaseClient.from(table).select(cols).order('id'));
       const res = await Promise.all([
-        q('filling_sessions', 'id, batch_id, filling_date, batch_hbt_id, package_format, is_first_package_checked, is_fill_tube_checked_first, is_fill_tube_checked_end, are_burst_bottles_controlled'),
+        q('filling_sessions', 'id, batch_id, filling_date, batch_hbt_id, package_format, is_first_package_checked, is_fill_tube_checked_first, is_fill_tube_checked_end, are_burst_bottles_controlled, product_id, brewery_id, best_before_date, reported_by, comment'),
         q('filling_session_articles', 'id, filling_session_id, article_id, quantity, comment, created_by'),
         q('batches', 'id, batch_number, name, recipe_id, mdrank_processed_at'),
-        q('recipes', 'id, name, brewery_id'),
+        q('recipes', 'id, name, brewery_id, recipe_group_id'),
         q('breweries', 'id, name'),
         q('packaging_articles', 'id, code, name, package_format, liters_per_unit'),
         q('users', 'id, name, initials'),
         q('batch_hbts', 'id, tank_id'),
         q('tanks', 'id, code, number'),
+        q('products', 'id, name, brewery_id'),
+        supabaseClient.from('recipe_default_products').select('recipe_group_id, product_id').order('recipe_group_id'),   // one row per recipe group: well below the 1000-row page
       ]);
       const failed = res.find((r) => r.error);
       if (failed) throw failed.error;
-      const [sessions, lines, batches, recipes, breweries, articles, users, hbts, tanks] = res.map((r) => r.data);
+      const [sessions, lines, batches, recipes, breweries, articles, users, hbts, tanks, products, defaults] = res.map((r) => r.data);
       const byId = (list) => new Map(list.map((x) => [x.id, x]));
       return buildSessionRows(sessions.filter((s) => s.filling_date), lines, {
         articles: byId(articles), batches: byId(batches), recipes: byId(recipes), breweries: byId(breweries),
         users: byId(users), hbts: byId(hbts), tanks: byId(tanks),
+        products: byId(products), productDefaults: new Map(defaults.map((d) => [d.recipe_group_id, d.product_id])),
       });
     }
 
@@ -188,7 +193,7 @@
       return rangeRows().filter((r) => (ignoreWeek || !view.week || r.week === view.week)
         && (!view.client || (r.client || '—') === view.client)
         && (!view.format || r.litresByFormat[view.format] > 0 || (!r.hl && r.format === view.format))
-        && (!q || r.beer.toLowerCase().includes(q) || r.batchNumber.includes(q))
+        && (!q || r.beer.toLowerCase().includes(q) || (r.recipeName || '').toLowerCase().includes(q) || r.batchNumber.includes(q))
         && (!view.attention || r.warnings.length > 0));
     }
 
@@ -273,11 +278,11 @@
         const on = view.sort === key;
         return `<th class="${left ? 'l' : ''}"><button type="button" class="${on ? 'on' : ''}" data-sort="${key}">${label}<span aria-hidden="true">${on ? (view.dir > 0 ? ' ▲' : ' ▼') : ''}</span></button></th>`;
       };
-      let html = `<thead><tr><th class="grp" colspan="5"></th>${groups.map((g) => `<th class="grp" colspan="${g.n}">${g.label}</th>`).join('')}<th class="grp" colspan="5"></th></tr><tr>`
-        + th('date', 'Date', true) + th('batch', 'Batch', true) + th('beer', 'Beer', true) + th('client', 'Client', true) + '<th class="l"><button type="button" disabled>HBT</button></th>'
+      let html = `<thead><tr><th class="grp" colspan="6"></th>${groups.map((g) => `<th class="grp" colspan="${g.n}">${g.label}</th>`).join('')}<th class="grp" colspan="5"></th></tr><tr>`
+        + th('date', 'Date', true) + th('batch', 'Batch', true) + th('beer', 'Beer', true) + th('client', 'Client', true) + th('bestBefore', 'Best before', true) + '<th class="l"><button type="button" disabled>HBT</button></th>'
         + cols.map((c) => th(c.key, c.label)).join('')
         + th('hl', 'Total HL') + th('checks', 'Checks') + '<th><button type="button" disabled>MD01</button></th>' + th('reported', 'Reported by', true) + '<th class="l"><button type="button" disabled>Note</button></th></tr></thead><tbody>';
-      const ncols = 5 + cols.length + 5;
+      const ncols = 6 + cols.length + 5;
       const list = sortedRows(rows);
       const grouped = view.sort === 'date';
       let lastWeek = null;
@@ -286,7 +291,7 @@
           lastWeek = r.weekKey;
           const wk = rows.filter((x) => x.weekKey === r.weekKey);
           const whl = wk.reduce((s, x) => s + x.hl, 0);
-          html += `<tr class="week"><td class="l" colspan="${5 + cols.length}">Week ${r.week} · ${wk.length} filling${wk.length === 1 ? '' : 's'} · ${new Set(wk.map((x) => x.date)).size} day${new Set(wk.map((x) => x.date)).size === 1 ? '' : 's'}</td><td>${hlText(whl)}</td><td colspan="4"></td></tr>`;
+          html += `<tr class="week"><td class="l" colspan="${6 + cols.length}">Week ${r.week} · ${wk.length} filling${wk.length === 1 ? '' : 's'} · ${new Set(wk.map((x) => x.date)).size} day${new Set(wk.map((x) => x.date)).size === 1 ? '' : 's'}</td><td>${hlText(whl)}</td><td colspan="4"></td></tr>`;
         }
         const warn = r.warnings.length ? `<span class="fo-warn fo-tip" tabindex="0" data-tip="${escapeHtml(r.warnings.join('\n'))}" aria-label="${escapeHtml(r.warnings.join('; '))}">⚠</span>` : '';
         const checks = r.checksDone
@@ -295,8 +300,9 @@
         html += `<tr class="${r.warnings.length ? 'warn' : ''}">`
           + `<td class="l">${warn}${escapeHtml(dayText(r.date))}</td>`
           + `<td class="l batch"><a href="batch-filling-report.html?id=${encodeURIComponent(r.batchId)}" target="_blank" rel="noopener">${escapeHtml(r.batchNumber)}</a></td>`
-          + `<td class="l beer">${escapeHtml(r.beer)}</td>`
+          + `<td class="l beer"${r.recipeName && r.recipeName !== r.beer ? ` title="${escapeHtml('Recipe: ' + r.recipeName + (r.productFrom === 'default' ? ' · default product of the recipe' : ''))}"` : ''}>${escapeHtml(r.beer)}</td>`
           + `<td class="l">${escapeHtml(r.client || '—')}</td>`
+          + `<td class="l">${r.bestBefore ? escapeHtml(r.bestBefore.split('-').reverse().join('-')) : '—'}</td>`
           + `<td class="l">${r.tank != null ? escapeHtml(String(r.tank)) : '—'}</td>`
           + cols.map((c) => {
             const u = r.units[c.key];
@@ -359,16 +365,17 @@
         ref: 'A1',
         headerRow: true,
         style: { theme: 'TableStyleLight15', showRowStripes: true },
-        columns: [{ name: 'Date' }, { name: 'Week' }, { name: 'Batch' }, { name: 'HBT' }, { name: 'Beer' }, { name: 'Client' }]
+        columns: [{ name: 'Date' }, { name: 'Week' }, { name: 'Batch' }, { name: 'HBT' }, { name: 'Beer' }, { name: 'Client' }, { name: 'Best before' }, { name: 'Recipe' }]
           .concat(cols.map((c) => ({ name: `${formatLabel(c.format)} ${c.label}` })))
           .concat([{ name: 'Total HL' }, { name: 'Checks open' }, { name: 'MD01' }, { name: 'Reported by' }, { name: 'Note' }, { name: 'Attention' }]),
-        rows: rows.map((r) => [toDate(r.date), r.week, r.batchNumber, r.tank ?? '', r.beer, r.client || '']
+        rows: rows.map((r) => [toDate(r.date), r.week, r.batchNumber, r.tank ?? '', r.beer, r.client || '', r.bestBefore ? toDate(r.bestBefore) : null, r.recipeName || '']
           .concat(cols.map((c) => r.units[c.key] || null))
           .concat([Math.round(r.hl * 10000) / 10000, r.missingChecks.join(', '), r.mdrankDone ? 'yes' : '', r.reportedByName || '', r.note, r.warnings.join(', ')])),
       });
       sheet.getColumn(1).numFmt = 'dd-mm-yyyy';
-      sheet.getColumn(7 + cols.length).numFmt = '0.00';
-      [12, 7, 9, 6, 32, 16].concat(cols.map(() => 9)).concat([10, 30, 7, 18, 40, 30]).forEach((w, i) => { sheet.getColumn(i + 1).width = w; });
+      sheet.getColumn(7).numFmt = 'dd-mm-yyyy';
+      sheet.getColumn(9 + cols.length).numFmt = '0.00';
+      [12, 7, 9, 6, 32, 16, 12, 28].concat(cols.map(() => 9)).concat([10, 30, 7, 18, 40, 30]).forEach((w, i) => { sheet.getColumn(i + 1).width = w; });
 
       const perWeek = workbook.addWorksheet('Per week');
       const s = summarise(rows);

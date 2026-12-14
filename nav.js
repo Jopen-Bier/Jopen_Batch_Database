@@ -42,6 +42,7 @@ const JOPEN_MODULE_GROEPEN = [
   { naam: 'Planning', items: [
       { naam: 'Brewing planning', href: 'brouwplanning.html', moduleKey: 'brewing_planning' },
       { naam: 'Filling overview', href: 'filling-overview.html', moduleKey: 'batches' },
+      { naam: 'Products & EAN', href: 'products.html', moduleKey: 'products' },
   ]},
   { naam: 'Databases', items: [
       { naam: 'Recipes', href: 'receptoverzicht.html', moduleKey: 'recipes' },
