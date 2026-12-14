@@ -40,7 +40,6 @@
   <script src="processing.js?v=20261212a"></script>
   <script src="filling.js"></script>
   <script src="pallet-labels.js"></script>
-  <script src="products.js"></script>
   <script src="batch-report-shell.js"></script>
   <script src="batch-report-cards.js"></script>
   <script>
@@ -64,7 +63,6 @@
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
       sessions: [], measurements: [], hbts: [], readings: [], processingSessions: [], tanks: [], users: [], initialsOf: () => '',
       packaging: {}, ferm: {},
-      products: new Map(), productDefaults: [], breweries: [],
     };
     const fmt = (v, digits) => (v === null || v === undefined || v === '' ? '—'
       : Number(v).toLocaleString('en-GB', { maximumFractionDigits: digits ?? 2 }));
@@ -91,7 +89,7 @@
       const recipeId = page.ctx.batch.recipe_id;
       const byBatch = (table) => supabaseClient.from(table).select('*').eq('batch_id', batchId);
       const one = (table) => supabaseClient.from(table).select('*').eq('recipe_id', recipeId).maybeSingle();
-      const [sessions, measurements, hbts, readings, processingSessions, tanks, users, packaging, ferm, specs, products, productDefaults, breweries] = await Promise.all([
+      const [sessions, measurements, hbts, readings, processingSessions, tanks, users, packaging, ferm, specs] = await Promise.all([
         byBatch('filling_sessions').order('session_number'),
         byBatch('filling_measurements').order('measured_time', { nullsFirst: false }).order('id'),
         byBatch('batch_hbts').order('sort_order').order('id'),
@@ -101,17 +99,12 @@
         loadUserInitials(),
         one('recipe_packaging'), one('recipe_fermentation'),
         one('recipe_specs'),   // CO2 specs bottle / can / keg (Recipe › Specifications)
-        // products (planning, Products page): product, client and best before per session
-        fetchAllRows(supabaseClient.from('products').select('id, name, brewery_id, is_active, best_before_bottle_months, best_before_can_months, best_before_keg_months').order('name').order('id')),
-        supabaseClient.from('recipe_default_products').select('recipe_group_id, product_id'),
-        supabaseClient.from('breweries').select('id, name, is_active').order('sort_order').order('name'),
       ]);
-      for (const res of [sessions, measurements, hbts, readings, processingSessions, tanks, products, productDefaults, breweries]) if (res.error) throw res.error;
+      for (const res of [sessions, measurements, hbts, readings, processingSessions, tanks]) if (res.error) throw res.error;
       Object.assign(page, {
         sessions: sessions.data, measurements: measurements.data, hbts: hbts.data, readings: readings.data, processingSessions: processingSessions.data, tanks: tanks.data,
         users: users.users.filter((u) => u.is_active), initialsOf: users.initialsOf,
         packaging: packaging.data || {}, ferm: ferm.data || {}, specs: specs.data || {},
-        products: new Map(products.data.map((x) => [x.id, x])), productDefaults: productDefaults.data, breweries: breweries.data,
       });
     }
 
@@ -127,37 +120,24 @@
       const tankNumber = (h) => { const t = page.tanks.find((x) => x.id === h.tank_id); return t ? t.number : null; };
       // the HBT of the latest filling session is the likely one
       const last = page.sessions.slice().sort((x, y) => y.session_number - x.session_number).find((s) => s.batch_hbt_id);
-      const state = { hbtId: last ? last.batch_hbt_id : page.hbts[0].id, format: null, perPallet: '2', pallets: '1', date: (last && last.filling_date) || iso, tht: '', years: null, name: '' };
+      const state = { hbtId: last ? last.batch_hbt_id : page.hbts[0].id, format: null, perPallet: '2', pallets: '1', date: (last && last.filling_date) || iso, tht: '', years: null };
       const hbt = () => hbtById(state.hbtId);
-      // the latest filling session of the HBT gives product, date and best before
-      const sessionOf = (h) => page.sessions.filter((x) => x.batch_hbt_id === h.id).sort((x, y) => y.session_number - x.session_number)[0] || null;
-      const product = () => sessionProduct(sessionOf(hbt()), page.ctx.recipe, page.productDefaults, page.products);
-      const beerName = () => (product() ? product().name : b.name || page.ctx.recipe.name || '');
       // package of the HBT: its filling session, else its intended format (tank beer → keg)
       const formatOf = (h) => {
-        const s = page.sessions.filter((x) => x.batch_hbt_id === h.id && x.package_format).sort((x, y) => y.session_number - x.session_number)[0];
+        const s = page.sessions.find((x) => x.batch_hbt_id === h.id && x.package_format);
         const f = (s && s.package_format) || (h.intended_formats || [])[0];
         return f === 'bottle' || f === 'can' ? f : 'keg';
       };
-      // best before differs per package type: the product's months (Products page),
-      // else the recipe's (Recipe › Packaging, until those are removed)
-      const recipeMonths = () => page.packaging[{ keg: 'best_before_keg_months', bottle: 'best_before_bottle_months', can: 'best_before_can_months' }[state.format]];
-      const months = () => bestBeforeMonths(product(), state.format) || recipeMonths();
-      const monthsSource = () => (bestBeforeMonths(product(), state.format) ? `product ${product().name}` : 'recipe');
-      // THT = the session's best before (Filling session) when package and date match,
-      // else filling date + months, otherwise chosen here (THT_YEAR_OPTIONS or a date)
-      const thtFromRecipe = () => {
-        const s = sessionOf(hbt());
-        const sameFormat = s && (s.package_format === state.format || (s.package_format === 'tank' && state.format === 'keg'));
-        if (sameFormat && s.best_before_date && s.filling_date === state.date) return s.best_before_date;
-        return thtDate(state.date, months());
-      };
+      // best before differs per package type (Recipe › Packaging, months)
+      const months = () => page.packaging[{ keg: 'best_before_keg_months', bottle: 'best_before_bottle_months', can: 'best_before_can_months' }[state.format]];
+      // THT = filling date + the recipe's THT months (Recipe › Packaging) when filled in,
+      // otherwise chosen here (THT_YEAR_OPTIONS or a date)
+      const thtFromRecipe = () => thtDate(state.date, months());
       const setFormat = (f) => {
         state.format = f;
         state.tht = thtFromRecipe() || (state.years ? thtDate(state.date, state.years * 12) : '');
       };
       setFormat(formatOf(hbt()));
-      state.name = beerName();
       const overlay = document.createElement('div');
       overlay.className = 'br-dialog-overlay';
       overlay.id = 'fi-pallet-dialog';
@@ -165,7 +145,6 @@
         const seq = palletLabelSequence(Number(state.perPallet), Number(state.pallets));
         overlay.innerHTML = `<div class="br-dialog" role="dialog" aria-modal="true" aria-labelledby="fi-pallet-title" style="max-width:440px;">
           <div class="br-dialog-title" id="fi-pallet-title">Print pallet label</div>
-          <div class="br-field"><label class="br-label" for="fi-pl-name">Beer name <span class="br-note">· ${product() ? 'product of the filling session' : 'no product chosen: batch name'}</span></label><input class="br-input" id="fi-pl-name" value="${escapeHtml(state.name)}"></div>
           <div class="br-field"><label class="br-label" for="fi-pl-hbt">HBT</label><select class="br-input" id="fi-pl-hbt">
             ${page.hbts.map((h) => `<option value="${h.id}"${h.id === state.hbtId ? ' selected' : ''}>${escapeHtml(hbtName(h))}</option>`).join('')}</select></div>
           <div class="br-field"><span class="br-label">Package</span><div class="br-seg" role="group">
@@ -182,7 +161,7 @@
           <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
             <span class="br-note">Filling date</span>
             ${THT_YEAR_OPTIONS.map((y) => `<button type="button" class="br-ghost" data-pl-years="${y}">+${String(y).replace('.', ',')} ${y === 1 ? 'year' : 'years'}</button>`).join('')}
-            <span class="br-note">${months() ? `· ${escapeHtml(monthsSource())} (${state.format}): ${fmt(months())} months` : `· no ${state.format} best before on the product yet (Products page)`}</span>
+            <span class="br-note">${months() ? `· recipe (${state.format}): ${fmt(months())} months` : `· no ${state.format} THT in the recipe yet (Recipe › Packaging)`}</span>
           </div>
           ${state.tht ? '' : '<div class="br-note" style="color:var(--br-alert);">No best before date: the labels print without it.</div>'}
           <div class="br-note">${seq.length ? `${seq.length} ${seq.length === 1 ? 'sheet' : 'sheets'}, pallets 1–${state.pallets}, ${state.perPallet} of each · batch code <b>${escapeHtml(palletBatchCode(b.batch_number, tankNumber(hbt())))}</b>` : 'Fill in whole numbers for labels per pallet and pallets.'}</div>
@@ -203,7 +182,7 @@
           const win = window.open('', '_blank');
           if (!win) { showMessage('The browser blocked the print window: allow pop-ups for this site.', true); return; }
           win.document.write(palletLabelsHtml({
-            format: state.format, beerName: state.name, code: palletBatchCode(b.batch_number, tankNumber(hbt())),
+            format: state.format, beerName: b.name || page.ctx.recipe.name || '', code: palletBatchCode(b.batch_number, tankNumber(hbt())),
             tht: state.tht,
             sequence: palletLabelSequence(Number(state.perPallet), Number(state.pallets)),
           }));
@@ -213,8 +192,7 @@
       });
       overlay.addEventListener('change', (e) => {
         const id = e.target.id;
-        if (id === 'fi-pl-hbt') { state.hbtId = Number(e.target.value); setFormat(formatOf(hbt())); state.name = beerName(); }
-        if (id === 'fi-pl-name') state.name = e.target.value;
+        if (id === 'fi-pl-hbt') { state.hbtId = Number(e.target.value); setFormat(formatOf(hbt())); }
         if (id === 'fi-pl-date') { state.date = e.target.value; state.tht = thtFromRecipe() || (state.years ? thtDate(state.date, state.years * 12) : state.tht); }
         if (id === 'fi-pl-tht') { state.tht = e.target.value; state.years = null; }
         if (id === 'fi-pl-per') state.perPallet = e.target.value.trim();
@@ -237,16 +215,10 @@
       const openHbt = page.hbts.find((h) => !onTransportTank(h) && hbtFillStatus(h, page.sessions) !== 'finished');
       const lastHbt = last && hbtById(last.batch_hbt_id);
       const hbt = lastHbt && !onTransportTank(lastHbt) && hbtFillStatus(lastHbt, page.sessions) !== 'finished' ? lastHbt : openHbt;
-      const fillingDate = toDateTimeLocal(new Date()).slice(0, 10);
-      const format = hbt && hbt.intended_formats.length === 1 ? hbt.intended_formats[0] : null;
-      // product: the one of the previous session, else the recipe's default (Products page)
-      const product = last && last.product_id
-        ? { product_id: last.product_id, brewery_id: last.brewery_id, best_before_date: bestBeforeFor(page.products.get(last.product_id), format, fillingDate) }
-        : newSessionProductValues(page.ctx.recipe, page.productDefaults, page.products, format, fillingDate);
       const session = await insertRow('filling_sessions', {
         batch_id: page.ctx.batch.id, session_number: last ? last.session_number + 1 : 1,
-        filling_date: fillingDate, batch_hbt_id: hbt ? hbt.id : null,
-        package_format: format, ...product,
+        filling_date: toDateTimeLocal(new Date()).slice(0, 10), batch_hbt_id: hbt ? hbt.id : null,
+        package_format: hbt && hbt.intended_formats.length === 1 ? hbt.intended_formats[0] : null,
       }, page.sessions);
       if (session) renderSoon(`[data-session="${session.id}"][data-field="volume_hl"]`);
     }
@@ -298,41 +270,6 @@
         await insertRow('filling_measurements', values, page.measurements);
         renderSoon();
       });
-    }
-
-    // ------------------------------------------------------------ product, client, best before
-    // Client and best before follow product, package and date unless changed by hand (products.js).
-    const saveSession = (s, patch) => saveRow('filling_sessions', s, followProductPatch(s, patch, page.products));
-    const defaultProduct = () => page.products.get(defaultProductId(page.ctx.recipe, page.productDefaults)) || null;
-
-    function productOptions(selected) {
-      const def = defaultProduct();
-      const list = [...page.products.values()].filter((p) => p.is_active || p.id === selected);
-      return '<option value="">Choose product</option>' + list.map((p) => `<option value="${p.id}"${p.id === selected ? ' selected' : ''}>${escapeHtml(p.name)}${def && def.id === p.id ? ' (default)' : ''}${p.is_active ? '' : ' (archived)'}</option>`).join('');
-    }
-
-    function breweryOptions(selected) {
-      const list = page.breweries.filter((b) => b.is_active !== false || b.id === selected);
-      return '<option value="">Choose client</option>' + list.map((b) => `<option value="${b.id}"${b.id === selected ? ' selected' : ''}>${escapeHtml(b.name)}</option>`).join('');
-    }
-
-    // Note under best before: how it was worked out, or why it can't be.
-    function bestBeforeNote(s) {
-      const product = s.product_id ? page.products.get(s.product_id) : null;
-      if (!product) return 'choose the product';
-      if (!s.package_format) return 'choose the package';
-      const months = bestBeforeMonths(product, s.package_format);
-      if (!months) return `no ${s.package_format === 'tank' ? 'keg' : s.package_format} best before on the product`;
-      const calc = bestBeforeFor(product, s.package_format, s.filling_date);
-      return s.best_before_date && s.best_before_date !== calc ? `changed by hand · product: +${fmt(months)} months` : `+${fmt(months)} months`;
-    }
-
-    function productFields(s, field) {
-      const def = defaultProduct();
-      const noProduct = !s.product_id && def ? ` <span class="br-note">· default ${escapeHtml(def.name)}</span>` : '';
-      return field(`fi-product-${s.id}`, `Product${noProduct}`, `<select class="br-input" id="fi-product-${s.id}" data-session="${s.id}" data-field="product_id"${dis()}>${productOptions(s.product_id)}</select>`)
-        + field(`fi-client-${s.id}`, 'Client', `<select class="br-input" id="fi-client-${s.id}" data-session="${s.id}" data-field="brewery_id"${dis()}>${breweryOptions(s.brewery_id)}</select>`)
-        + field(`fi-bb-${s.id}`, `Best before <span class="br-note">· ${escapeHtml(bestBeforeNote(s))}</span>`, `<input class="br-input" id="fi-bb-${s.id}" type="date" data-session="${s.id}" data-field="best_before_date" value="${val(s.best_before_date)}"${dis()}>`);
     }
 
     // ------------------------------------------------------------ rendering
@@ -449,7 +386,6 @@
               ${page.hbts.filter((h) => h.id === s.batch_hbt_id || !onTransportTank(h)).map((h) => `<option value="${h.id}"${h.id === s.batch_hbt_id ? ' selected' : ''}>${escapeHtml(hbtName(h))} · ${fmt(hbtEndHl(h), 1)} hl</option>`).join('')}</select>`)}
             ${field(`fi-pkg-${s.id}`, 'Package', `<select class="br-input" id="fi-pkg-${s.id}" data-session="${s.id}" data-field="package_format"${dis()}><option value="">Choose</option>
               ${hbtFormatChoices(PACKAGE_FORMATS, [s.package_format]).map(({ code: c }) => `<option value="${c}"${c === s.package_format ? ' selected' : ''}>${formatLabel(c)}${planned.includes(c) ? ' (planned)' : ''}</option>`).join('')}</select>`)}
-            ${productFields(s, field)}
             ${field(`fi-vol-${s.id}`, 'Volume (hl)', `<input class="br-input" id="fi-vol-${s.id}" inputmode="decimal" data-session="${s.id}" data-field="volume_hl" value="${val(s.volume_hl)}"${dis()}>`)}
             ${field(`fi-start-${s.id}`, 'Start filling', `<input class="br-input" id="fi-start-${s.id}" ${TIME_INPUT_ATTRS} data-session="${s.id}" data-field="start_time" value="${val((s.start_time || '').slice(0, 5))}"${dis()}>`)}
             ${field(`fi-end-${s.id}`, 'End filling', `<input class="br-input" id="fi-end-${s.id}" ${TIME_INPUT_ATTRS} data-session="${s.id}" data-field="end_time" value="${val((s.end_time || '').slice(0, 5))}"${dis()}>`)}
@@ -511,16 +447,15 @@
             const patch = { batch_hbt_id: el.value ? Number(el.value) : null };
             if (!hbt) patch.is_hbt_finished = false;
             if (hbt && hbt.intended_formats.length === 1 && !s.package_format) patch.package_format = hbt.intended_formats[0];
-            return saveSession(s, patch);
+            return saveRow('filling_sessions', s, patch);
           }
-          if (f === 'product_id' || f === 'brewery_id') return saveSession(s, { [f]: el.value ? Number(el.value) : null });
           if (f === 'volume_hl') {
             const v = parseNumberInput(el.value);
             if (v === undefined) { el.classList.add('bad'); el.title = 'Not a number'; return; }
             el.classList.remove('bad');
             return saveRow('filling_sessions', s, { volume_hl: v });
           }
-          return saveSession(s, { [f]: el.value || null });
+          return saveRow('filling_sessions', s, { [f]: el.value || null });
         }
         if (el.dataset.measurement) {
           const m = page.measurements.find((x) => x.id === Number(el.dataset.measurement));

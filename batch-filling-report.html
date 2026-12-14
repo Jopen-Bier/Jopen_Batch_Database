@@ -51,7 +51,7 @@
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
       sessions: [], incoming: [], processingSessions: [], initialsOf: () => '', hbts: [], readings: [], transfers: [], brews: [], tanks: [],
       articles: new Map(), materials: new Map(), bom: new Map(), sessionArticles: [], sessionMaterials: [],
-      summaryOpen: false, users: [], productNames: new Map(), breweryNames: new Map(),
+      summaryOpen: false,
     };
     const fmt = (v, digits) => (v === null || v === undefined || v === '' ? '—'
       : Number(v).toLocaleString('en-GB', { maximumFractionDigits: digits ?? 0 }));
@@ -78,7 +78,7 @@
       const byBatch = (table) => supabaseClient.from(table).select('*').eq('batch_id', batchId);
       // Everything at once: nothing here needs the batch row first.
       const [ctx, sessions, hbts, readings, processingSessions, transfers, brews, tanks, articles, materials, bom, sessionArticles, sessionMaterials,
-        incoming, users, products, breweries] = await Promise.all([
+        incoming, users] = await Promise.all([
         loadBatchContext(batchId),
         byBatch('filling_sessions').order('session_number'),
         byBatch('batch_hbts').order('sort_order').order('id'),
@@ -94,10 +94,8 @@
         byBatch('filling_session_materials').order('id'),
         supabaseClient.from('batch_transfers').select(INCOMING_SELECT).eq('to_batch_id', batchId).order('transferred_at').order('id'),
         loadUserInitials(),
-        fetchAllRows(supabaseClient.from('products').select('id, name').order('id')),
-        supabaseClient.from('breweries').select('id, name'),
       ]);
-      for (const res of [sessions, hbts, readings, processingSessions, transfers, brews, tanks, articles, materials, bom, sessionArticles, sessionMaterials, incoming, products, breweries]) if (res.error) throw res.error;
+      for (const res of [sessions, hbts, readings, processingSessions, transfers, brews, tanks, articles, materials, bom, sessionArticles, sessionMaterials, incoming]) if (res.error) throw res.error;
       page.ctx = ctx;
       Object.assign(page, {
         sessions: sessions.data, hbts: hbts.data, readings: readings.data, processingSessions: processingSessions.data, transfers: transfers.data, brews: brews.data, tanks: tanks.data,
@@ -106,9 +104,6 @@
       });
       page.incoming = incoming.data;
       page.initialsOf = users.initialsOf;
-      page.users = users.users;
-      page.productNames = new Map(products.data.map((x) => [x.id, x.name]));
-      page.breweryNames = new Map(breweries.data.map((x) => [x.id, x.name]));
     }
 
     // ------------------------------------------------------------ saving
@@ -144,7 +139,6 @@
     }
 
     async function addArticle(s, articleId) {
-      if (!s.reported_by) saveRow('filling_sessions', s, { reported_by: page.user.id });
       const row = await insertRow('filling_session_articles',
         { batch_id: page.ctx.batch.id, filling_session_id: s.id, article_id: articleId, quantity: null }, page.sessionArticles);
       renderSoon(row ? `[data-article-row="${row.id}"]` : null);
@@ -341,28 +335,6 @@
       </div>`;
     }
 
-    // Product, client and best before come from the Filling tab; who reported
-    // (default: whoever books the first article) and a comment are set here.
-    function sessionInfo(s) {
-      const missing = (text) => `<span class="fr-missing">${text}</span>`;
-      const product = s.product_id ? escapeHtml(page.productNames.get(s.product_id) || '?') : missing('no product');
-      const client = s.brewery_id ? escapeHtml(page.breweryNames.get(s.brewery_id) || '?') : missing('no client');
-      const bb = s.best_before_date ? dayMonthYear(s.best_before_date) : missing('no best before');
-      const users = page.users.filter((u) => u.is_active || u.id === s.reported_by);
-      return `<div class="fr-info">
-          <div class="fr-info-line"><span class="br-label">Product</span> <b>${product}</b> · <span class="br-label">Client</span> ${client} · <span class="br-label">Best before</span> ${bb}
-            <a class="br-note" href="${batchTabHref('filling', page.ctx.batch.id)}">change on Filling</a></div>
-          <div class="fr-info-fields">
-            <div class="br-field"><label class="br-label" for="fr-rep-${s.id}">Reported by</label>
-              <select class="br-input" id="fr-rep-${s.id}" data-session-field="reported_by" data-session="${s.id}"${dis()}>
-                <option value="">${s.reported_by ? '—' : '— (you, when you book)'}</option>
-                ${users.map((u) => `<option value="${u.id}"${u.id === s.reported_by ? ' selected' : ''}>${escapeHtml(u.initials || '')} · ${escapeHtml(u.name)}</option>`).join('')}</select></div>
-            <div class="br-field" style="flex:1 1 320px;"><label class="br-label" for="fr-com-${s.id}">Comment <span class="br-note">· shown in the Filling overview</span></label>
-              <input class="br-input" id="fr-com-${s.id}" data-session-field="comment" data-session="${s.id}" value="${val(s.comment)}" placeholder="e.g. blanco labels, printed cans, keg type"${dis()}></div>
-          </div>
-        </div>`;
-    }
-
     function renderSessions() {
       const el = document.getElementById('fr-sessions');
       if (!page.sessions.length) {
@@ -384,7 +356,6 @@
             <div style="display:flex; gap:10px; align-items:baseline; flex-wrap:wrap;"><b class="fi-title">Session ${s.session_number}</b><span class="br-note">${escapeHtml(sub)}</span></div>
             <div style="font-size:13px;">${filled}</div>
           </div>
-          ${sessionInfo(s)}
           <div class="fr-books">${transport ? transportArticleTable(s, book) : articleTable(s, book) + materialTable(s, book)}</div>
         </div>`;
       }).join('');
@@ -469,11 +440,6 @@
           const v = numberOrBad(el);
           if (v === undefined) return;
           return saveRow('filling_session_articles', page.sessionArticles.find((r) => r.id === Number(el.dataset.articleRow)), { quantity: v });
-        }
-        if (el.dataset.sessionField) {
-          const s = sessionById(Number(el.dataset.session));
-          const v = el.dataset.sessionField === 'comment' ? el.value.trim() : el.value;
-          return saveRow('filling_sessions', s, { [el.dataset.sessionField]: v || null });
         }
         if (el.dataset.commentRow) {
           const list = el.dataset.commentTable === 'filling_session_articles' ? page.sessionArticles : page.sessionMaterials;
