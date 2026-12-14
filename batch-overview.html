@@ -1028,7 +1028,8 @@
       document.getElementById('ov-content').style.display = 'flex';
       bindEvents();
       bindPickingEvents();
-      if (fromStock() && location.hash === '#picking') page.picking = { lineId: null, pending: {}, message: '', note: '' };
+      // batch-overview.html?id=…#picking opens the list (a link straight to it); clear the hash so a reload does not reopen it.
+      if (fromStock() && location.hash === '#picking') { page.picking = { lineId: null, pending: {}, message: '', note: '' }; history.replaceState(null, '', location.pathname + location.search); }
       renderAll();
     }
 
