@@ -208,6 +208,21 @@
           <div class="st-lijst-kop"><span data-lijst-titel="allergenen"></span><button type="button" data-reset="allergenen" style="display:none;">Show all</button></div>
           <div class="st-lijst" data-lijst="allergenen"></div>
         </div>
+        <div class="st-kaart" id="kaart-crosscontact">
+          <div class="st-kaart-kop">
+            <div>
+              <div class="st-kaart-titel">Cross-contamination</div>
+              <div class="st-kaart-uitleg">Allergens that may be present through cross-contamination, from the supplier specification. The maximum the supplier states is needed for the VITAL calculation.</div>
+            </div>
+            <button type="button" class="st-export-btn" data-export="crosscontact" disabled>Export to Excel</button>
+          </div>
+          <div class="st-chart-rij">
+            <svg class="st-donut" viewBox="0 0 200 200" data-chart="crosscontact"></svg>
+            <div class="st-legenda" data-legenda="crosscontact"></div>
+          </div>
+          <div class="st-lijst-kop"><span data-lijst-titel="crosscontact"></span><button type="button" data-reset="crosscontact" style="display:none;">Show all</button></div>
+          <div class="st-lijst" data-lijst="crosscontact"></div>
+        </div>
       </div>
     </section>
   </div>
@@ -219,6 +234,7 @@
 <script src="jopen-utils.js"></script>
 <script src="nav.js"></script>
 <script src="product-sheets.js"></script>
+<script src="allergens.js"></script>
 <script src="lot-coa.js"></script>
 <script src="qa-intake.js"></script>
 <script>
@@ -253,18 +269,20 @@ const ST_CATEGORIEEN = {
     { key: 'geen',   label: 'No allergens (confirmed)',  kleur: '#4c6b4f' },
     { key: 'onbekend', label: 'Not assessed',            kleur: '#b8b1a0' },
   ],
+  // crossContactStatus() in allergens.js
+  crosscontact: [
+    { key: 'no_limit', label: 'Possible, no limit given', kleur: '#a33f2c' },
+    { key: 'possible', label: 'Possible, limit known',    kleur: '#b4772c' },
+    { key: 'none',     label: 'None possible (confirmed)', kleur: '#4c6b4f' },
+    { key: 'unknown',  label: 'Not assessed',             kleur: '#b8b1a0' },
+  ],
 };
 
-const EU_ALLERGENEN = {
-  gluten: 'Cereals containing gluten', crustaceans: 'Crustaceans', eggs: 'Eggs', fish: 'Fish',
-  peanuts: 'Peanuts', soybeans: 'Soybeans', milk: 'Milk (incl. lactose)', nuts: 'Tree nuts',
-  celery: 'Celery', mustard: 'Mustard', sesame: 'Sesame seeds', sulphites: 'Sulphur dioxide & sulphites',
-  lupin: 'Lupin', molluscs: 'Molluscs',
-};
+const EU_ALLERGENEN = ALLERGEN_LABELS; // allergens.js
 
 let alleIngredienten = [];                 // verrijkt met psStatus/psRevisiedatum/psVervaldatum/algStatus
 let geselecteerdeStatussen = new Set(ST_ING_STATUSSEN.filter(s => s.standaard).map(s => s.key));
-const gekozenSegment = { productsheets: null, allergenen: null };
+const gekozenSegment = { productsheets: null, allergenen: null, crosscontact: null };
 
 // ---------------------------------------------------------------------------
 // Product sheet rules: product-sheets.js, shared with ingredienten.html so
@@ -305,7 +323,7 @@ async function laadData() {
   const [ingRes, docRes] = await Promise.all([
     fetchAllRows(supabaseClient
       .from('ingredients')
-      .select('id, naam:name, leverancier:supplier, status, allergenen:allergens, ingredient_categories(name)')
+      .select('id, naam:name, leverancier:supplier, status, allergenen:allergens, cross_contact_allergens, ingredient_categories(name)')
       .eq('version_status', 'current')
       .order('name').order('id')),
     psTypeId
@@ -332,6 +350,7 @@ async function laadData() {
       psVervaldatum: rd ? productSheetVervaldatum(rd) : null,
       psStatus: productSheetDotStatus(rd),
       algStatus: allergeenStatus(i.allergenen),
+      ccStatus: crossContactStatus(i.cross_contact_allergens),
     };
   });
 }
@@ -395,6 +414,14 @@ const ST_CONFIG = {
       segmentPil('productsheets', i.psStatus),
     ],
     lijstTitel: 'product sheet',
+    goodKey: 'groen',
+    exportTitle: 'Ingredient product sheets',
+    sheetName: 'Product sheets',
+    exportColumns: ['Ingredient', 'Category', 'Supplier', 'Ingredient status', 'Revision date', 'Valid until', 'Product sheet status'],
+    exportRow: (i, statusText) => [i.naam, i.categorieNaam, i.leverancier || '', statusLabel(i.status),
+      i.psRevisiedatum ? new Date(i.psRevisiedatum) : null, i.psVervaldatum, statusText],
+    widths: [42, 22, 26, 16, 15, 15, 26],
+    dateColumns: [5, 6],
   },
   allergenen: {
     statusVan: i => i.algStatus,
@@ -406,6 +433,34 @@ const ST_CONFIG = {
       i.algStatus === 'bevat' ? escapeHtml(allergenenTekst(i.allergenen)) : segmentPil('allergenen', i.algStatus),
     ],
     lijstTitel: 'allergen status',
+    goodKey: null,
+    exportTitle: 'Allergen declaration',
+    sheetName: 'Allergens',
+    exportColumns: ['Ingredient', 'Category', 'Supplier', 'Ingredient status', 'Allergen status', 'Allergens'],
+    exportRow: (i, statusText) => [i.naam, i.categorieNaam, i.leverancier || '', statusLabel(i.status),
+      statusText, i.algStatus === 'bevat' ? allergenenTekst(i.allergenen) : ''],
+    widths: [42, 22, 26, 16, 26, 50],
+    dateColumns: [],
+  },
+  crosscontact: {
+    statusVan: i => i.ccStatus,
+    kolommen: ['Ingredient', 'Category', 'Supplier', 'Cross-contamination'],
+    rij: i => [
+      `<a href="ingredienten.html?id=${i.id}" target="_blank" rel="noopener">${escapeHtml(i.naam)}</a>`,
+      escapeHtml(i.categorieNaam || '—'),
+      escapeHtml(i.leverancier || '—'),
+      (i.ccStatus === 'possible' || i.ccStatus === 'no_limit')
+        ? escapeHtml(crossContactText(i.cross_contact_allergens)) : segmentPil('crosscontact', i.ccStatus),
+    ],
+    lijstTitel: 'cross-contamination status',
+    goodKey: 'none',
+    exportTitle: 'Cross-contamination',
+    sheetName: 'Cross-contamination',
+    exportColumns: ['Ingredient', 'Category', 'Supplier', 'Ingredient status', 'Cross-contamination status', 'Cross-contamination'],
+    exportRow: (i, statusText) => [i.naam, i.categorieNaam, i.leverancier || '', statusLabel(i.status),
+      statusText, (i.ccStatus === 'possible' || i.ccStatus === 'no_limit') ? crossContactText(i.cross_contact_allergens) : ''],
+    widths: [42, 22, 26, 16, 28, 60],
+    dateColumns: [],
   },
 };
 
@@ -444,7 +499,7 @@ function renderGrafiek(grafiek) {
 
   // Lijst onder de grafiek: gekozen segment, of alles behalve de "goede" categorie.
   const cfg = ST_CONFIG[grafiek];
-  const goedeKey = grafiek === 'productsheets' ? 'groen' : null;
+  const goedeKey = cfg.goodKey;
   const rijen = (gekozen
     ? lijst.filter(i => cfg.statusVan(i) === gekozen)
     : lijst.filter(i => cfg.statusVan(i) !== goedeKey))
@@ -491,6 +546,7 @@ function renderAlles() {
   document.getElementById('st-totaal').textContent = `${n} ingredient${n === 1 ? '' : 's'} in scope`;
   renderGrafiek('productsheets');
   renderGrafiek('allergenen');
+  renderGrafiek('crosscontact');
 }
 
 // ---------------------------------------------------------------------------
@@ -501,12 +557,12 @@ async function exporteer(grafiek) {
   const lijst = gefilterdeIngredienten();
   const segmenten = telSegmenten(grafiek, lijst);
   const cfg = ST_CONFIG[grafiek];
-  const titel = grafiek === 'productsheets' ? 'Ingredient product sheets' : 'Allergen declaration';
+  const titel = cfg.exportTitle;
   const vandaag = new Date();
   const statusScope = ST_ING_STATUSSEN.filter(s => geselecteerdeStatussen.has(s.key)).map(s => s.label).join(', ');
 
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(grafiek === 'productsheets' ? 'Product sheets' : 'Allergens');
+  const ws = wb.addWorksheet(cfg.sheetName);
 
   ws.getCell('A1').value = `Quality Assurance — ${titel}`;
   ws.getCell('A1').font = { bold: true, size: 14 };
@@ -535,15 +591,8 @@ async function exporteer(grafiek) {
     volgordeIndex(grafiek, cfg.statusVan(a)) - volgordeIndex(grafiek, cfg.statusVan(b)) || a.naam.localeCompare(b.naam));
   const statusLabelVan = i => ST_CATEGORIEEN[grafiek].find(c => c.key === cfg.statusVan(i))?.label || '';
 
-  const kolommen = grafiek === 'productsheets'
-    ? ['Ingredient', 'Category', 'Supplier', 'Ingredient status', 'Revision date', 'Valid until', 'Product sheet status']
-    : ['Ingredient', 'Category', 'Supplier', 'Ingredient status', 'Allergen status', 'Allergens'];
-
-  const dataRijen = rijen.map(i => grafiek === 'productsheets'
-    ? [i.naam, i.categorieNaam, i.leverancier || '', statusLabel(i.status),
-       i.psRevisiedatum ? new Date(i.psRevisiedatum) : null, i.psVervaldatum, statusLabelVan(i)]
-    : [i.naam, i.categorieNaam, i.leverancier || '', statusLabel(i.status),
-       statusLabelVan(i), i.algStatus === 'bevat' ? allergenenTekst(i.allergenen) : '']);
+  const kolommen = cfg.exportColumns;
+  const dataRijen = rijen.map(i => cfg.exportRow(i, statusLabelVan(i)));
 
   ws.addTable({
     name: 'Ingredienten',
@@ -554,12 +603,8 @@ async function exporteer(grafiek) {
     rows: dataRijen.length ? dataRijen : [kolommen.map(() => null)],
   });
 
-  const breedtes = grafiek === 'productsheets' ? [42, 22, 26, 16, 15, 15, 26] : [42, 22, 26, 16, 26, 50];
-  breedtes.forEach((b, idx) => { ws.getColumn(idx + 1).width = b; });
-  if (grafiek === 'productsheets') {
-    ws.getColumn(5).numFmt = 'dd-mm-yyyy';
-    ws.getColumn(6).numFmt = 'dd-mm-yyyy';
-  }
+  cfg.widths.forEach((b, idx) => { ws.getColumn(idx + 1).width = b; });
+  cfg.dateColumns.forEach((c) => { ws.getColumn(c).numFmt = 'dd-mm-yyyy'; });
 
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });

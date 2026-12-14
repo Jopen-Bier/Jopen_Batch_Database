@@ -224,17 +224,27 @@
     border-radius: 4px; background: #fff; color: var(--ink); cursor: pointer; width: 160px; text-align: right;
   }
   .ing-allergenen-btn:hover { border-color: var(--hop-dark); }
-  .ing-allergenen-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; margin: 16px 0; }
   .ing-allergenen-geen {
     display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 9px 10px; font-size: 14px; cursor: pointer;
     border: 1px solid var(--line); border-radius: 4px; background: #f7f5ef; font-weight: 600;
   }
   .ing-allergenen-uitleg { font-size: 12px; color: #6b6355; margin-top: 6px; }
-  .ing-allergeen-optie {
-    display: flex; align-items: center; gap: 8px; padding: 7px 4px; font-size: 14px; cursor: pointer;
-    border-bottom: 1px solid #ece8dc;
-  }
-  .ing-allergeen-optie input { cursor: pointer; }
+  /* Two columns as on the supplier specification: contains / cross-contamination possible */
+  .ing-modal.ing-allergenen-modal { max-width: 680px; }
+  .ing-allergenen-tabel { width: 100%; border-collapse: collapse; margin: 14px 0 4px; font-size: 14px; }
+  .ing-allergenen-tabel th { font-size: 12px; font-weight: 600; color: #6b6355; text-align: left; padding: 4px; border-bottom: 1px solid var(--line); }
+  .ing-allergenen-tabel th.c, .ing-allergenen-tabel td.c { text-align: center; width: 92px; }
+  .ing-allergenen-tabel td { padding: 6px 4px; border-bottom: 1px solid #ece8dc; vertical-align: middle; }
+  .ing-allergenen-tabel tr.ing-cc-details td { padding-top: 0; background: #faf8f2; }
+  .ing-cc-velden { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 0 4px 8px; font-size: 13px; }
+  .ing-cc-velden input.alg-max { width: 80px; font-family: var(--mono); font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; }
+  .ing-cc-velden select, .ing-cc-velden input.alg-note { font-size: 13px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; }
+  .ing-cc-velden input.alg-note { flex: 1; min-width: 160px; }
+  .ing-modal .ing-cc-velden label { display: inline-flex; align-items: center; gap: 6px; width: auto; margin: 0; font-weight: normal; }
+  .ing-modal .ing-cc-velden input.alg-max { width: 80px; }
+  .ing-modal .ing-cc-velden input.alg-note { width: auto; }
+  .ing-allergenen-bevestig { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  @media (max-width: 560px) { .ing-allergenen-bevestig { grid-template-columns: 1fr; } }
 
   .ing-melding { margin-top: 12px; font-size: 13px; }
   .ing-melding.fout { color: #a33f2c; }
@@ -467,11 +477,19 @@
 </div>
 
 <div class="ing-modal-overlay" id="ing-allergenen-modal-overlay" style="display:none;">
-  <div class="ing-modal">
+  <div class="ing-modal ing-allergenen-modal">
     <h2>Allergens</h2>
-    <label class="ing-allergenen-geen"><input type="checkbox" id="ing-allergenen-geen-cb" /> Contains no allergens</label>
-    <div class="ing-allergenen-uitleg">Tick this to confirm the ingredient has been checked and contains none of the 14 EU allergens. Leaving everything unticked keeps the ingredient as "Not assessed".</div>
-    <div class="ing-allergenen-grid" id="ing-allergenen-grid"></div>
+    <div class="ing-allergenen-uitleg">Fill both columns from the supplier specification: what the ingredient contains, and what may be present through cross-contamination (with the maximum the supplier states, for the VITAL calculation).</div>
+    <div class="ing-allergenen-bevestig">
+      <label class="ing-allergenen-geen"><input type="checkbox" id="ing-allergenen-geen-cb" /> Contains no allergens</label>
+      <label class="ing-allergenen-geen"><input type="checkbox" id="ing-cc-geen-cb" /> No cross-contamination possible</label>
+    </div>
+    <div class="ing-allergenen-uitleg">Tick these to confirm the check. A column with nothing ticked stays "Not assessed".</div>
+    <table class="ing-allergenen-tabel">
+      <thead><tr><th>Allergen</th><th class="c">Contains</th><th class="c">Cross-contamination possible</th></tr></thead>
+      <tbody id="ing-allergenen-grid"></tbody>
+    </table>
+    <div id="ing-allergenen-fout" class="ing-melding fout"></div>
     <div class="ing-modal-actions">
       <button type="button" class="ing-annuleer-btn" id="ing-allergenen-cancel-btn">Cancel</button>
       <button type="button" class="ing-opslaan-btn" id="ing-allergenen-ok-btn">Done</button>
@@ -519,6 +537,7 @@
 <script src="nav.js"></script>
 <script src="product-sheets.js"></script>
 <script src="stock-units.js"></script>
+<script src="allergens.js"></script>
 <script>
 // Save errors in plain words. An MDrank code (first or second) belongs to
 // one current ingredient: trigger trg_ingredients_mdrank_codes says which one,
@@ -581,22 +600,7 @@ let ingDocFilterStatus = 'active'; // default: only active documents
 // De 14 EU-gereguleerde allergenen (Verordening (EU) 1169/2011, bijlage II).
 // Sleutel wordt opgeslagen in ingredients.allergenen (jsonb array); label is
 // puur voor weergave.
-const EU_ALLERGENEN = [
-  ['gluten', 'Cereals containing gluten'],
-  ['crustaceans', 'Crustaceans'],
-  ['eggs', 'Eggs'],
-  ['fish', 'Fish'],
-  ['peanuts', 'Peanuts'],
-  ['soybeans', 'Soybeans'],
-  ['milk', 'Milk (incl. lactose)'],
-  ['nuts', 'Tree nuts'],
-  ['celery', 'Celery'],
-  ['mustard', 'Mustard'],
-  ['sesame', 'Sesame seeds'],
-  ['sulphites', 'Sulphur dioxide & sulphites'],
-  ['lupin', 'Lupin'],
-  ['molluscs', 'Molluscs'],
-];
+const EU_ALLERGENEN = ALLERGEN_LIST; // allergens.js
 
 // Drie toestanden: null = nog niet beoordeeld, [] = bewust "geen allergenen",
 // [..] = bevat deze allergenen.
@@ -688,26 +692,63 @@ function leesDeclaratieWaarde(idPrefix) {
   return select.value === '' ? null : select.value;
 }
 
-// Eén gedeelde popup (in de DOM aanwezig, zie onder de kaart-HTML) voor
-// zowel het bewerk- als het nieuw-ingredient-formulier. onOpslaan krijgt de
-// nieuw gekozen array van sleutels terug zodra "Done" wordt geklikt.
-function openAllergenenPicker(huidigeKeys, onOpslaan) {
-  const gekozen = new Set(huidigeKeys || []);
+// One shared popup (in the DOM, below the card HTML) for both the edit and
+// the new-ingredient form. onSave(allergens, crossContact) gets the new
+// contains-list and cross-contamination list (allergens.js) on "Done".
+function openAllergenenPicker(currentKeys, currentCross, onSave) {
+  const contains = new Set(currentKeys || []);
+  const cross = new Map((Array.isArray(currentCross) ? currentCross : []).map((e) => [e.allergen, e]));
   const grid = document.getElementById('ing-allergenen-grid');
-  grid.innerHTML = EU_ALLERGENEN.map(([key, label]) => `
-    <label class="ing-allergeen-optie">
-      <input type="checkbox" value="${key}" ${gekozen.has(key) ? 'checked' : ''} />
-      ${escapeHtml(label)}
-    </label>`).join('');
+  const errorEl = document.getElementById('ing-allergenen-fout');
+  errorEl.textContent = '';
+  const basisOptions = (sel) => CROSS_CONTACT_BASES
+    .map(([k, label]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('');
+  grid.innerHTML = EU_ALLERGENEN.map(([key, label]) => {
+    const e = cross.get(key);
+    return `
+    <tr data-key="${key}">
+      <td>${escapeHtml(label)}</td>
+      <td class="c"><input type="checkbox" class="alg-bevat" aria-label="Contains ${escapeHtml(label)}" ${contains.has(key) ? 'checked' : ''} /></td>
+      <td class="c"><input type="checkbox" class="alg-cc" aria-label="Cross-contamination ${escapeHtml(label)}" ${e ? 'checked' : ''} /></td>
+    </tr>
+    <tr class="ing-cc-details" data-details="${key}" style="${e ? '' : 'display:none;'}">
+      <td colspan="3"><div class="ing-cc-velden">
+        <label>Max <input type="text" inputmode="decimal" class="alg-max" value="${e && e.max_mg_per_kg != null ? e.max_mg_per_kg : ''}" placeholder="none given" /> mg/kg</label>
+        <select class="alg-basis" aria-label="Unit">${basisOptions(e ? e.basis : 'food')}</select>
+        <input type="text" class="alg-note" placeholder="Note / source, e.g. product specification rev. 03" value="${escapeHtml(e && e.note ? e.note : '')}" />
+      </div></td>
+    </tr>`;
+  }).join('');
 
-  // "Contains no allergens" sluit de 14 losse allergenen uit en andersom.
+  // "Contains no allergens" excludes the contains-column and vice versa; the
+  // same for "No cross-contamination possible". An allergen cannot be both
+  // contained and a cross-contamination.
   const geenCb = document.getElementById('ing-allergenen-geen-cb');
-  geenCb.checked = Array.isArray(huidigeKeys) && huidigeKeys.length === 0;
-  geenCb.onchange = () => {
-    if (geenCb.checked) grid.querySelectorAll('input[type="checkbox"]').forEach(el => { el.checked = false; });
+  const ccGeenCb = document.getElementById('ing-cc-geen-cb');
+  geenCb.checked = Array.isArray(currentKeys) && currentKeys.length === 0;
+  ccGeenCb.checked = Array.isArray(currentCross) && currentCross.length === 0;
+  const rows = () => Array.from(grid.querySelectorAll('tr[data-key]'));
+  const showDetails = (tr) => {
+    grid.querySelector(`[data-details="${tr.dataset.key}"]`).style.display = tr.querySelector('.alg-cc').checked ? '' : 'none';
   };
-  grid.querySelectorAll('input[type="checkbox"]').forEach(el => {
-    el.addEventListener('change', () => { if (el.checked) geenCb.checked = false; });
+  geenCb.onchange = () => {
+    if (geenCb.checked) rows().forEach((tr) => { tr.querySelector('.alg-bevat').checked = false; });
+  };
+  ccGeenCb.onchange = () => {
+    if (ccGeenCb.checked) rows().forEach((tr) => { tr.querySelector('.alg-cc').checked = false; showDetails(tr); });
+  };
+  rows().forEach((tr) => {
+    const bevat = tr.querySelector('.alg-bevat');
+    const cc = tr.querySelector('.alg-cc');
+    bevat.addEventListener('change', () => {
+      if (!bevat.checked) return;
+      geenCb.checked = false;
+      cc.checked = false; showDetails(tr);
+    });
+    cc.addEventListener('change', () => {
+      if (cc.checked) { ccGeenCb.checked = false; bevat.checked = false; }
+      showDetails(tr);
+    });
   });
 
   const overlay = document.getElementById('ing-allergenen-modal-overlay');
@@ -717,20 +758,32 @@ function openAllergenenPicker(huidigeKeys, onOpslaan) {
   const cancelBtn = document.getElementById('ing-allergenen-cancel-btn');
   const sluit = () => { overlay.style.display = 'none'; };
 
-  // Oude listeners eerst opruimen door de knoppen te vervangen door een kloon
-  // (voorkomt dat een vorige openAllergenenPicker-aanroep dubbel blijft
-  // meeluisteren als de popup meerdere keren wordt geopend).
+  // Replace the buttons by a clone to drop listeners of an earlier call.
   const nieuweOk = okBtn.cloneNode(true);
   okBtn.replaceWith(nieuweOk);
   const nieuweCancel = cancelBtn.cloneNode(true);
   cancelBtn.replaceWith(nieuweCancel);
 
   nieuweOk.addEventListener('click', () => {
-    const geselecteerd = Array.from(grid.querySelectorAll('input[type="checkbox"]:checked')).map(el => el.value);
+    const keys = rows().filter((tr) => tr.querySelector('.alg-bevat').checked).map((tr) => tr.dataset.key);
+    const crossList = rows().filter((tr) => tr.querySelector('.alg-cc').checked).map((tr) => {
+      const d = grid.querySelector(`[data-details="${tr.dataset.key}"]`);
+      const max = d.querySelector('.alg-max').value.trim().replace(',', '.');
+      const note = d.querySelector('.alg-note').value.trim();
+      return {
+        allergen: tr.dataset.key,
+        max_mg_per_kg: max === '' ? null : Number(max),
+        basis: d.querySelector('.alg-basis').value,
+        note: note || null,
+      };
+    });
+    // Nothing ticked in a column and its "none" box not ticked either -> null (not assessed).
+    const allergens = keys.length ? keys : (geenCb.checked ? [] : null);
+    const crossContact = crossList.length ? crossList : (ccGeenCb.checked ? [] : null);
+    const fout = crossContactError(crossContact, allergens);
+    if (fout) { errorEl.textContent = fout; return; }
     sluit();
-    // Niets aangevinkt en "no allergens" ook niet -> null (niet beoordeeld).
-    if (geselecteerd.length > 0) onOpslaan(geselecteerd);
-    else onOpslaan(geenCb.checked ? [] : null);
+    onSave(allergens, crossContact);
   });
   nieuweCancel.addEventListener('click', sluit);
 }
@@ -868,7 +921,7 @@ async function laadIngredienten() {
   const [ingResult, usageResult, revisieResult, productSheetResult] = await Promise.all([
     supabaseClient
       .from('ingredients')
-      .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, stock_unit, mdrank_code, mdrank_code_2, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
+      .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, cross_contact_allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, stock_unit, mdrank_code, mdrank_code_2, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
       .eq('version_status', 'current')
       .order('name'),
     // Server-side geaggregeerd (ingredient_gebruik_counts-view) i.p.v. alle
@@ -1779,6 +1832,7 @@ function renderDetailAlleen(id) {
   if (!cat || cat.uses_malt_equivalent) parameterRows.push(['Malt equivalent', i.malt_equivalent ?? (cat ? '— (counts as 1)' : null), '']);
   parameterRows.push(['Colour', i.kleur_ebc, 'EBC']);
   parameterRows.push(['Allergens', allergenenLabel(i.allergenen), '']);
+  parameterRows.push(['Cross-contamination', crossContactText(i.cross_contact_allergens), '']);
   parameterRows.push(['Ingredient declaration', i.ingredient_declaratie, '']);
   parameterRows.push(['Storage temperature', i.bewaartemperatuur, '°C']);
   parameterRows.push(['Shelf life', houdbaarheidLabel(i.houdbaarheid, i.houdbaarheid_eenheid), '']);
@@ -1882,15 +1936,21 @@ async function verwijderIngredient(i) {
 }
 
 let bewerkAllergenenState = null;
+let bewerkCrossContactState = null;
 
 // Tekst op de allergenen-knop in het bewerk-/nieuw-formulier.
 function allergenenKnopTekst(state) {
   if (state == null) return 'Not assessed';
   return state.length ? `${state.length} selected` : 'No allergens';
 }
+function crossContactButtonText(state) {
+  if (state == null) return 'Not assessed';
+  return state.length ? `${state.length} possible` : 'None possible';
+}
 
 function renderDetailBewerken(i) {  const container = document.getElementById('ing-detail-container');
   bewerkAllergenenState = Array.isArray(i.allergenen) ? i.allergenen : null;
+  bewerkCrossContactState = Array.isArray(i.cross_contact_allergens) ? i.cross_contact_allergens : null;
 
   const veld = (label, key, unit = '', type = 'text', wide = false) => {
     if (type === 'textarea') {
@@ -2016,6 +2076,10 @@ function renderDetailBewerken(i) {  const container = document.getElementById('i
         <label>Allergens</label>
         <button type="button" class="ing-allergenen-btn" id="veld-allergenen-btn"></button>
       </div>
+      <div class="ing-edit-row">
+        <label>Cross-contamination</label>
+        <button type="button" class="ing-allergenen-btn" id="veld-cc-btn"></button>
+      </div>
       ${declaratieVeldHtml('veld', i.ingredient_declaratie)}
       ${temperatuurVeld('Storage temperature', 'bewaartemperatuur')}
       ${houdbaarheidVeld('Shelf life', 'houdbaarheid', 'houdbaarheid_eenheid')}
@@ -2031,14 +2095,16 @@ function renderDetailBewerken(i) {  const container = document.getElementById('i
 
   const werkAllergenenKnopBij = () => {
     document.getElementById('veld-allergenen-btn').textContent = allergenenKnopTekst(bewerkAllergenenState);
+    document.getElementById('veld-cc-btn').textContent = crossContactButtonText(bewerkCrossContactState);
   };
   werkAllergenenKnopBij();
-  document.getElementById('veld-allergenen-btn').addEventListener('click', () => {
-    openAllergenenPicker(bewerkAllergenenState, (geselecteerd) => {
-      bewerkAllergenenState = geselecteerd;
+  ['veld-allergenen-btn', 'veld-cc-btn'].forEach((id) => document.getElementById(id).addEventListener('click', () => {
+    openAllergenenPicker(bewerkAllergenenState, bewerkCrossContactState, (allergens, crossContact) => {
+      bewerkAllergenenState = allergens;
+      bewerkCrossContactState = crossContact;
       werkAllergenenKnopBij();
     });
-  });
+  }));
   koppelDeclaratieVeldGedrag('veld');
 
   const categorieSelect = document.getElementById('veld-category_id');
@@ -2166,6 +2232,7 @@ async function slaIngredientOp(i, soort, wijziging) {
     malt_equivalent: (!gekozenCategorie || gekozenCategorie.uses_malt_equivalent) ? getal('veld-malt_equivalent') : null,
     kleur_ebc: getal('veld-kleur_ebc'),
     allergenen: bewerkAllergenenState,
+    cross_contact_allergens: bewerkCrossContactState,
     ingredient_declaratie: leesDeclaratieWaarde('veld'),
     bewaartemperatuur: tekst('veld-bewaartemperatuur'),
     houdbaarheid: getal('veld-houdbaarheid'),
@@ -2257,7 +2324,7 @@ async function slaIngredientOp(i, soort, wijziging) {
 
   const { data: nieuw, error: loadErr } = await supabaseClient
     .from('ingredients')
-    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, stock_unit, mdrank_code, mdrank_code_2, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
+    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, cross_contact_allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, stock_unit, mdrank_code, mdrank_code_2, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
     .eq('id', newId)
     .single();
 
@@ -2289,11 +2356,13 @@ async function slaIngredientOp(i, soort, wijziging) {
 }
 
 let nieuwAllergenenState = null;
+let nieuwCrossContactState = null;
 
 function toonNieuwFormulier() {
   document.getElementById('ing-list-view').style.display = 'none';
   document.getElementById('ing-detail').classList.add('actief');
   nieuwAllergenenState = null;
+  nieuwCrossContactState = null;
 
   const container = document.getElementById('ing-detail-container');
 
@@ -2414,6 +2483,10 @@ function toonNieuwFormulier() {
         <label>Allergens</label>
         <button type="button" class="ing-allergenen-btn" id="nieuw-allergenen-btn">Not assessed</button>
       </div>
+      <div class="ing-edit-row">
+        <label>Cross-contamination</label>
+        <button type="button" class="ing-allergenen-btn" id="nieuw-cc-btn">Not assessed</button>
+      </div>
       ${declaratieVeldHtml('nieuw', '')}
       ${temperatuurVeld('Storage temperature', 'nieuw-bewaartemperatuur')}
       ${houdbaarheidVeld('Shelf life', 'nieuw-houdbaarheid', 'nieuw-houdbaarheid_eenheid')}
@@ -2427,12 +2500,14 @@ function toonNieuwFormulier() {
     <div id="nieuw-melding" class="ing-melding"></div>
   `;
 
-  document.getElementById('nieuw-allergenen-btn').addEventListener('click', () => {
-    openAllergenenPicker(nieuwAllergenenState, (geselecteerd) => {
-      nieuwAllergenenState = geselecteerd;
+  ['nieuw-allergenen-btn', 'nieuw-cc-btn'].forEach((id) => document.getElementById(id).addEventListener('click', () => {
+    openAllergenenPicker(nieuwAllergenenState, nieuwCrossContactState, (allergens, crossContact) => {
+      nieuwAllergenenState = allergens;
+      nieuwCrossContactState = crossContact;
       document.getElementById('nieuw-allergenen-btn').textContent = allergenenKnopTekst(nieuwAllergenenState);
+      document.getElementById('nieuw-cc-btn').textContent = crossContactButtonText(nieuwCrossContactState);
     });
-  });
+  }));
   koppelDeclaratieVeldGedrag('nieuw');
 
   const categorieSelect = document.getElementById('nieuw-category_id');
@@ -2502,6 +2577,7 @@ async function slaNieuwIngredientOp() {
     malt_equivalent: gekozenCategorie?.uses_malt_equivalent ? getal('nieuw-malt_equivalent') : null,
     kleur_ebc: getal('nieuw-kleur_ebc'),
     allergenen: nieuwAllergenenState,
+    cross_contact_allergens: nieuwCrossContactState,
     ingredient_declaratie: leesDeclaratieWaarde('nieuw'),
     bewaartemperatuur: tekst('nieuw-bewaartemperatuur'),
     houdbaarheid: getal('nieuw-houdbaarheid'),
@@ -2526,7 +2602,7 @@ async function slaNieuwIngredientOp() {
   const { data, error } = await supabaseClient
     .from('ingredients')
     .insert(toDb('ingredients', nieuw))
-    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, stock_unit, mdrank_code, mdrank_code_2, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
+    .select('id, naam:name, category_id, eenheid:unit, prijs:price, prijs_per_kg:price_per_kg, prijs_2:price_2, prijs_per_kg_2:price_per_kg_2, eenheid_prijs_1:price_unit_1, eenheid_prijs_2:price_unit_2, extract_pct, alpha_pct, gistfactor:yeast_factor, leverancier:supplier, leverancier_2:supplier_2, leverancier_3:supplier_3, prijs_3:price_3, prijs_per_kg_3:price_per_kg_3, eenheid_prijs_3:price_unit_3, kleur_ebc:color_ebc, allergenen:allergens, cross_contact_allergens, ingredient_declaratie:ingredient_declaration, bewaartemperatuur:storage_temperature, houdbaarheid:shelf_life, houdbaarheid_eenheid:shelf_life_unit, houdbaarheid_na_openen:shelf_life_after_opening, houdbaarheid_na_openen_eenheid:shelf_life_after_opening_unit, dichtheid:density, alcohol_pct, malt_equivalent, minimum_voorraad:minimum_stock, stock_unit, mdrank_code, mdrank_code_2, status, versie_major:version_major, versie_minor:version_minor, ingredient_group_id, versie_status:version_status, aangemaakt_op:created_at, gewijzigd_op:updated_at, ingredient_categories(name, uses_alpha_pct, uses_extract_pct, uses_gistfactor:uses_yeast_factor, uses_malt_equivalent)')
     .single();
 
   if (error) {
