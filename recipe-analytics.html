@@ -128,6 +128,7 @@
             <option value="small">1–3 brews</option>
             <option value="large">4+ brews</option>
             <option value="split">From splits (0 brews)</option>
+            <option value="received">Received beer (not brewed here)</option>
           </select></label>
           <label><input type="checkbox" id="ra-warnings"> Include data warnings</label>
         </div>
@@ -170,6 +171,7 @@ const ra = {
   analysis: 'losses',
   items: {},         // per analysis key: its items, once loaded
   recipes: [],
+  receivedBatchIds: new Set(),   // batches.is_received_beer: 0 brews, but not a split
   tab: 'all', recipe: null, compare: [], year: null, size: '', warnings: false,
   sort: ['count', -1], search: '', check: '',
   user: null, canEditBatches: false, accepting: null,   // accepting: id of the brew whose "Mark as good" form is open
@@ -191,7 +193,9 @@ function sizeMatches(item) {
   const n = Number(item.row.brew_count) || 0;
   if (ra.size === 'small') return n >= 1 && n <= 3;
   if (ra.size === 'large') return n >= 4;
-  if (ra.size === 'split') return n === 0;
+  const received = ra.receivedBatchIds.has(item.row.batch_id);
+  if (ra.size === 'split') return n === 0 && !received;
+  if (ra.size === 'received') return received;
   return true;
 }
 const inYear = (item) => !ra.year || Number(item.row.batch_year) === ra.year;
@@ -784,6 +788,8 @@ async function initRecipeAnalytics() {
   const recipes = await fetchAllRows(supabaseClient.from('recipes').select('id, name, version_major, version_minor, recipe_group_id, brew_volume_hl').order('id'));
   if (recipes.error) showError('Could not load the recipes: ' + (recipes.error.message || recipes.error));
   ra.recipes = recipes.data || [];
+  const received = await supabaseClient.from('batches').select('id').eq('is_received_beer', true).order('id');
+  ra.receivedBatchIds = new Set((received.data || []).map((b) => b.id));
 
   const params = new URLSearchParams(window.location.search);
   const start = RA_ANALYSES.some((a) => a.key === params.get('analysis')) ? params.get('analysis') : 'losses';

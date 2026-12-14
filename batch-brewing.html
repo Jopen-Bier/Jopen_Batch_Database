@@ -652,6 +652,19 @@
       }
       document.title = `Jopen Brouwerij — ${page.ctx.batch.batch_number} Brewing`;
       page.save = renderBatchHeader(document.getElementById('bw-header'), page.ctx, 'brewing');
+      // Received beer is brewed by another brewery: no brews here, only where it came from.
+      if (page.ctx.batch.is_received_beer) {
+        const b = page.ctx.batch, brewer = (page.ctx.recipe.breweries && page.ctx.recipe.breweries.name) || 'another brewery';
+        const at = b.received_at ? new Date(b.received_at) : null;
+        const when = at ? ` on ${formatDate(b.received_at)} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}` : '';
+        showMessage('');
+        const msg = document.getElementById('bw-message');
+        msg.style.display = '';
+        msg.innerHTML = `<div class="br-card br-cardpad"><div class="br-label">Not brewed here</div>
+          <div style="font-size:14px;">Received beer from <b>${escapeHtml(brewer)}</b>${escapeHtml(when)}${b.received_volume_hl ? ` · <b>${escapeHtml(String(b.received_volume_hl))} hl</b>` : ''}.</div>
+          <div class="br-note">${at ? '' : 'Not arrived yet. '}The delivery is filled in on the <a href="${batchTabHref('overview', b.id)}">Overview</a>; the cellar log is on Fermentation, processing on Processing.</div></div>`;
+        return;
+      }
       showMessage('');
       document.getElementById('bw-content').style.display = 'flex';
       bindEvents();

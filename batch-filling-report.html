@@ -227,9 +227,16 @@
       const minusRow = (label, value, note, cls = '') => `<tr class="${cls}"><td class="fr-minus">${label}</td><td class="c" style="width:90px;">${value}</td><td class="small">${escapeHtml(note)}</td></tr>`;
       const subRow = (label, value, note, cls = 'fr-sub') => `<tr class="${cls}"><td>${label}</td><td class="n" style="width:90px;">${value}</td><td class="small">${escapeHtml(note)}</td></tr>`;
       const lossHl = b.cellarLossHl;
+      // Received beer: the delivery takes the place of the brews (it is part of the incoming volume).
+      const batch = page.ctx.batch;
+      const receivedHl = batch.is_received_beer ? Number(batch.received_volume_hl) || 0 : 0;
+      const splitInHl = (b.incomingHl || 0) - receivedHl;
+      const brewer = (page.ctx.recipe.breweries && page.ctx.recipe.breweries.name) || 'another brewery';
       const rows = [
-        subRow(`Brewed into ${escapeHtml(glt)}`, hl(b.gltHl), b.gltHl === null ? 'no brew volumes yet · Brewing' : 'from Brewing'),
-        ...(b.incomingHl ? [`<tr><td class="fr-minus">+ In from splits</td><td class="c" style="width:90px;">+${hl(b.incomingHl)}</td><td class="small">${escapeHtml(incomingText())}</td></tr>`] : []),
+        batch.is_received_beer
+          ? subRow(`Received from ${escapeHtml(brewer)}`, receivedHl ? hl(receivedHl) : '—', batch.received_at ? formatDate(batch.received_at) + ' · from Overview' : 'not filled in yet · Overview')
+          : subRow(`Brewed into ${escapeHtml(glt)}`, hl(b.gltHl), b.gltHl === null ? 'no brew volumes yet · Brewing' : 'from Brewing'),
+        ...(splitInHl > 0 ? [`<tr><td class="fr-minus">+ In from splits</td><td class="c" style="width:90px;">+${hl(splitInHl)}</td><td class="small">${escapeHtml(incomingText())}</td></tr>`] : []),
         minusRow('− Splits from GLT / LT', b.splitsPreHl ? '−' + hl(b.splitsPreHl) : '0.0', transferText(b.preTransfers)),
         minusRow('− Cellar loss', lossHl === null ? '—' : lossHl >= 0 ? '−' + hl(lossHl) : '+' + hl(-lossHl),
           lossHl === null ? '' : b.cellarLossNegative ? 'More out than in — check splits and HBT volumes' : pct(lossHl / b.startHl) + ' of GLT volume',
