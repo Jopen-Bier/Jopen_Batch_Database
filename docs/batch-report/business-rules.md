@@ -87,6 +87,30 @@ ignoring case; no longer generated from the name (21-10).
   the same ingredient group, and a lot never goes below zero.
 - Accounting sign-off lists every book-out except Normal additions from order
   picking (`needsSignOff`).
+
+## Lots of yeast and cellar additions (`addition-lots.js`, batches with `lots_from_stock`)
+- Lines: yeast and cellar additions with an amount (`needsAdditionLot`).
+- Moment: yeast when "Pitched on" is filled in (Brewing; changing an existing
+  date asks nothing); cellar additions at fermentation / lagering with the
+  action tag that ticks off a plan step linked to them (`stepTickedBy`, or the
+  steps chosen for an Addition tag); at processing with the tick per HBT.
+- The popup proposes the oldest lots (best before, received) for the
+  calculated amount, each up to what it has left (`proposeLots`): per HBT for
+  per hl / l dosings once the HBT has a level, else the batch amount. Amounts
+  can be changed; a lot never more than it has left (`lotRowsError`, and the
+  database).
+- Saving goes through one database function, so the tick and its lots are
+  saved together or not at all: `tick_addition_with_lots`,
+  `tag_log_entry_with_lots`, `set_yeast_pitched_with_lots`. Cancel = no tick.
+- Removing the tick / tag or clearing the date returns the lots linked to it
+  (`untick_addition_with_lots`, `untag_log_entry_with_lots`; reason
+  Correction). Deleting a tick, tag, log entry or HBT with lots any other way
+  fails (`addition_lots_delete_guard`).
+- Source `addition`, reason Normal addition: needs accounting sign-off.
+- "Cellar adds completed" (Processing): every cellar addition and yeast line
+  has lots (page check and `batches_cellar_additions_guard`).
+- Overview: these lines show their lot codes; the button books an extra lot by
+  hand (`book_addition_lots`), for an addition without a tick.
 - A reason is required for every deviating row (UI blocks leaving it empty
   with an amber field; not a DB constraint).
 

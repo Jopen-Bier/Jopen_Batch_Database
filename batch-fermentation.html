@@ -40,6 +40,9 @@
   <script src="recipe-values.js"></script>
   <script src="batch-stages.js"></script>
   <script src="batch-ingredients.js"></script>
+  <script src="stock-units.js"></script>
+  <script src="order-picking.js"></script>
+  <script src="addition-lots.js"></script>
   <script src="batch-brews.js?v=20261103"></script>
   <script src="fermentation-log.js?v=20261030"></script>
   <script src="splits.js"></script>
@@ -51,7 +54,7 @@
     const page = {
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
       steps: [], entries: [], entryTags: [], tags: [], transfers: [], incoming: [], brews: [], tanks: [], tankMoves: [],
-      users: [], initialsOf: () => '', ferm: {}, specs: {}, ingredients: [], names: {},
+      users: [], initialsOf: () => '', ferm: {}, specs: {}, ingredients: [], names: {}, movements: [],
 
     };
     const fmt = (v, digits) => (v === null || v === undefined || v === '' ? '—'
@@ -115,6 +118,16 @@
         const { data } = await supabaseClient.from('ingredients').select('id, name').in('id', ids);
         (data || []).forEach((i) => { page.names[i.id] = i.name; });
       }
+      await loadMovements();
+    }
+
+    // Addition book-outs of this batch (lots per log tag); batches picked from stock only.
+    async function loadMovements() {
+      if (!fromStock()) { page.movements = []; return; }
+      const { data, error } = await supabaseClient.from('stock_movements')
+        .select('id, lot_id, quantity, batch_ingredient_id, source, log_entry_tag_id, lots(lot_code)')
+        .eq('batch_id', page.ctx.batch.id).eq('source', 'addition').order('id');
+      page.movements = error ? [] : data || [];
     }
 
     // ------------------------------------------------------------ saving
@@ -190,6 +203,56 @@
       return added;
     }
 
+    // ------------------------------------------------------------ lots of cellar additions (addition-lots.js)
+    const fromStock = () => !!(page.ctx && page.ctx.batch.lots_from_stock);
+    const lineName = (r) => page.names[r.ingredient_id] || r.note || '(no ingredient)';
+
+    // Cellar additions (and yeast) linked to a plan step that still need their lot.
+    const stepLotLines = (step) => (step ? (step.recipe_ingredient_ids || [])
+      .map((rid) => page.ingredients.find((r) => r.recipe_ingredient_id === rid)).filter(needsAdditionLot) : []);
+
+    // The plan step a new tag on this entry would tick off (no step named).
+    function stepTickedBy(entryId, tagId) {
+      const probe = { id: -1, entry_id: entryId, tag_id: tagId, batch_cellar_step_id: null };
+      return planProgress(page.steps, page.entries, page.entryTags.concat([probe])).stepOfTag.get(-1) || null;
+    }
+
+    const tagLots = (tagId) => additionLotsOf(page.movements, null, { logEntryTagId: tagId });
+    const lotCode = (lotId) => (page.movements.find((m) => m.lot_id === lotId) || {}).lots?.lot_code || '?';
+
+    /**
+     * Tags for these steps, with the lots of their cellar additions: one popup
+     * for all lines, then one tag per step (tag_log_entry_with_lots). Steps
+     * without such a line get a plain tag. Resolves false when cancelled.
+     */
+    async function addTagsWithLots(entryId, tagId, steps) {
+      const withLines = steps.filter((st) => stepLotLines(st).length);
+      const lines = withLines.flatMap((st) => stepLotLines(st).map((r) => ({
+        id: r.id, name: lineName(r), ingredientId: r.ingredient_id, sub: st.title,
+        need: batchAmount(r.addition_type, r.unit, r.quantity, amountCtx()),
+      })));
+      const saved = await openAdditionLotsDialog({
+        title: `${tagById(tagId).label} · which lot did you use?`, okLabel: 'Book out and tag', lines,
+        save: async (lots) => {
+          for (const st of withLines) {
+            if (page.entryTags.some((t) => t.entry_id === entryId && t.batch_cellar_step_id === st.id)) continue;   // done in an earlier try
+            const ids = stepLotLines(st).map((r) => r.id);
+            const { data, error } = await supabaseClient.rpc('tag_log_entry_with_lots', {
+              p_entry_id: entryId, p_tag_id: tagId, p_step_id: st.id, p_lots: lots.filter((x) => ids.includes(x.batch_ingredient_id)) });
+            if (error) return error.message;
+            page.entryTags.push({ id: data.id, entry_id: data.entry_id, tag_id: data.tag_id, batch_id: data.batch_id, batch_cellar_step_id: data.batch_cellar_step_id, created_by: data.created_by });
+          }
+          return null;
+        },
+      });
+      if (!saved) { renderSoon(); return false; }
+      await loadMovements();
+      for (const st of steps.filter((x) => !withLines.includes(x))) await addTag(entryId, tagId, st.id);
+      page.save.saved();
+      renderSoon();
+      return true;
+    }
+
     // Tags whose steps can be done in any order, so the log asks which one.
     // Other tags (cooling, dry hop, …) follow the plan order.
     const CHOOSE_STEP_TAGS = ['addition'];
@@ -202,9 +265,15 @@
     async function addTagWithChoice(entryId, tagId) {
       if (tagById(tagId).code === 'transfer') return addTransferTag(entryId, tagId);
       const open = CHOOSE_STEP_TAGS.includes(tagById(tagId).code) ? openStepsForTag(page.steps, page.entries, page.entryTags, tagId) : [];
-      if (open.length < 2) return addTag(entryId, tagId);
+      if (open.length < 2) {
+        const step = fromStock() ? stepTickedBy(entryId, tagId) : null;
+        if (stepLotLines(step).length) return addTagsWithLots(entryId, tagId, [step]);
+        return addTag(entryId, tagId);
+      }
       const chosen = await chooseStepsDialog(tagById(tagId).label, open);
       if (!chosen) return renderSoon();   // cancelled
+      const chosenSteps = chosen.map((id) => page.steps.find((st) => st.id === id));
+      if (fromStock() && chosenSteps.some((st) => stepLotLines(st).length)) return addTagsWithLots(entryId, tagId, chosenSteps);
       // One at a time: each insert lands in page.entryTags before the next.
       for (const stepId of chosen) {
         if (!(await addTag(entryId, tagId, stepId))) break;
@@ -307,6 +376,20 @@
     async function removeTag(entryTag) {
       const { entry_id: entryId, tag_id: tagId } = entryTag;
       const label = tagById(tagId).label;
+      const lots = tagLots(entryTag.id);
+      if (lots.length) {
+        // Lots on this tag: they go back to stock first (untag_log_entry_with_lots); no undo.
+        const ok = await confirmDialog({ title: `Remove tag “${label}”?`, okLabel: 'Remove',
+          text: `The lots booked out with it (${lots.map((p) => lotCode(p.lotId)).join(' + ')}) go back to stock; accounting sees the return as a correction. Tag it again to book the lot again.` });
+        if (!ok) return;
+        page.save.saving();
+        const { error } = await supabaseClient.rpc('untag_log_entry_with_lots', { p_entry_tag_id: entryTag.id });
+        if (error) { page.save.failed(error.message); return; }
+        page.entryTags = page.entryTags.filter((t) => t.id !== entryTag.id);
+        await loadMovements();
+        page.save.saved();
+        return renderSoon();
+      }
       const ok = await confirmDialog({ title: `Remove tag “${label}”?`, text: 'You can undo this right after removing. The removal is recorded in the audit trail.', okLabel: 'Remove' });
       if (!ok) return;
       page.save.saving();
@@ -320,6 +403,10 @@
 
     // Deleting an entry also deletes its tags; Undo puts both back.
     async function deleteEntry(entry) {
+      if (page.entryTags.some((t) => t.entry_id === entry.id && tagLots(t.id).length)) {
+        showMessage('This measurement has a tag with lots booked out. Remove that tag first (its lots go back to stock), then delete the measurement.', true);
+        return;
+      }
       const ok = await confirmDialog({ title: 'Delete this measurement?', text: 'You can undo this right after deleting. The deletion is recorded in the audit trail.' });
       if (!ok) return;
       const tags = page.entryTags.filter((t) => t.entry_id === entry.id);
@@ -548,7 +635,7 @@
             <td colspan="4">${page.canEdit ? `<button class="fl-fillbtn" type="button" data-gap-date="${l.date}">+ measurement ${l.count ? 'on ' + dmyOf(l.date).slice(0, 5) : 'this day'}</button>` : ''}</td></tr>`;
         }
         const e = l.entry;
-        const chips = page.entryTags.filter((t) => t.entry_id === e.id).map((t) => `<span class="br-chip"${stepOfTag.get(t.id) ? ` title="Ticks off: ${escapeHtml(stepOfTag.get(t.id).title)}"` : ''}>${escapeHtml(chipLabel(t))}${page.canEdit
+        const chips = page.entryTags.filter((t) => t.entry_id === e.id).map((t) => `<span class="br-chip"${stepOfTag.get(t.id) ? ` title="Ticks off: ${escapeHtml(stepOfTag.get(t.id).title)}"` : ''}>${escapeHtml(chipLabel(t))}${tagLots(t.id).length ? ` <span class="fl-chip-lot">· ${escapeHtml(tagLots(t.id).map((p) => lotCode(p.lotId)).join(' + '))}</span>` : ''}${page.canEdit
           ? `<button type="button" data-remove-tag="${t.id}" aria-label="Remove tag ${escapeHtml(tagById(t.tag_id).label)}">×</button>` : ''}</span>`).join('');
         return `<tr>
           <td class="n"><b>${dayText(l.days)}</b></td>

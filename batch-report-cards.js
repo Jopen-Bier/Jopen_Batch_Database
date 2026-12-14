@@ -32,6 +32,9 @@ async function insertBatchRow({ table, values, list, saveStatus, userId, stampUp
  * saveStatus, initialsOf }. cellHtml(line, kind 'brew'|'hbt', targetId, note) is
  * one table cell (note: small text under the box, e.g. the amount); handleChange(el) saves a tick (insert) or untick (delete) and
  * returns true when it handled the element.
+ * Lots (addition-lots.js): when ctx() also has withLots(lineId) → true, the tick goes through
+ * tickWithLots(lineId, kind, targetId) (resolves the new check row, or null when cancelled) and the
+ * untick through untickWithLots(check) (resolves true when done): the lot is chosen with the tick.
  */
 function createDosingChecks(ctx, renderSoon) {
   function cellHtml(line, kind, targetId, note) {
@@ -47,6 +50,13 @@ function createDosingChecks(ctx, renderSoon) {
     const lineId = Number(el.dataset.dosingLine), kind = el.dataset.dosingKind, targetId = Number(el.dataset.dosingTarget);
     const field = kind === 'brew' ? 'batch_brew_id' : 'batch_hbt_id';
     const check = dosingCheck(c.checks, lineId, kind, targetId);
+    if (c.withLots && c.withLots(lineId)) {
+      el.checked = !!check;   // the popup decides
+      if (!check) { const row = await c.tickWithLots(lineId, kind, targetId); if (row) c.checks.push(row); }
+      else if (await c.untickWithLots(check)) c.checks.splice(c.checks.indexOf(check), 1);
+      renderSoon();
+      return;
+    }
     if (el.checked && !check) {
       const row = await insertBatchRow({
         table: 'batch_dosing_checks', list: c.checks, saveStatus: c.saveStatus, userId: c.userId, stampUpdatedBy: false,

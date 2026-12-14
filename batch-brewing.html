@@ -49,6 +49,9 @@
   <script src="recipe-values.js"></script>
   <script src="batch-stages.js"></script>
   <script src="batch-ingredients.js"></script>
+  <script src="stock-units.js"></script>
+  <script src="order-picking.js"></script>
+  <script src="addition-lots.js"></script>
   <script src="batch-brews.js?v=20261103"></script>
   <script src="dosing-checks.js"></script>
   <script src="batch-report-shell.js"></script>
@@ -60,7 +63,7 @@
     const page = {
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
       brews: [], comments: [], users: [], initialsOf: () => '', tanks: [],
-      brewing: {}, specs: {}, ferm: {}, recipeComments: [], ingredients: [], names: {}, dosingChecks: [],
+      brewing: {}, specs: {}, ferm: {}, recipeComments: [], ingredients: [], names: {}, dosingChecks: [], movements: [],
       commentDraft: false,
     };
     const location_ = () => page.ctx.recipe.location;
@@ -111,6 +114,77 @@
         const { data } = await supabaseClient.from('ingredients').select('id, name').in('id', ids);
         (data || []).forEach((i) => { page.names[i.id] = i.name; });
       }
+      await loadMovements();
+    }
+
+    // ------------------------------------------------------------ yeast lots (addition-lots.js)
+    const fromStock = () => !!(page.ctx && page.ctx.batch.lots_from_stock);
+    const yeastLotLines = () => page.ingredients.filter((r) => r.addition_type === 'yeast' && needsAdditionLot(r));
+
+    async function loadMovements() {
+      if (!fromStock()) { page.movements = []; return; }
+      const { data, error } = await supabaseClient.from('stock_movements')
+        .select('id, lot_id, quantity, batch_ingredient_id, source, lots(lot_code)')
+        .eq('batch_id', page.ctx.batch.id).eq('source', 'addition').order('id');
+      page.movements = error ? [] : data || [];
+    }
+
+    function yeastLotCodes() {
+      return yeastLotLines().flatMap((r) => additionLotsOf(page.movements, r.id))
+        .map((p) => (page.movements.find((m) => m.lot_id === p.lotId) || {}).lots?.lot_code || '?').join(' + ');
+    }
+
+    /**
+     * "Pitched on" on a batch picked from stock: filling it in asks which yeast
+     * lot was used (no date without a lot); clearing it returns the lots.
+     */
+    async function setPitchedOn(el) {
+      if (page.pitchBusy) return;   // one change at a time (popup / confirm open)
+      page.pitchBusy = true;
+      try { return await changePitchedOn(el); } finally { page.pitchBusy = false; }
+    }
+
+    async function changePitchedOn(el) {
+      const b = page.ctx.batch;
+      const date = el.value || null;
+      const plain = () => {
+        const patch = { yeast_pitched_on: date };
+        if (date && !b.yeast_pitched_by) patch.yeast_pitched_by = page.user.id;   // default: who fills it in
+        return saveBatch(patch);
+      };
+      if (!fromStock() || !yeastLotLines().length || (date && b.yeast_pitched_on)) return plain();
+      if (!date) {
+        const codes = yeastLotCodes();
+        if (codes) {
+          const ok = await confirmDialog({ title: 'Clear the pitch date?', okLabel: 'Clear',
+            text: `The yeast lots booked out (${codes}) go back to stock; accounting sees the return as a correction.` });
+          if (!ok) { el.value = b.yeast_pitched_on || ''; return; }
+        }
+      }
+      const ctx = amountContext(b, page.ctx.recipe, page.ctx.stageRow);
+      let done = !date;
+      if (date) {
+        done = await openAdditionLotsDialog({
+          title: 'Yeast pitched · which lot did you use?', okLabel: 'Book out and save date',
+          lines: yeastLotLines().map((r) => ({ id: r.id, name: page.names[r.ingredient_id] || r.note || 'Yeast', ingredientId: r.ingredient_id,
+            need: /\/hl$/.test(r.unit || '') && !b.first_day_brew_count ? null : batchAmount('yeast', r.unit, r.quantity, ctx) })),
+          save: async (lots) => {
+            const { error } = await supabaseClient.rpc('set_yeast_pitched_with_lots', { p_batch_id: b.id, p_pitched_on: date, p_lots: lots });
+            return error ? error.message : null;
+          },
+        });
+      } else {
+        page.save.saving();
+        const { error } = await supabaseClient.rpc('set_yeast_pitched_with_lots', { p_batch_id: b.id, p_pitched_on: null, p_lots: [] });
+        if (error) { page.save.failed(error.message); done = false; }
+      }
+      if (done === null) return;   // a lot popup is already open
+      if (!done) { el.value = b.yeast_pitched_on || ''; return; }
+      b.yeast_pitched_on = date;
+      await loadMovements();
+      page.save.saved();
+      if (date && !b.yeast_pitched_by) return saveBatch({ yeast_pitched_by: page.user.id });
+      renderSoon();
     }
 
     // ------------------------------------------------------------ saving
@@ -405,6 +479,7 @@
         ${kr('Yeast strain', escapeHtml(strain))}
         ${kr('Brews on the first day', `<input class="br-in" id="bw-first-day-brews" inputmode="numeric" style="width:80px;" value="${escapeHtml(b.first_day_brew_count ?? '')}" aria-label="Brews on the first day"${dis()}>`)}
         ${kr('Weight', weight)}
+        ${fromStock() && yeastLotLines().length ? kr('Lot', yeastLotCodes() ? escapeHtml(yeastLotCodes()) : '<span class="br-note">asked when you fill in “Pitched on”</span>') : ''}
         ${kr('Temp. start · temp. max', escapeHtml(`${fmt(page.ferm.pitching_temp)} °C · ${fmt(page.ferm.main_ferm_temp)} °C`))}
         <div style="display:flex; gap:12px 22px; padding-top:6px; flex-wrap:wrap; align-items:flex-end;">
           <div class="br-field" style="padding-top:0;"><span class="br-label">Yeast Beast used?</span>${yesNo('yeast_rehydrated', b.yeast_rehydrated)}</div>
@@ -572,11 +647,7 @@
           el.classList.remove('bad');
           return applyFirstDayBrews(n);
         }
-        if (el.id === 'bw-pitched-on') {
-          const patch = { yeast_pitched_on: el.value || null };
-          if (el.value && !b.yeast_pitched_by) patch.yeast_pitched_by = page.user.id;   // default: who fills it in
-          return saveBatch(patch);
-        }
+        if (el.id === 'bw-pitched-on') return setPitchedOn(el);
         if (el.id === 'bw-draft-comment') return saveDraftComment();
         if (el.dataset.brew) {
           const brew = page.brews.find((x) => x.id === Number(el.dataset.brew));
