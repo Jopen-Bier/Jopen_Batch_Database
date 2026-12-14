@@ -389,5 +389,6 @@ batches from 26300 on had few or no lot numbers. Run again on the latest
 workbooks: 842 lot numbers filled (empty fields only). Where a batch has the
 same ingredient on two lines with different lots, the nth workbook line now
 goes to the nth app row (before, both rows got the same lot). "Amber 50" and
-"Pealed Roasted Barley" are matched to the app names. About 40 workbook lots
+"Pealed Roasted Barley" are matched to the app names, and (Jaap, 14-12)
+"Carafa Type 1" = "Carafa Special Type 1", "Candimic dark 78" = "73". About 40 workbook lots
 stay unmatched: the ingredient is not on the app recipe of that batch.

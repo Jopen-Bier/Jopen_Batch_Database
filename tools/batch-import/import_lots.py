@@ -27,7 +27,8 @@ DUTCH = [('oranjeschillen zoet', 'sweet orange peel'), ('oranjeschillen', 'orang
          ('gemoute ', 'malted '), ('vlokken', ' flakes'), ('mout', ' malt'), ('tarwe', 'wheat '), ('haver', 'oat '),
          ('gerste', 'barley '), ('rogge', 'rye '), ('maïs', 'corn '), ('mais', 'corn '),
          # spelling in the workbooks vs the app name (Jaap, 14-12)
-         ('pealed ', 'peeled '), ('amber 50', 'amber aromatic 50')]
+         ('pealed ', 'peeled '), ('amber 50', 'amber aromatic 50'),
+         ('carafa type', 'carafa special type'), ('candimic dark 78', 'candimic dark 73')]
 
 
 def key(name):
