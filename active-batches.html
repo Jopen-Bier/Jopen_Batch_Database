@@ -68,12 +68,12 @@
         .neq('stage', 'closed')
         .order('batch_id')),
       fetchAllRows(supabaseClient.from('batches')
-        .select('id, batch_number, name, brew_count, order_picking_date, order_picking_completed_at, glt_empty, glt_tank:tanks!batches_glt_tank_id_fkey(code), lt_tank:tanks!batches_lt_tank_id_fkey(code), recipes(name, version_major, version_minor, location)')
+        .select('id, batch_number, name, brew_count, order_picking_date, order_picking_completed_at, lots_from_stock, glt_empty, glt_tank:tanks!batches_glt_tank_id_fkey(code), lt_tank:tanks!batches_lt_tank_id_fkey(code), recipes(name, version_major, version_minor, location)')
         .or('status.is.null,status.neq.completed')
         .order('id'))]);
       if (stages.error || batches.error) throw (stages.error || batches.error);
       const stageById = new Map(stages.data.map((s) => [s.batch_id, s]));
-      return batches.data.filter((b) => stageById.has(b.id)).map((b) => toBatchRow(b, stageById.get(b.id)));
+      return batches.data.filter((b) => stageById.has(b.id)).map((b) => ({ ...toBatchRow(b, stageById.get(b.id)), lotsFromStock: !!b.lots_from_stock }));
     }
 
     function tileHtml(row) {
@@ -82,7 +82,8 @@
       const cls = 'br-tile' + (issue ? ' warn' : lines.isOk ? ' ok' : '') + (row.alsoIn ? ' also' : '');
       const title = `${row.batchNumber} · ${row.name}${issue ? ' · ' + issue : ''}`;
       // Each stage links to its own tab once that tab exists, else to the Overview.
-      const href = batchHref(row.stage, row.id);
+      // Not picked yet and picked from stock: straight into the picking list (14-12-2026).
+      const href = batchHref(row.stage, row.id) + (row.stage === 'raw' && row.lotsFromStock && !row.orderPickingComplete ? '#picking' : '');
       return `<a class="${cls}" href="${href}" target="_blank" rel="noopener" title="${escapeHtml(title)}">
         ${issue ? '<span class="br-bang" aria-label="Needs attention">!</span>' : ''}
         <div class="br-tile-top">

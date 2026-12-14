@@ -445,3 +445,34 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
   .br-rule { margin-left: 0; width: 100%; }
   .br-tiles { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 }
+
+/* ------------------------------------------------------------ order picking with lots (14-12-2026) */
+.pk-dialog { max-width: 980px; max-height: calc(100vh - 32px); overflow: auto; gap: 12px; }
+.pk-dialog.single { max-width: 760px; }
+.pk-group { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--br-muted); padding: 10px 0 2px; font-weight: 700; }
+.pk-line { border: 1px solid var(--br-line); border-radius: 10px; padding: 10px 12px; background: #fff; display: flex; flex-direction: column; gap: 6px; }
+.pk-line.ok { border-color: #b9cfa9; background: #fbfdf8; }
+.pk-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.pk-head b { font-size: 14px; }
+.pk-need { margin-left: auto; font-size: 13px; }
+.pk-chip { font-size: 12px; font-weight: 700; border-radius: 12px; padding: 2px 10px; white-space: nowrap; }
+.pk-chip.open, .pk-chip.no_amount { background: #f1eee5; color: #6b6355; }
+.pk-chip.short { background: #fdf1d8; color: #7a4f17; }
+.pk-chip.over, .pk-chip.unit { background: #f8dcd3; color: #a3492f; }
+.pk-chip.ok { background: #6f8f4e; color: #fff; }
+.pk-lots { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pk-lots td { padding: 4px 6px; border-top: 1px solid var(--br-line-soft); vertical-align: middle; }
+.pk-lots td.small { color: var(--br-muted); font-size: 12px; }
+.pk-booked { color: #4f6b38; font-size: 12px; white-space: nowrap; }
+.pk-add-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pk-add-row select { max-width: 420px; }
+.pk-foot { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--br-line); }
+.pk-msg { font-size: 12.5px; color: #7a4f17; }
+.pk-msg.ok { color: #4f6b38; }
+.pk-msg.err { color: #a3492f; }
+.pk-lotbtn { width: 100%; text-align: left; border: 1px solid var(--br-line); border-radius: 6px; background: #fff; padding: 5px 8px; font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-lotbtn.open, .pk-lotbtn.no_amount { color: var(--br-muted); border-style: dashed; }
+.pk-lotbtn.short { background: #fdf1d8; border-color: #e8c98b; color: #7a4f17; }
+.pk-lotbtn.over, .pk-lotbtn.unit { background: #f8dcd3; border-color: #e0a796; color: #a3492f; }
+.pk-lotbtn.ok { background: #eef4e7; border-color: #b9cfa9; color: #33473a; }
+.pk-lotbtn:disabled { cursor: default; }

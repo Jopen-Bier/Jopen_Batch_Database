@@ -1,0 +1,143 @@
+// ============================================================================
+// order-picking.js — order picking with lots from stock (Jaap, 14-12-2026).
+//
+// Malt, boil hops, brewing additions and dry hops of a batch are picked from
+// stock lots on the batch Overview. Every pick is a stock_movements row
+// (consumption, source 'order_picking', linked to the batch line); quantities
+// are in the lot unit, a negative one returns stock to the lot. A line is
+// complete when its lots add up to exactly the batch amount; "Order picking
+// complete" needs every line complete. After completion a change is a
+// correction (accounting sign-off). Book-out reasons are shared with Book out
+// material.
+//
+// Browser: <script src="order-picking.js"> after stock-units.js and
+// batch-ingredients.js. Node: require('../order-picking.js') (test:
+// tests/order-picking.test.js).
+// ============================================================================
+
+const PICKING_TYPES = ['malt', 'boil_hop', 'brewhouse_addition', 'dry_hop'];
+const PICKING_GROUPS = [
+  { key: 'malt', title: 'Malt', types: ['malt'] },
+  { key: 'boil_hop', title: 'Boil hops', types: ['boil_hop'] },
+  { key: 'brewhouse_addition', title: 'Brewing additions', types: ['brewhouse_addition'] },
+  { key: 'dry_hop', title: 'Dry hops', types: ['dry_hop'] },
+];
+
+// Book-out reasons (stock_movements.reason): exactly one per booking.
+const BOOK_OUT_REASONS = [
+  { code: 'normal', label: 'Normal addition', hint: 'On the recipe / batch, added as planned (e.g. a cellar addition or yeast)' },
+  { code: 'off_recipe', label: 'Off-recipe', hint: 'Not on the recipe at all' },
+  { code: 'spoilage', label: 'Spoilage', hint: 'Lost, damaged or thrown away' },
+  { code: 'correction', label: 'Correction', hint: 'Fixes an earlier booking or a count difference' },
+];
+
+const PICK_EPS = 1e-6;
+
+function reasonLabel(code) {
+  return (BOOK_OUT_REASONS.find((r) => r.code === code) || {}).label || code || '—';
+}
+
+/** Normal additions from order picking skip accounting sign-off; everything else needs it. */
+function needsSignOff(movement) {
+  return !(movement && movement.source === 'order_picking' && movement.reason === 'normal');
+}
+
+/** Reason of a pick: normal while picking, a correction once picking is complete. */
+function pickReason(orderPickingComplete) {
+  return orderPickingComplete ? 'correction' : 'normal';
+}
+
+/** Whether a batch line is picked from stock: one of the four types, not removed. */
+function isPickingLine(row) {
+  return !!row && PICKING_TYPES.includes(row.addition_type) && !row.is_removed;
+}
+
+/**
+ * Picked per lot of one batch line: [{ lotId, quantity }] in the lot unit,
+ * movements of that line added up, lots with nothing left on the line dropped.
+ */
+function picksByLot(movements, lineId) {
+  const per = new Map();
+  (movements || []).filter((m) => m.batch_ingredient_id === lineId && m.source === 'order_picking')
+    .forEach((m) => per.set(m.lot_id, (per.get(m.lot_id) || 0) + Number(m.quantity || 0)));
+  return [...per].map(([lotId, quantity]) => ({ lotId, quantity: Math.round(quantity * 1e6) / 1e6 }))
+    .filter((p) => Math.abs(p.quantity) > PICK_EPS);
+}
+
+/**
+ * Total picked for a line in the unit of its batch amount (needUnit), from
+ * picks [{ lotId, quantity }] and lots by id ({ unit }). null when a lot unit
+ * does not convert (g vs l): the line then cannot be complete.
+ */
+function pickedTotal(picks, lotsById, needUnit, convert) {
+  let total = 0;
+  for (const p of picks) {
+    const lot = lotsById.get ? lotsById.get(p.lotId) : lotsById[p.lotId];
+    const q = convert(p.quantity, lot ? lot.unit : null, needUnit);
+    if (q === null) return null;
+    total += q;
+  }
+  return total;
+}
+
+/**
+ * State of a line: 'no_amount' (no batch amount to pick), 'open' (nothing
+ * picked), 'short', 'over', 'ok', or 'unit' (a picked lot is in a unit that
+ * does not convert). need = { q, unit } or null; picked = number or null.
+ */
+function lineState(need, picked, pickCount) {
+  if (!need || !(need.q > 0)) return pickCount ? 'over' : 'no_amount';
+  if (!pickCount) return 'open';
+  if (picked === null) return 'unit';
+  const tol = Math.max(PICK_EPS, need.q * 1e-6);
+  if (Math.abs(picked - need.q) <= tol) return 'ok';
+  return picked > need.q ? 'over' : 'short';
+}
+
+/** Lines that stop "Order picking complete": every state but 'ok' and 'no_amount' with nothing picked. */
+function openLines(lines) {
+  return lines.filter((l) => l.state !== 'ok' && l.state !== 'no_amount');
+}
+
+/**
+ * Lots to offer for a line, oldest first: earliest best before date, then
+ * earliest received, then id. Only active lots with stock left, plus lots
+ * already picked on the line (so they stay visible when empty).
+ */
+function lotChoices(lots, pickedLotIds = []) {
+  const keep = new Set(pickedLotIds);
+  const key = (d) => (d ? String(d) : '9999-99-99');
+  return lots.filter((l) => keep.has(l.lot_id) || (l.status === 'active' && Number(l.remaining) > PICK_EPS))
+    .sort((a, b) => key(a.best_before_date).localeCompare(key(b.best_before_date))
+      || key(a.received_date).localeCompare(key(b.received_date)) || a.lot_id - b.lot_id);
+}
+
+/**
+ * Amount to suggest for a new lot on a line, in the lot unit: what is still
+ * missing, capped at what the lot has left. null when units do not convert.
+ */
+function suggestedPick(need, picked, lot, convert) {
+  if (!need || !(need.q > 0)) return null;
+  const missing = need.q - (picked || 0);
+  if (missing <= PICK_EPS) return null;
+  const inLot = convert(missing, need.unit, lot.unit);
+  if (inLot === null) return null;
+  const q = Math.min(inLot, Math.max(0, Number(lot.remaining) || 0));
+  return Math.round(q * 1000) / 1000;
+}
+
+/**
+ * Movement to book when a lot's amount on a line is set from `current` to
+ * `target` (lot unit): the difference, or null when nothing changes.
+ */
+function pickDelta(current, target) {
+  const d = Math.round(((Number(target) || 0) - (Number(current) || 0)) * 1e6) / 1e6;
+  return Math.abs(d) > PICK_EPS ? d : null;
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    PICKING_TYPES, PICKING_GROUPS, BOOK_OUT_REASONS, reasonLabel, needsSignOff, pickReason,
+    isPickingLine, picksByLot, pickedTotal, lineState, openLines, lotChoices, suggestedPick, pickDelta,
+  };
+}

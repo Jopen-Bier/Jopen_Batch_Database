@@ -55,6 +55,13 @@
   .vr-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; }
   .vr-checkbox-row { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 15px; }
   .vr-checkbox-row input { width: auto; }
+  /* Reason (14-12-2026): exactly one, required */
+  .vr-reasons { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 14px; }
+  .vr-reasons.missing { border-color: #e2b35b; background: #fffaf0; }
+  .vr-reasons .vr-reason { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; font-size: 15px; cursor: pointer; margin: 0;
+    text-transform: none; letter-spacing: 0; font-family: inherit; color: inherit; }
+  .vr-reason input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+  .vr-reason small { display: block; color: #6b6355; font-size: 12px; }
   #vr-manu-resultaten {
     position: absolute; z-index: 5; top: 100%; left: 0; right: 0;
     background: white; border: 1px solid var(--line); border-top: none; border-radius: 0 0 4px 4px;
@@ -157,7 +164,7 @@
       <section class="vr-block">
         <h2>Manual booking</h2>
         <p class="vr-meta">
-          Use this for Cellar additions / Yeast (always booked out later, once actually added), and for anything used off-recipe.
+          Use this for Cellar additions / Yeast (always booked out later, once actually added), and for anything used off-recipe. Malt, hops and brewing additions are picked on the batch Overview ("Pick lots"). Every booking here goes to accounting for sign-off.
         </p>
         <div id="vr-manu-geen-rechten" class="vr-geen-rechten" style="display:none;">
           You need editor access to book out stock.
@@ -184,19 +191,9 @@
               <label for="vr-manu-batch">Beer batch</label>
               <select id="vr-manu-batch"><option value="">Loading…</option></select>
             </div>
-            <div>
-              <div class="vr-checkbox-row" style="margin-top:26px;">
-                <input type="checkbox" id="vr-manu-adhoc" />
-                <label for="vr-manu-adhoc" style="margin:0;">Off-recipe (ad-hoc) — not on the recipe at all</label>
-              </div>
-              <div class="vr-checkbox-row">
-                <input type="checkbox" id="vr-manu-spoilage" />
-                <label for="vr-manu-spoilage" style="margin:0;">Spoilage</label>
-              </div>
-              <div class="vr-checkbox-row">
-                <input type="checkbox" id="vr-manu-correction" />
-                <label for="vr-manu-correction" style="margin:0;">Correction</label>
-              </div>
+            <div class="vr-field">
+              <label id="vr-manu-reasons-label">Reason *</label>
+              <div class="vr-reasons missing" id="vr-manu-reasons" role="group" aria-labelledby="vr-manu-reasons-label"></div>
             </div>
           </div>
           <div class="vr-field"><label for="vr-manu-notitie">Notes</label><textarea id="vr-manu-notitie" rows="2" placeholder="e.g. which recipe line this covers, or why it's off-recipe"></textarea></div>
@@ -238,6 +235,7 @@
   <script src="jopen-utils.js"></script>
   <script src="db-legacy-names.js"></script>
   <script src="nav.js"></script>
+  <script src="order-picking.js"></script>
   <script>
     let alleIngredienten = [];       // {id, naam, dichtheid, usesAlphaPct}
     let alleOpenBatches = [];
@@ -449,12 +447,22 @@
     document.getElementById('vr-manu-eenheid').addEventListener('change', vrManuConversieInfoBijwerken);
     document.getElementById('vr-manu-hoeveelheid').addEventListener('input', vrManuConversieInfoBijwerken);
 
+    // Reason (14-12-2026): exactly one of the four boxes; ticking one clears the others.
+    document.getElementById('vr-manu-reasons').innerHTML = BOOK_OUT_REASONS.map(r => `
+      <label class="vr-reason"><input type="checkbox" data-reason="${r.code}"><span><b>${escapeHtml(r.label)}</b><small>${escapeHtml(r.hint)}</small></span></label>`).join('');
+    const vrManuReden = () => (document.querySelector('#vr-manu-reasons input:checked') || {}).dataset?.reason || null;
+    document.getElementById('vr-manu-reasons').addEventListener('change', (e) => {
+      document.querySelectorAll('#vr-manu-reasons input').forEach(x => { if (x !== e.target) x.checked = false; });
+      document.getElementById('vr-manu-reasons').classList.toggle('missing', !vrManuReden());
+      werkManuKnopBij();
+    });
+
     function werkManuKnopBij() {
       const lot = document.getElementById('vr-manu-lot').value;
       const hoeveelheid = document.getElementById('vr-manu-hoeveelheid').value.trim();
       const eenheid = document.getElementById('vr-manu-eenheid').value;
       const batch = document.getElementById('vr-manu-batch').value;
-      document.getElementById('vr-manu-btn').disabled = !(magBewerken && geselecteerdIngredientManu && lot && hoeveelheid !== '' && eenheid && batch);
+      document.getElementById('vr-manu-btn').disabled = !(magBewerken && geselecteerdIngredientManu && lot && hoeveelheid !== '' && eenheid && batch && vrManuReden());
     }
     ['vr-manu-lot','vr-manu-hoeveelheid','vr-manu-eenheid','vr-manu-batch'].forEach(id => {
       document.getElementById(id).addEventListener('input', werkManuKnopBij);
@@ -464,7 +472,8 @@
     document.getElementById('vr-manu-btn').addEventListener('click', async () => {
       const melding = document.getElementById('vr-manu-melding');
       const { data: { session } } = await supabaseClient.auth.getSession();
-      const isAdhoc = document.getElementById('vr-manu-adhoc').checked;
+      const reden = vrManuReden();
+      if (!reden) { melding.textContent = 'Choose a reason first.'; melding.className = 'vr-melding fout'; return; }
 
       const lotId = document.getElementById('vr-manu-lot').value;
       const lot = vrManuLots.find(l => String(l.id) === String(lotId));
@@ -491,9 +500,8 @@
         ingevoerde_eenheid: isConversie ? ingevoerdeEenheid : null,
         batch_id: Number(document.getElementById('vr-manu-batch').value),
         notitie: document.getElementById('vr-manu-notitie').value.trim() || null,
-        off_recipe: isAdhoc,
-        is_spoilage: document.getElementById('vr-manu-spoilage').checked,
-        is_correction: document.getElementById('vr-manu-correction').checked,
+        reason: reden,
+        source: 'manual',
         // Elke handmatige/latere boeking gaat via deze pagina, ongeacht of hij aan een
         // receptregel hangt (Kelder/Gist) of echt off-recipe is -- allebei moeten
         // door accounting afgetekend worden. Alleen de automatische uitboeking bij
@@ -511,9 +519,8 @@
       melding.className = 'vr-melding ok';
       document.getElementById('vr-manu-hoeveelheid').value = '';
       document.getElementById('vr-manu-notitie').value = '';
-      document.getElementById('vr-manu-adhoc').checked = false;
-      document.getElementById('vr-manu-spoilage').checked = false;
-      document.getElementById('vr-manu-correction').checked = false;
+      document.querySelectorAll('#vr-manu-reasons input').forEach(x => { x.checked = false; });
+      document.getElementById('vr-manu-reasons').classList.add('missing');
       document.getElementById('vr-manu-conversie-info').textContent = '';
       werkManuKnopBij();
     });
@@ -559,7 +566,7 @@
 
       const { data, error } = await supabaseClient
         .from('stock_movements')
-        .select(`id, aangemaakt_op:created_at, notitie:note, hoeveelheid:quantity, off_recipe, is_spoilage, is_correction,
+        .select(`id, aangemaakt_op:created_at, notitie:note, hoeveelheid:quantity, reason, source,
           ingevoerde_hoeveelheid:entered_quantity, ingevoerde_eenheid:entered_unit, geboekt_in_boekhouding:booked_in_accounting, geboekt_op:booked_at,
           batches(batchnummer:batch_number, naam:name), grondstof_lots:lots(lotcode:lot_code, eenheid:unit, ingredients(id, naam:name)),
           users!stock_movements_created_by_fkey(name),
@@ -571,7 +578,8 @@
         inhoud.innerHTML = `<div style="color:#a33f2c;">Could not load: ${escapeHtml(error.message)}</div>`;
         return;
       }
-      vrBoekMutaties = data || [];
+      // Normal additions from order picking need no sign-off (Jaap, 14-12): not listed here.
+      vrBoekMutaties = (data || []).filter(needsSignOff);
       if (!vrBoekMaand && vrBoekMutaties.length > 0) vrBoekMaand = vrMaandSleutel(vrBoekMutaties[0].aangemaakt_op);
       renderMaandTabs();
       vrBoekOpen = new Set();
@@ -644,9 +652,8 @@
 
     function vrBoekVlagBadges(m) {
       let html = '';
-      if (m.off_recipe) html += '<span class="status-pill status-flag">Off-recipe</span> ';
-      if (m.is_spoilage) html += '<span class="status-pill status-flag">Spoilage</span> ';
-      if (m.is_correction) html += '<span class="status-pill status-correction">Correction</span> ';
+      if (m.reason) html += `<span class="status-pill ${m.reason === 'correction' ? 'status-correction' : m.reason === 'normal' ? 'status-ok' : 'status-flag'}">${escapeHtml(reasonLabel(m.reason))}</span> `;
+      if (m.source === 'order_picking') html += '<span class="status-pill status-flag">Order picking</span> ';
       return html;
     }
 
@@ -687,7 +694,7 @@
             <div class="vr-boek-groep-body" style="${open ? '' : 'display:none;'}">
               <table class="vr-table">
                 <thead><tr>
-                  <th>Date</th><th>Lot</th><th>Batch</th><th>Qty</th><th>Requested by</th><th>Flags</th><th>Status</th><th></th>
+                  <th>Date</th><th>Lot</th><th>Batch</th><th>Qty</th><th>Requested by</th><th>Reason</th><th>Status</th><th></th>
                 </tr></thead>
                 <tbody>
                   ${g.mutaties.map(m => `
@@ -762,9 +769,8 @@
         ['Quantity', `${m.hoeveelheid ?? '—'} ${m.grondstof_lots?.eenheid || ''}`],
         ...(m.ingevoerde_hoeveelheid != null ? [['Entered as', `${m.ingevoerde_hoeveelheid} ${m.ingevoerde_eenheid || ''}`]] : []),
         ['Requested by', m.users?.name || '—'],
-        ['Off-recipe', m.off_recipe ? 'Yes' : 'No'],
-        ['Spoilage', m.is_spoilage ? 'Yes' : 'No'],
-        ['Correction', m.is_correction ? 'Yes' : 'No'],
+        ['Reason', reasonLabel(m.reason)],
+        ['Booked from', m.source === 'order_picking' ? 'Order picking (batch Overview)' : 'Book out material / Stock overview'],
         ['Notes', m.notitie || '—'],
         ['Status', m.geboekt_in_boekhouding ? 'Signed off' : 'Pending'],
         ...(m.geboekt_in_boekhouding ? [

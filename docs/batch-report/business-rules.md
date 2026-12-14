@@ -67,7 +67,26 @@ ignoring case; no longer generated from the name (21-10).
   amount. Added and then removed = no change.
 - Inventory effect text: order picking not complete → "Picking list updated";
   complete → positive Δ "Extra issue · <lot>", negative "Return to same lot ·
-  <lot>". (Booking these movements is parked.)
+  <lot>". On a batch with `lots_from_stock` a changed amount after completion
+  opens the line's lot popup; the difference is booked as a Correction.
+
+## Order picking with lots (`order-picking.js`, batches with `lots_from_stock`)
+- Lines: malt, boil hops, brewing additions, dry hops with an amount. A removed
+  line stays in the list while it still has picked lots (to return them).
+- Need = batch amount (`summaryAmount`); picked = sum of `order_picking`
+  movements per lot, converted to the batch unit (`stock-units.js`).
+- State per line: ok (exact, relative 1e-6), short, over, open (nothing
+  picked), unit (lot unit does not convert), no_amount.
+- Choosing a lot books the missing amount, capped at the lot's remaining stock
+  (oldest best-before, then received date, first). Changing an amount books
+  the difference; 0 or the bin returns everything to that lot.
+- Reason: Normal addition before completion, Correction after.
+- "Order picking complete": page needs every line ok; the database
+  (`batches_order_picking_guard`) needs at least one positive pick per line.
+- Database (`stock_movements_guard`): the line belongs to the batch, the lot is
+  the same ingredient group, and a lot never goes below zero.
+- Accounting sign-off lists every book-out except Normal additions from order
+  picking (`needsSignOff`).
 - A reason is required for every deviating row (UI blocks leaving it empty
   with an amber field; not a DB constraint).
 

@@ -238,11 +238,11 @@
     "geboekt_op": "booked_at",
     "aangemaakt_door": "created_by",
     "aangemaakt_op": "created_at",
-    "off_recipe": "off_recipe",
     "ingevoerde_hoeveelheid": "entered_quantity",
     "ingevoerde_eenheid": "entered_unit",
-    "is_spoilage": "is_spoilage",
-    "is_correction": "is_correction"
+    "reason": "reason",
+    "source": "source",
+    "batch_ingredient_id": "batch_ingredient_id"
    },
    "notes": {
     "type": "Waarden: ontvangst→receipt, reservering→reservation, uitboeking→issue, correctie→correction"
