@@ -114,6 +114,28 @@ $$;
 
 
 --
+-- Name: addition_lots_delete_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.addition_lots_delete_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_net numeric;
+begin
+  select sum(quantity) into v_net from public.stock_movements
+   where (tg_table_name = 'batch_dosing_checks' and dosing_check_id = old.id)
+      or (tg_table_name = 'fermentation_log_entry_tags' and log_entry_tag_id = old.id);
+  if coalesce(v_net, 0) > 0.0000005 then
+    raise exception 'Lots are booked out on this addition: remove the tick (or tag) itself first, so the lots go back to stock.';
+  end if;
+  return old;
+end;
+$$;
+
+
+--
 -- Name: admin_get_last_logins(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -162,6 +184,113 @@ begin
   where b.status = 'planned'
     and not exists (select 1 from batch_cellar_steps s where s.batch_id = b.id);
   return v_n;
+end;
+$$;
+
+
+--
+-- Name: batches_cellar_additions_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.batches_cellar_additions_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_open text;
+begin
+  if new.lots_from_stock and new.cellar_additions_done and not coalesce(old.cellar_additions_done, false) then
+    select string_agg(coalesce(i.name, '?'), ', ' order by bi.addition_type desc, bi.sort_order, bi.id) into v_open
+      from public.batch_ingredients bi
+      left join public.ingredients i on i.id = bi.ingredient_id
+     where bi.batch_id = new.id and not coalesce(bi.is_removed, false)
+       and bi.addition_type in ('cellar_addition', 'yeast')
+       and coalesce(bi.quantity, 0) <> 0
+       and coalesce((select sum(m.quantity) from public.stock_movements m where m.batch_ingredient_id = bi.id), 0) <= 0;
+    if v_open is not null then
+      raise exception 'Cellar adds are not complete: no lot yet for %.', v_open;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+
+--
+-- Name: batches_order_picking_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.batches_order_picking_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_open text;
+begin
+  if new.lots_from_stock and new.order_picking_completed_at is not null and old.order_picking_completed_at is null then
+    select string_agg(coalesce(i.name, '?'), ', ' order by bi.sort_order, bi.id) into v_open
+      from public.batch_ingredients bi
+      left join public.ingredients i on i.id = bi.ingredient_id
+     where bi.batch_id = new.id and not coalesce(bi.is_removed, false)
+       and bi.addition_type in ('malt', 'boil_hop', 'brewhouse_addition', 'dry_hop')
+       and coalesce(bi.quantity, 0) <> 0
+       and coalesce((select sum(m.quantity) from public.stock_movements m
+                      where m.batch_ingredient_id = bi.id and m.source = 'order_picking'), 0) <= 0;
+    if v_open is not null then
+      raise exception 'Order picking is not complete: no lot yet for %.', v_open;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+
+--
+-- Name: book_addition_lots(bigint, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.book_addition_lots(p_batch_id bigint, p_lots jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  if not public.can_edit('batches') then raise exception 'No edit rights on batches.'; end if;
+  if jsonb_array_length(coalesce(p_lots, '[]'::jsonb)) = 0 then raise exception 'Choose a lot.'; end if;
+  perform public.book_addition_lots_internal(p_batch_id, p_lots, null, null);
+end;
+$$;
+
+
+--
+-- Name: book_addition_lots_internal(bigint, jsonb, bigint, bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.book_addition_lots_internal(p_batch_id bigint, p_lots jsonb, p_dosing_check_id bigint, p_log_entry_tag_id bigint) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_item jsonb;
+  v_line public.batch_ingredients;
+  v_q numeric;
+begin
+  for v_item in select * from jsonb_array_elements(coalesce(p_lots, '[]'::jsonb)) loop
+    select * into v_line from public.batch_ingredients where id = (v_item->>'batch_ingredient_id')::bigint;
+    if v_line.id is null or v_line.batch_id <> p_batch_id then
+      raise exception 'This addition line is not on this batch.';
+    end if;
+    if v_line.addition_type not in ('cellar_addition', 'yeast') then
+      raise exception 'Only yeast and cellar additions are booked here.';
+    end if;
+    v_q := (v_item->>'quantity')::numeric;
+    if v_q is null or v_q <= 0 then
+      raise exception 'Enter an amount above 0 for every lot.';
+    end if;
+    insert into public.stock_movements (lot_id, movement_type, quantity, batch_id, batch_ingredient_id, source, reason,
+                                        dosing_check_id, log_entry_tag_id, created_by)
+    values ((v_item->>'lot_id')::bigint, 'consumption', v_q, p_batch_id, v_line.id, 'addition', 'normal',
+            p_dosing_check_id, p_log_entry_tag_id, auth.uid());
+  end loop;
 end;
 $$;
 
@@ -1198,6 +1327,57 @@ $$;
 
 
 --
+-- Name: require_addition_lots(bigint, bigint[], jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.require_addition_lots(p_batch_id bigint, p_line_ids bigint[], p_lots jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_missing text;
+begin
+  if not coalesce((select lots_from_stock from public.batches where id = p_batch_id), false) then return; end if;
+  select string_agg(coalesce(i.name, '?'), ', ') into v_missing
+    from public.batch_ingredients bi left join public.ingredients i on i.id = bi.ingredient_id
+   where bi.id = any(p_line_ids) and not coalesce(bi.is_removed, false) and (bi.quantity is null or bi.quantity <> 0)
+     and bi.addition_type in ('cellar_addition', 'yeast')
+     and not exists (select 1 from jsonb_array_elements(coalesce(p_lots, '[]'::jsonb)) x
+                      where (x->>'batch_ingredient_id')::bigint = bi.id and (x->>'quantity')::numeric > 0);
+  if v_missing is not null then
+    raise exception 'Choose the lot used for %.', v_missing;
+  end if;
+end;
+$$;
+
+
+--
+-- Name: return_addition_lots_internal(bigint, bigint, bigint, boolean, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.return_addition_lots_internal(p_batch_id bigint, p_dosing_check_id bigint, p_log_entry_tag_id bigint, p_yeast boolean, p_note text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  -- The return keeps the link to the tick / tag, so its net is 0 before the tick goes.
+  insert into public.stock_movements (lot_id, movement_type, quantity, batch_id, batch_ingredient_id, source, reason, note,
+                                      dosing_check_id, log_entry_tag_id, created_by)
+  select m.lot_id, 'consumption', -sum(m.quantity), p_batch_id, m.batch_ingredient_id, 'addition', 'correction', p_note,
+         m.dosing_check_id, m.log_entry_tag_id, auth.uid()
+    from public.stock_movements m
+    join public.batch_ingredients bi on bi.id = m.batch_ingredient_id
+   where m.batch_id = p_batch_id and m.source = 'addition'
+     and ((p_dosing_check_id is not null and m.dosing_check_id = p_dosing_check_id)
+       or (p_log_entry_tag_id is not null and m.log_entry_tag_id = p_log_entry_tag_id)
+       or (p_yeast and bi.addition_type = 'yeast'))
+   group by m.lot_id, m.batch_ingredient_id, m.dosing_check_id, m.log_entry_tag_id
+  having abs(sum(m.quantity)) > 0.0000005;
+end;
+$$;
+
+
+--
 -- Name: save_recipe(bigint, text, jsonb, text, text, integer, integer); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1514,6 +1694,30 @@ $$;
 
 
 --
+-- Name: set_yeast_pitched_with_lots(bigint, date, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.set_yeast_pitched_with_lots(p_batch_id bigint, p_pitched_on date, p_lots jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_lines bigint[];
+begin
+  if not public.can_edit('batches') then raise exception 'No edit rights on batches.'; end if;
+  if p_pitched_on is null then
+    perform public.return_addition_lots_internal(p_batch_id, null, null, true, 'Returned: yeast pitch date cleared');
+  else
+    select array_agg(id) into v_lines from public.batch_ingredients where batch_id = p_batch_id and addition_type = 'yeast';
+    perform public.require_addition_lots(p_batch_id, coalesce(v_lines, '{}'), p_lots);
+    perform public.book_addition_lots_internal(p_batch_id, p_lots, null, null);
+  end if;
+  update public.batches set yeast_pitched_on = p_pitched_on where id = p_batch_id;
+end;
+$$;
+
+
+--
 -- Name: snapshot_batch_cellar_steps(bigint); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1687,6 +1891,43 @@ $_$;
 
 
 --
+-- Name: stock_movements_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.stock_movements_guard() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_line  public.batch_ingredients;
+  v_left  numeric;
+begin
+  if new.batch_ingredient_id is not null then
+    select * into v_line from public.batch_ingredients where id = new.batch_ingredient_id;
+    if v_line.batch_id is distinct from new.batch_id then
+      raise exception 'The batch line belongs to another batch.';
+    end if;
+    if not exists (select 1 from public.lots l
+                     join public.ingredients li on li.id = l.ingredient_id
+                     join public.ingredients bi on bi.id = v_line.ingredient_id
+                    where l.id = new.lot_id and li.ingredient_group_id = bi.ingredient_group_id) then
+      raise exception 'This lot is not an ingredient of this batch line.';
+    end if;
+  end if;
+
+  if new.lot_id is not null and new.movement_type = 'consumption' then
+    select remaining into v_left from public.lot_balances where lot_id = new.lot_id;
+    if v_left < -0.0005 then
+      raise exception 'Lot has only % left: cannot book out more than its stock.',
+        round(v_left + new.quantity - case when tg_op = 'UPDATE' then old.quantity else 0 end, 3);
+    end if;
+  end if;
+  return null;
+end;
+$$;
+
+
+--
 -- Name: supplier_order_contact(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1786,6 +2027,97 @@ $$;
 COMMENT ON FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) IS 'Makes / updates / removes the filling session (and filling report line) of a fill on a transport tank from its Processing readings.';
 
 
+SET default_tablespace = '';
+
+SET default_table_access_method = heap;
+
+--
+-- Name: fermentation_log_entry_tags; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fermentation_log_entry_tags (
+    entry_id bigint NOT NULL,
+    tag_id bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    id bigint NOT NULL,
+    batch_cellar_step_id bigint
+);
+
+
+--
+-- Name: tag_log_entry_with_lots(bigint, bigint, bigint, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tag_log_entry_with_lots(p_entry_id bigint, p_tag_id bigint, p_step_id bigint, p_lots jsonb) RETURNS public.fermentation_log_entry_tags
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_batch_id bigint;
+  v_lines bigint[];
+  v_tag public.fermentation_log_entry_tags;
+begin
+  if not public.can_edit('batches') then raise exception 'No edit rights on batches.'; end if;
+  select batch_id into v_batch_id from public.fermentation_log_entries where id = p_entry_id;
+  if v_batch_id is null then raise exception 'This log entry no longer exists.'; end if;
+  select array_agg(bi.id) into v_lines
+    from public.batch_cellar_steps s
+    join public.batch_ingredients bi on bi.batch_id = s.batch_id and bi.recipe_ingredient_id = any(s.recipe_ingredient_ids)
+   where s.id = p_step_id and s.batch_id = v_batch_id;
+  perform public.require_addition_lots(v_batch_id, coalesce(v_lines, '{}'), p_lots);
+  if exists (select 1 from jsonb_array_elements(coalesce(p_lots, '[]'::jsonb)) x
+              where not ((x->>'batch_ingredient_id')::bigint = any(coalesce(v_lines, '{}')))) then
+    raise exception 'A lot is for a line that is not part of this step.';
+  end if;
+  insert into public.fermentation_log_entry_tags (entry_id, tag_id, batch_id, batch_cellar_step_id, created_by)
+  values (p_entry_id, p_tag_id, v_batch_id, p_step_id, auth.uid())
+  returning * into v_tag;
+  perform public.book_addition_lots_internal(v_batch_id, p_lots, null, v_tag.id);
+  return v_tag;
+end;
+$$;
+
+
+--
+-- Name: batch_dosing_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.batch_dosing_checks (
+    id bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    batch_ingredient_id bigint NOT NULL,
+    batch_brew_id bigint,
+    batch_hbt_id bigint,
+    checked_at timestamp with time zone DEFAULT now() NOT NULL,
+    checked_by uuid DEFAULT auth.uid(),
+    CONSTRAINT batch_dosing_checks_one_target CHECK ((num_nonnulls(batch_brew_id, batch_hbt_id) = 1))
+);
+
+
+--
+-- Name: tick_addition_with_lots(bigint, bigint, bigint, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.tick_addition_with_lots(p_batch_id bigint, p_batch_ingredient_id bigint, p_batch_hbt_id bigint, p_lots jsonb) RETURNS public.batch_dosing_checks
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_check public.batch_dosing_checks;
+begin
+  if not public.can_edit('batches') then raise exception 'No edit rights on batches.'; end if;
+  perform public.require_addition_lots(p_batch_id, array[p_batch_ingredient_id], p_lots);
+  insert into public.batch_dosing_checks (batch_id, batch_ingredient_id, batch_hbt_id, checked_by, checked_at)
+  values (p_batch_id, p_batch_ingredient_id, p_batch_hbt_id, auth.uid(), now())
+  returning * into v_check;
+  perform public.book_addition_lots_internal(p_batch_id, p_lots, v_check.id, null);
+  return v_check;
+end;
+$$;
+
+
 --
 -- Name: tolerance_value(text); Type: FUNCTION; Schema: public; Owner: -
 --
@@ -1858,6 +2190,46 @@ $$;
 
 
 --
+-- Name: untag_log_entry_with_lots(bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.untag_log_entry_with_lots(p_entry_tag_id bigint) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_tag public.fermentation_log_entry_tags;
+begin
+  if not public.can_delete('batches') then raise exception 'No delete rights on batches.'; end if;
+  select * into v_tag from public.fermentation_log_entry_tags where id = p_entry_tag_id;
+  if v_tag.id is null then raise exception 'This tag no longer exists.'; end if;
+  perform public.return_addition_lots_internal(v_tag.batch_id, null, v_tag.id, false, 'Returned: fermentation log tag removed');
+  delete from public.fermentation_log_entry_tags where id = v_tag.id;
+end;
+$$;
+
+
+--
+-- Name: untick_addition_with_lots(bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.untick_addition_with_lots(p_check_id bigint) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_check public.batch_dosing_checks;
+begin
+  if not public.can_edit('batches') then raise exception 'No edit rights on batches.'; end if;
+  select * into v_check from public.batch_dosing_checks where id = p_check_id;
+  if v_check.id is null then raise exception 'This tick no longer exists.'; end if;
+  perform public.return_addition_lots_internal(v_check.batch_id, v_check.id, null, false, 'Returned: processing tick removed');
+  delete from public.batch_dosing_checks where id = v_check.id;
+end;
+$$;
+
+
+--
 -- Name: water_settings_log(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1888,10 +2260,6 @@ CREATE FUNCTION public.water_settings_stamp() RETURNS trigger
                                                                            end;
                                                                            $$;
 
-
-SET default_tablespace = '';
-
-SET default_table_access_method = heap;
 
 --
 -- Name: access_tokens; Type: TABLE; Schema: claude_connector; Owner: -
@@ -2188,22 +2556,6 @@ ALTER TABLE public.batch_documents ALTER COLUMN id ADD GENERATED ALWAYS AS IDENT
 
 
 --
--- Name: batch_dosing_checks; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.batch_dosing_checks (
-    id bigint NOT NULL,
-    batch_id bigint NOT NULL,
-    batch_ingredient_id bigint NOT NULL,
-    batch_brew_id bigint,
-    batch_hbt_id bigint,
-    checked_at timestamp with time zone DEFAULT now() NOT NULL,
-    checked_by uuid DEFAULT auth.uid(),
-    CONSTRAINT batch_dosing_checks_one_target CHECK ((num_nonnulls(batch_brew_id, batch_hbt_id) = 1))
-);
-
-
---
 -- Name: batch_dosing_checks_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -2384,6 +2736,7 @@ CREATE TABLE public.batches (
     is_received_beer boolean DEFAULT false NOT NULL,
     received_at timestamp with time zone,
     received_volume_hl numeric,
+    lots_from_stock boolean DEFAULT true NOT NULL,
     CONSTRAINT batches_first_day_brew_count_check CHECK ((first_day_brew_count > 0)),
     CONSTRAINT batches_received_beer_check CHECK (((is_received_beer OR ((received_at IS NULL) AND (received_volume_hl IS NULL))) AND ((NOT is_received_beer) OR (COALESCE(brew_count, (0)::numeric) = (0)::numeric)) AND ((received_volume_hl IS NULL) OR (received_volume_hl > (0)::numeric)))),
     CONSTRAINT batches_status_check CHECK ((status = ANY (ARRAY['planned'::text, 'brewing'::text, 'fermenting'::text, 'processing'::text, 'filling'::text, 'completed'::text]))),
@@ -2410,6 +2763,13 @@ COMMENT ON COLUMN public.batches.received_at IS 'When the received beer arrived 
 --
 
 COMMENT ON COLUMN public.batches.received_volume_hl IS 'Volume of the received beer in hl.';
+
+
+--
+-- Name: COLUMN batches.lots_from_stock; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.batches.lots_from_stock IS 'Malt, boil hops, brewing additions and dry hops are picked from stock lots (order picking) instead of typed lot numbers. False for batches brewed before 14-12-2026.';
 
 
 --
@@ -2452,21 +2812,6 @@ CREATE TABLE public.fermentation_log_entries (
 
 
 --
--- Name: fermentation_log_entry_tags; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.fermentation_log_entry_tags (
-    entry_id bigint NOT NULL,
-    tag_id bigint NOT NULL,
-    batch_id bigint NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    created_by uuid DEFAULT auth.uid(),
-    id bigint NOT NULL,
-    batch_cellar_step_id bigint
-);
-
-
---
 -- Name: filling_sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2495,10 +2840,51 @@ CREATE TABLE public.filling_sessions (
     fill_tube_checked_first_by uuid,
     fill_tube_checked_end_by uuid,
     burst_bottles_controlled_by uuid,
+    product_id bigint,
+    brewery_id bigint,
+    best_before_date date,
+    reported_by uuid,
+    comment text,
+    CONSTRAINT filling_sessions_best_before_date_check CHECK (((best_before_date IS NULL) OR (filling_date IS NULL) OR (best_before_date > filling_date))),
     CONSTRAINT filling_sessions_package_format_check CHECK ((package_format = ANY (ARRAY['bottle'::text, 'can'::text, 'keg'::text, 'tank'::text]))),
     CONSTRAINT filling_sessions_session_number_check CHECK ((session_number > 0)),
     CONSTRAINT filling_sessions_volume_hl_check CHECK ((volume_hl >= (0)::numeric))
 );
+
+
+--
+-- Name: COLUMN filling_sessions.product_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.filling_sessions.product_id IS 'Sales name filled in this session (default: recipe_default_products for the recipe).';
+
+
+--
+-- Name: COLUMN filling_sessions.brewery_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.filling_sessions.brewery_id IS 'Client of this filling (default: the product''s brewery, else the recipe''s).';
+
+
+--
+-- Name: COLUMN filling_sessions.best_before_date; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.filling_sessions.best_before_date IS 'Filling date + the product''s best-before months for this package; editable.';
+
+
+--
+-- Name: COLUMN filling_sessions.reported_by; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.filling_sessions.reported_by IS 'Who entered the numbers in the filling report (default: the logged-in user).';
+
+
+--
+-- Name: COLUMN filling_sessions.comment; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.filling_sessions.comment IS 'Free text from the filling report, shown in the Filling overview.';
 
 
 --
@@ -3721,6 +4107,8 @@ CREATE TABLE public.ingredients (
     stock_unit text,
     mdrank_code text,
     mdrank_code_2 text,
+    cross_contact_allergens jsonb,
+    CONSTRAINT ingredients_cross_contact_allergens_check CHECK (((cross_contact_allergens IS NULL) OR ((jsonb_typeof(cross_contact_allergens) = 'array'::text) AND (NOT jsonb_path_exists(cross_contact_allergens, 'strict $[*]?(@.type() != "object")'::jsonpath)) AND (NOT jsonb_path_exists(cross_contact_allergens, '$[*]?((!(@."allergen" like_regex "^(gluten|crustaceans|eggs|fish|peanuts|soybeans|milk|nuts|celery|mustard|sesame|sulphites|lupin|molluscs)$") || !(@."basis" == "food" || @."basis" == "protein")) || exists (@."max_mg_per_kg") && !(@."max_mg_per_kg" == null || @."max_mg_per_kg".type() == "number" && @."max_mg_per_kg" >= 0))'::jsonpath))))),
     CONSTRAINT ingredients_malt_equivalent_check CHECK (((malt_equivalent > (0)::numeric) AND (malt_equivalent <= 1.5))),
     CONSTRAINT ingredients_mdrank_code_2_check CHECK (((mdrank_code_2 IS NULL) OR ((mdrank_code_2 = btrim(mdrank_code_2)) AND (mdrank_code_2 <> ''::text) AND (mdrank_code IS NOT NULL) AND (mdrank_code_2 <> mdrank_code)))),
     CONSTRAINT ingredients_mdrank_code_check CHECK (((mdrank_code IS NULL) OR ((mdrank_code = btrim(mdrank_code)) AND (mdrank_code <> ''::text)))),
@@ -3786,6 +4174,13 @@ COMMENT ON COLUMN public.ingredients.mdrank_code IS 'MDrank article code of this
 --
 
 COMMENT ON COLUMN public.ingredients.mdrank_code_2 IS 'Second MDrank article code, when MDrank holds this ingredient under two articles.';
+
+
+--
+-- Name: COLUMN ingredients.cross_contact_allergens; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.ingredients.cross_contact_allergens IS 'Possible cross-contamination allergens from the supplier specification. null = not assessed, [] = none possible, [{allergen, max_mg_per_kg (null = no limit given), basis: food|protein, note}]. See allergens.js.';
 
 
 --
@@ -3965,6 +4360,104 @@ ALTER TABLE public.inventory_audit_log ALTER COLUMN id ADD GENERATED ALWAYS AS I
     NO MAXVALUE
     CACHE 1
 );
+
+
+--
+-- Name: stock_movements; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.stock_movements (
+    id bigint NOT NULL,
+    lot_id bigint,
+    movement_type text NOT NULL,
+    quantity numeric NOT NULL,
+    batch_id bigint,
+    recipe_ingredient_id bigint,
+    note text,
+    booked_in_accounting boolean DEFAULT false NOT NULL,
+    booked_by uuid,
+    booked_at timestamp with time zone,
+    created_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    entered_quantity numeric,
+    entered_unit text,
+    reason text NOT NULL,
+    source text DEFAULT 'manual'::text NOT NULL,
+    batch_ingredient_id bigint,
+    dosing_check_id bigint,
+    log_entry_tag_id bigint,
+    CONSTRAINT stock_movements_movement_type_check CHECK ((movement_type = ANY (ARRAY['receipt'::text, 'reservation'::text, 'consumption'::text, 'correction'::text]))),
+    CONSTRAINT stock_movements_picking_line_check CHECK (((source = 'manual'::text) OR ((batch_ingredient_id IS NOT NULL) AND (batch_id IS NOT NULL) AND (lot_id IS NOT NULL)))),
+    CONSTRAINT stock_movements_reason_check CHECK ((reason = ANY (ARRAY['normal'::text, 'off_recipe'::text, 'spoilage'::text, 'correction'::text]))),
+    CONSTRAINT stock_movements_source_check CHECK ((source = ANY (ARRAY['manual'::text, 'order_picking'::text, 'addition'::text])))
+);
+
+
+--
+-- Name: COLUMN stock_movements.reason; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.stock_movements.reason IS 'Why it is booked out: normal (addition as planned), off_recipe, spoilage, correction. Exactly one, required.';
+
+
+--
+-- Name: COLUMN stock_movements.source; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.stock_movements.source IS 'manual = Book out material / Stock overview; order_picking = picked on the batch Overview; addition = yeast or cellar addition booked when it was added (Brewing, Fermentation log, Processing). Only normal order picking skips accounting sign-off.';
+
+
+--
+-- Name: COLUMN stock_movements.batch_ingredient_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.stock_movements.batch_ingredient_id IS 'The batch line (batch_ingredients) a picked lot is for. Quantities are in the lot unit; a negative quantity returns stock to the lot.';
+
+
+--
+-- Name: COLUMN stock_movements.dosing_check_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.stock_movements.dosing_check_id IS 'The Processing tick (batch_dosing_checks) this addition book-out belongs to; removing the tick returns the lots first.';
+
+
+--
+-- Name: COLUMN stock_movements.log_entry_tag_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.stock_movements.log_entry_tag_id IS 'The Fermentation log action tag this addition book-out belongs to; removing the tag returns the lots first.';
+
+
+--
+-- Name: lot_balances; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.lot_balances WITH (security_invoker='true') AS
+ SELECT l.id AS lot_id,
+    l.ingredient_id,
+    i.ingredient_group_id,
+    l.lot_code,
+    l.unit,
+    l.status,
+    l.received_date,
+    l.best_before_date,
+    l.quantity_received,
+    COALESCE(m.booked_out, (0)::numeric) AS booked_out,
+    (l.quantity_received - COALESCE(m.booked_out, (0)::numeric)) AS remaining
+   FROM ((public.lots l
+     JOIN public.ingredients i ON ((i.id = l.ingredient_id)))
+     LEFT JOIN ( SELECT stock_movements.lot_id,
+            sum(stock_movements.quantity) AS booked_out
+           FROM public.stock_movements
+          WHERE (stock_movements.movement_type = 'consumption'::text)
+          GROUP BY stock_movements.lot_id) m ON ((m.lot_id = l.id)));
+
+
+--
+-- Name: VIEW lot_balances; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON VIEW public.lot_balances IS 'Per lot: received, booked out (consumption, negative = returned) and remaining, in the lot unit.';
 
 
 --
@@ -4165,6 +4658,44 @@ ALTER TABLE public.processing_sessions ALTER COLUMN id ADD GENERATED ALWAYS AS I
 
 
 --
+-- Name: product_articles; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_articles (
+    id bigint NOT NULL,
+    product_id bigint NOT NULL,
+    article_id bigint NOT NULL,
+    ean text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT product_articles_ean_check CHECK (((ean IS NULL) OR (ean ~ '^([0-9]{8}|[0-9]{12,14})$'::text)))
+);
+
+
+--
+-- Name: TABLE product_articles; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.product_articles IS 'Which packaging articles a product is sold in, with the EAN of each.';
+
+
+--
+-- Name: product_articles_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.product_articles ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.product_articles_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: product_sheet_revisions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4258,6 +4789,72 @@ CREATE VIEW public.product_sheet_status WITH (security_invoker='true') AS
 
 ALTER TABLE public.product_sheets ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME public.product_sheets_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: products; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.products (
+    id bigint NOT NULL,
+    name text NOT NULL,
+    brewery_id bigint NOT NULL,
+    best_before_bottle_months integer,
+    best_before_can_months integer,
+    best_before_keg_months integer,
+    is_active boolean DEFAULT true NOT NULL,
+    comment text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT products_best_before_bottle_months_check CHECK ((best_before_bottle_months > 0)),
+    CONSTRAINT products_best_before_can_months_check CHECK ((best_before_can_months > 0)),
+    CONSTRAINT products_best_before_keg_months_check CHECK ((best_before_keg_months > 0)),
+    CONSTRAINT products_name_check CHECK ((btrim(name) <> ''::text))
+);
+
+
+--
+-- Name: TABLE products; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.products IS 'Beer as it is sold (sales name), kept by planning. Client, best-before months per package, EANs in product_articles.';
+
+
+--
+-- Name: COLUMN products.brewery_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.products.brewery_id IS 'Client: the brewery the product is filled for (Jopen for own beer).';
+
+
+--
+-- Name: COLUMN products.best_before_keg_months; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.products.best_before_keg_months IS 'Best before for kegs and tank beer, in months after the filling date (18 = 1.5 years, 240 = barrel aged).';
+
+
+--
+-- Name: COLUMN products.is_active; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.products.is_active IS 'false = old product: kept for history, not offered on the filling report.';
+
+
+--
+-- Name: products_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.products ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.products_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -4552,6 +5149,27 @@ CREATE TABLE public.recipe_costs (
 
 
 --
+-- Name: recipe_default_products; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.recipe_default_products (
+    recipe_group_id uuid NOT NULL,
+    product_id bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid
+);
+
+
+--
+-- Name: TABLE recipe_default_products; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.recipe_default_products IS 'Default product per recipe (all versions: recipes.recipe_group_id), proposed on the Filling tab. Managed on the Products page.';
+
+
+--
 -- Name: recipe_fermentation; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4796,32 +5414,6 @@ ALTER TABLE public.roles ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
-);
-
-
---
--- Name: stock_movements; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.stock_movements (
-    id bigint NOT NULL,
-    lot_id bigint,
-    movement_type text NOT NULL,
-    quantity numeric NOT NULL,
-    batch_id bigint,
-    recipe_ingredient_id bigint,
-    note text,
-    booked_in_accounting boolean DEFAULT false NOT NULL,
-    booked_by uuid,
-    booked_at timestamp with time zone,
-    created_by uuid,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    off_recipe boolean DEFAULT false NOT NULL,
-    entered_quantity numeric,
-    entered_unit text,
-    is_spoilage boolean DEFAULT false NOT NULL,
-    is_correction boolean DEFAULT false NOT NULL,
-    CONSTRAINT stock_movements_movement_type_check CHECK ((movement_type = ANY (ARRAY['receipt'::text, 'reservation'::text, 'consumption'::text, 'correction'::text])))
 );
 
 
@@ -5560,6 +6152,22 @@ ALTER TABLE ONLY public.processing_sessions
 
 
 --
+-- Name: product_articles product_articles_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_articles
+    ADD CONSTRAINT product_articles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_articles product_articles_product_article_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_articles
+    ADD CONSTRAINT product_articles_product_article_key UNIQUE (product_id, article_id);
+
+
+--
 -- Name: product_sheet_revisions product_sheet_revisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5573,6 +6181,14 @@ ALTER TABLE ONLY public.product_sheet_revisions
 
 ALTER TABLE ONLY public.product_sheets
     ADD CONSTRAINT product_sheets_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: products products_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.products
+    ADD CONSTRAINT products_pkey PRIMARY KEY (id);
 
 
 --
@@ -5629,6 +6245,14 @@ ALTER TABLE ONLY public.recipe_comments
 
 ALTER TABLE ONLY public.recipe_costs
     ADD CONSTRAINT recipe_costs_pkey PRIMARY KEY (recipe_id);
+
+
+--
+-- Name: recipe_default_products recipe_default_products_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recipe_default_products
+    ADD CONSTRAINT recipe_default_products_pkey PRIMARY KEY (recipe_group_id);
 
 
 --
@@ -6234,10 +6858,24 @@ CREATE INDEX idx_filling_session_materials_session ON public.filling_session_mat
 
 
 --
+-- Name: idx_filling_sessions_brewery; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_filling_sessions_brewery ON public.filling_sessions USING btree (brewery_id);
+
+
+--
 -- Name: idx_filling_sessions_hbt; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX idx_filling_sessions_hbt ON public.filling_sessions USING btree (batch_hbt_id, batch_id);
+
+
+--
+-- Name: idx_filling_sessions_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_filling_sessions_product ON public.filling_sessions USING btree (product_id);
 
 
 --
@@ -6353,10 +6991,38 @@ CREATE INDEX idx_processing_sessions_tank_id ON public.processing_sessions USING
 
 
 --
+-- Name: idx_product_articles_article; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_product_articles_article ON public.product_articles USING btree (article_id);
+
+
+--
+-- Name: idx_product_articles_ean; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_product_articles_ean ON public.product_articles USING btree (ean);
+
+
+--
+-- Name: idx_products_brewery; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_products_brewery ON public.products USING btree (brewery_id);
+
+
+--
 -- Name: idx_recipe_cellar_steps_recipe_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX idx_recipe_cellar_steps_recipe_id ON public.recipe_cellar_steps USING btree (recipe_id, sort_order);
+
+
+--
+-- Name: idx_recipe_default_products_product; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_recipe_default_products_product ON public.recipe_default_products USING btree (product_id);
 
 
 --
@@ -6465,6 +7131,13 @@ CREATE UNIQUE INDEX product_sheets_recipe_group_id_active_idx ON public.product_
 
 
 --
+-- Name: products_name_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX products_name_key ON public.products USING btree (lower(btrim(name)));
+
+
+--
 -- Name: purchase_order_lines_order; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6483,6 +7156,34 @@ CREATE INDEX purchase_orders_order_date ON public.purchase_orders USING btree (o
 --
 
 CREATE INDEX purchase_orders_order_number ON public.purchase_orders USING btree (order_number);
+
+
+--
+-- Name: stock_movements_batch_ingredient_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX stock_movements_batch_ingredient_idx ON public.stock_movements USING btree (batch_ingredient_id);
+
+
+--
+-- Name: stock_movements_dosing_check_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX stock_movements_dosing_check_idx ON public.stock_movements USING btree (dosing_check_id);
+
+
+--
+-- Name: stock_movements_log_entry_tag_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX stock_movements_log_entry_tag_idx ON public.stock_movements USING btree (log_entry_tag_id);
+
+
+--
+-- Name: stock_movements_lot_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX stock_movements_lot_idx ON public.stock_movements USING btree (lot_id);
 
 
 --
@@ -6643,6 +7344,13 @@ CREATE TRIGGER trg_batch_dosing_checks_audit AFTER INSERT OR DELETE OR UPDATE ON
 
 
 --
+-- Name: batch_dosing_checks trg_batch_dosing_checks_lots_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_dosing_checks_lots_guard BEFORE DELETE ON public.batch_dosing_checks FOR EACH ROW EXECUTE FUNCTION public.addition_lots_delete_guard();
+
+
+--
 -- Name: batch_hbts trg_batch_hbts_audit; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -6720,6 +7428,20 @@ CREATE TRIGGER trg_batches_audit AFTER INSERT OR DELETE OR UPDATE ON public.batc
 
 
 --
+-- Name: batches trg_batches_cellar_additions_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batches_cellar_additions_guard BEFORE UPDATE OF cellar_additions_done ON public.batches FOR EACH ROW EXECUTE FUNCTION public.batches_cellar_additions_guard();
+
+
+--
+-- Name: batches trg_batches_order_picking_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batches_order_picking_guard BEFORE UPDATE OF order_picking_completed_at ON public.batches FOR EACH ROW EXECUTE FUNCTION public.batches_order_picking_guard();
+
+
+--
 -- Name: batches trg_batches_snapshot_ingredients; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -6780,6 +7502,13 @@ CREATE TRIGGER trg_fermentation_log_entries_updated_at BEFORE UPDATE ON public.f
 --
 
 CREATE TRIGGER trg_fermentation_log_entry_tags_audit AFTER INSERT OR DELETE OR UPDATE ON public.fermentation_log_entry_tags FOR EACH ROW EXECUTE FUNCTION public.log_batch_change();
+
+
+--
+-- Name: fermentation_log_entry_tags trg_fermentation_log_entry_tags_lots_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_fermentation_log_entry_tags_lots_guard BEFORE DELETE ON public.fermentation_log_entry_tags FOR EACH ROW EXECUTE FUNCTION public.addition_lots_delete_guard();
 
 
 --
@@ -6958,6 +7687,20 @@ CREATE TRIGGER trg_processing_sessions_updated_at BEFORE UPDATE ON public.proces
 
 
 --
+-- Name: product_articles trg_product_articles_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_product_articles_updated_at BEFORE UPDATE ON public.product_articles FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: products trg_products_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_products_updated_at BEFORE UPDATE ON public.products FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
 -- Name: purchase_order_lines trg_purchase_order_lines_audit; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -6983,6 +7726,13 @@ CREATE TRIGGER trg_purchase_orders_guard_cancel BEFORE UPDATE ON public.purchase
 --
 
 CREATE TRIGGER trg_recipe_cellar_steps_updated_at BEFORE UPDATE ON public.recipe_cellar_steps FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: recipe_default_products trg_recipe_default_products_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_recipe_default_products_updated_at BEFORE UPDATE ON public.recipe_default_products FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
@@ -7018,6 +7768,13 @@ CREATE TRIGGER trg_recipes_updated_at BEFORE UPDATE ON public.recipes FOR EACH R
 --
 
 CREATE TRIGGER trg_stock_movements_audit AFTER INSERT OR DELETE OR UPDATE ON public.stock_movements FOR EACH ROW EXECUTE FUNCTION public.log_inventory_change();
+
+
+--
+-- Name: stock_movements trg_stock_movements_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_stock_movements_guard AFTER INSERT OR UPDATE ON public.stock_movements FOR EACH ROW EXECUTE FUNCTION public.stock_movements_guard();
 
 
 --
@@ -7794,6 +8551,14 @@ ALTER TABLE ONLY public.filling_sessions
 
 
 --
+-- Name: filling_sessions filling_sessions_brewery_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_brewery_id_fkey FOREIGN KEY (brewery_id) REFERENCES public.breweries(id);
+
+
+--
 -- Name: filling_sessions filling_sessions_burst_bottles_controlled_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -7847,6 +8612,22 @@ ALTER TABLE ONLY public.filling_sessions
 
 ALTER TABLE ONLY public.filling_sessions
     ADD CONSTRAINT filling_sessions_hbt_fkey FOREIGN KEY (batch_hbt_id, batch_id) REFERENCES public.batch_hbts(id, batch_id) ON DELETE SET NULL (batch_hbt_id);
+
+
+--
+-- Name: filling_sessions filling_sessions_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id);
+
+
+--
+-- Name: filling_sessions filling_sessions_reported_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_reported_by_fkey FOREIGN KEY (reported_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
 
 --
@@ -8194,6 +8975,38 @@ ALTER TABLE ONLY public.processing_sessions
 
 
 --
+-- Name: product_articles product_articles_article_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_articles
+    ADD CONSTRAINT product_articles_article_id_fkey FOREIGN KEY (article_id) REFERENCES public.packaging_articles(id);
+
+
+--
+-- Name: product_articles product_articles_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_articles
+    ADD CONSTRAINT product_articles_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: product_articles product_articles_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_articles
+    ADD CONSTRAINT product_articles_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_articles product_articles_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_articles
+    ADD CONSTRAINT product_articles_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: product_sheet_revisions product_sheet_revisions_product_sheet_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8215,6 +9028,30 @@ ALTER TABLE ONLY public.product_sheets
 
 ALTER TABLE ONLY public.product_sheets
     ADD CONSTRAINT product_sheets_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: products products_brewery_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.products
+    ADD CONSTRAINT products_brewery_id_fkey FOREIGN KEY (brewery_id) REFERENCES public.breweries(id);
+
+
+--
+-- Name: products products_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.products
+    ADD CONSTRAINT products_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: products products_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.products
+    ADD CONSTRAINT products_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
 
 --
@@ -8319,6 +9156,30 @@ ALTER TABLE ONLY public.recipe_comments
 
 ALTER TABLE ONLY public.recipe_costs
     ADD CONSTRAINT recipe_costs_recipe_id_fkey FOREIGN KEY (recipe_id) REFERENCES public.recipes(id) ON DELETE CASCADE;
+
+
+--
+-- Name: recipe_default_products recipe_default_products_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recipe_default_products
+    ADD CONSTRAINT recipe_default_products_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: recipe_default_products recipe_default_products_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recipe_default_products
+    ADD CONSTRAINT recipe_default_products_product_id_fkey FOREIGN KEY (product_id) REFERENCES public.products(id) ON DELETE CASCADE;
+
+
+--
+-- Name: recipe_default_products recipe_default_products_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recipe_default_products
+    ADD CONSTRAINT recipe_default_products_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
 
 --
@@ -8442,6 +9303,14 @@ ALTER TABLE ONLY public.stock_movements
 
 
 --
+-- Name: stock_movements stock_movements_batch_ingredient_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stock_movements
+    ADD CONSTRAINT stock_movements_batch_ingredient_id_fkey FOREIGN KEY (batch_ingredient_id) REFERENCES public.batch_ingredients(id);
+
+
+--
 -- Name: stock_movements stock_movements_booked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8455,6 +9324,22 @@ ALTER TABLE ONLY public.stock_movements
 
 ALTER TABLE ONLY public.stock_movements
     ADD CONSTRAINT stock_movements_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: stock_movements stock_movements_dosing_check_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stock_movements
+    ADD CONSTRAINT stock_movements_dosing_check_id_fkey FOREIGN KEY (dosing_check_id) REFERENCES public.batch_dosing_checks(id) ON DELETE SET NULL;
+
+
+--
+-- Name: stock_movements stock_movements_log_entry_tag_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.stock_movements
+    ADD CONSTRAINT stock_movements_log_entry_tag_id_fkey FOREIGN KEY (log_entry_tag_id) REFERENCES public.fermentation_log_entry_tags(id) ON DELETE SET NULL;
 
 
 --
@@ -9943,6 +10828,40 @@ CREATE POLICY processing_sessions_update ON public.processing_sessions FOR UPDAT
 
 
 --
+-- Name: product_articles; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.product_articles ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: product_articles product_articles_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY product_articles_delete ON public.product_articles FOR DELETE TO authenticated USING (( SELECT public.can_delete('products'::text) AS can_delete));
+
+
+--
+-- Name: product_articles product_articles_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY product_articles_insert ON public.product_articles FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('products'::text) AS can_edit));
+
+
+--
+-- Name: product_articles product_articles_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY product_articles_select ON public.product_articles FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: product_articles product_articles_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY product_articles_update ON public.product_articles FOR UPDATE TO authenticated USING (( SELECT public.can_edit('products'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('products'::text) AS can_edit));
+
+
+--
 -- Name: product_sheet_revisions; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -9994,6 +10913,40 @@ CREATE POLICY product_sheets_select ON public.product_sheets FOR SELECT USING ((
 --
 
 CREATE POLICY product_sheets_update ON public.product_sheets FOR UPDATE USING (( SELECT public.can_edit('product_sheets'::text) AS can_edit));
+
+
+--
+-- Name: products; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: products products_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY products_delete ON public.products FOR DELETE TO authenticated USING (( SELECT public.can_delete('products'::text) AS can_delete));
+
+
+--
+-- Name: products products_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY products_insert ON public.products FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('products'::text) AS can_edit));
+
+
+--
+-- Name: products products_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY products_select ON public.products FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: products products_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY products_update ON public.products FOR UPDATE TO authenticated USING (( SELECT public.can_edit('products'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('products'::text) AS can_edit));
 
 
 --
@@ -10198,6 +11151,40 @@ CREATE POLICY recipe_costs_select ON public.recipe_costs FOR SELECT USING (( SEL
 --
 
 CREATE POLICY recipe_costs_update ON public.recipe_costs FOR UPDATE USING (( SELECT public.can_edit('recipes'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('recipes'::text) AS can_edit));
+
+
+--
+-- Name: recipe_default_products; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.recipe_default_products ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: recipe_default_products recipe_default_products_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY recipe_default_products_delete ON public.recipe_default_products FOR DELETE TO authenticated USING (( SELECT public.can_delete('products'::text) AS can_delete));
+
+
+--
+-- Name: recipe_default_products recipe_default_products_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY recipe_default_products_insert ON public.recipe_default_products FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('products'::text) AS can_edit));
+
+
+--
+-- Name: recipe_default_products recipe_default_products_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY recipe_default_products_select ON public.recipe_default_products FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: recipe_default_products recipe_default_products_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY recipe_default_products_update ON public.recipe_default_products FOR UPDATE TO authenticated USING (( SELECT public.can_edit('products'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('products'::text) AS can_edit));
 
 
 --
@@ -10778,6 +11765,14 @@ GRANT ALL ON FUNCTION public.acquire_edit_lock(p_type text, p_key uuid, p_take_o
 
 
 --
+-- Name: FUNCTION addition_lots_delete_guard(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.addition_lots_delete_guard() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.addition_lots_delete_guard() TO service_role;
+
+
+--
 -- Name: FUNCTION admin_get_last_logins(); Type: ACL; Schema: public; Owner: -
 --
 
@@ -10793,6 +11788,39 @@ GRANT ALL ON FUNCTION public.admin_get_last_logins() TO authenticated;
 REVOKE ALL ON FUNCTION public.apply_cellar_plan_order() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.apply_cellar_plan_order() TO service_role;
 GRANT ALL ON FUNCTION public.apply_cellar_plan_order() TO authenticated;
+
+
+--
+-- Name: FUNCTION batches_cellar_additions_guard(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.batches_cellar_additions_guard() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.batches_cellar_additions_guard() TO service_role;
+
+
+--
+-- Name: FUNCTION batches_order_picking_guard(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.batches_order_picking_guard() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.batches_order_picking_guard() TO service_role;
+
+
+--
+-- Name: FUNCTION book_addition_lots(p_batch_id bigint, p_lots jsonb); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.book_addition_lots(p_batch_id bigint, p_lots jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.book_addition_lots(p_batch_id bigint, p_lots jsonb) TO service_role;
+GRANT ALL ON FUNCTION public.book_addition_lots(p_batch_id bigint, p_lots jsonb) TO authenticated;
+
+
+--
+-- Name: FUNCTION book_addition_lots_internal(p_batch_id bigint, p_lots jsonb, p_dosing_check_id bigint, p_log_entry_tag_id bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.book_addition_lots_internal(p_batch_id bigint, p_lots jsonb, p_dosing_check_id bigint, p_log_entry_tag_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.book_addition_lots_internal(p_batch_id bigint, p_lots jsonb, p_dosing_check_id bigint, p_log_entry_tag_id bigint) TO service_role;
 
 
 --
@@ -11082,6 +12110,22 @@ GRANT ALL ON FUNCTION public.report_recipients(p_report text) TO authenticated;
 
 
 --
+-- Name: FUNCTION require_addition_lots(p_batch_id bigint, p_line_ids bigint[], p_lots jsonb); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.require_addition_lots(p_batch_id bigint, p_line_ids bigint[], p_lots jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.require_addition_lots(p_batch_id bigint, p_line_ids bigint[], p_lots jsonb) TO service_role;
+
+
+--
+-- Name: FUNCTION return_addition_lots_internal(p_batch_id bigint, p_dosing_check_id bigint, p_log_entry_tag_id bigint, p_yeast boolean, p_note text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.return_addition_lots_internal(p_batch_id bigint, p_dosing_check_id bigint, p_log_entry_tag_id bigint, p_yeast boolean, p_note text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.return_addition_lots_internal(p_batch_id bigint, p_dosing_check_id bigint, p_log_entry_tag_id bigint, p_yeast boolean, p_note text) TO service_role;
+
+
+--
 -- Name: FUNCTION save_recipe(p_recipe_id bigint, p_mode text, p_data jsonb, p_change_description text, p_changed_by_name text, p_expected_major integer, p_expected_minor integer); Type: ACL; Schema: public; Owner: -
 --
 
@@ -11126,6 +12170,15 @@ GRANT ALL ON FUNCTION public.set_updated_at() TO service_role;
 
 
 --
+-- Name: FUNCTION set_yeast_pitched_with_lots(p_batch_id bigint, p_pitched_on date, p_lots jsonb); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.set_yeast_pitched_with_lots(p_batch_id bigint, p_pitched_on date, p_lots jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.set_yeast_pitched_with_lots(p_batch_id bigint, p_pitched_on date, p_lots jsonb) TO service_role;
+GRANT ALL ON FUNCTION public.set_yeast_pitched_with_lots(p_batch_id bigint, p_pitched_on date, p_lots jsonb) TO authenticated;
+
+
+--
 -- Name: FUNCTION snapshot_batch_cellar_steps(p_batch_id bigint); Type: ACL; Schema: public; Owner: -
 --
 
@@ -11161,6 +12214,14 @@ GRANT ALL ON FUNCTION public.split_batch(p_batch_id bigint, p_transferred_at tim
 
 
 --
+-- Name: FUNCTION stock_movements_guard(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.stock_movements_guard() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.stock_movements_guard() TO service_role;
+
+
+--
 -- Name: FUNCTION supplier_order_contact(p_supplier text); Type: ACL; Schema: public; Owner: -
 --
 
@@ -11176,6 +12237,42 @@ GRANT ALL ON FUNCTION public.supplier_order_contact(p_supplier text) TO authenti
 REVOKE ALL ON FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) TO service_role;
 GRANT ALL ON FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) TO authenticated;
+
+
+--
+-- Name: TABLE fermentation_log_entry_tags; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.fermentation_log_entry_tags TO authenticated;
+GRANT ALL ON TABLE public.fermentation_log_entry_tags TO service_role;
+GRANT SELECT ON TABLE public.fermentation_log_entry_tags TO claude_reader;
+
+
+--
+-- Name: FUNCTION tag_log_entry_with_lots(p_entry_id bigint, p_tag_id bigint, p_step_id bigint, p_lots jsonb); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.tag_log_entry_with_lots(p_entry_id bigint, p_tag_id bigint, p_step_id bigint, p_lots jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.tag_log_entry_with_lots(p_entry_id bigint, p_tag_id bigint, p_step_id bigint, p_lots jsonb) TO service_role;
+GRANT ALL ON FUNCTION public.tag_log_entry_with_lots(p_entry_id bigint, p_tag_id bigint, p_step_id bigint, p_lots jsonb) TO authenticated;
+
+
+--
+-- Name: TABLE batch_dosing_checks; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.batch_dosing_checks TO authenticated;
+GRANT ALL ON TABLE public.batch_dosing_checks TO service_role;
+GRANT SELECT ON TABLE public.batch_dosing_checks TO claude_reader;
+
+
+--
+-- Name: FUNCTION tick_addition_with_lots(p_batch_id bigint, p_batch_ingredient_id bigint, p_batch_hbt_id bigint, p_lots jsonb); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.tick_addition_with_lots(p_batch_id bigint, p_batch_ingredient_id bigint, p_batch_hbt_id bigint, p_lots jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.tick_addition_with_lots(p_batch_id bigint, p_batch_ingredient_id bigint, p_batch_hbt_id bigint, p_lots jsonb) TO service_role;
+GRANT ALL ON FUNCTION public.tick_addition_with_lots(p_batch_id bigint, p_batch_ingredient_id bigint, p_batch_hbt_id bigint, p_lots jsonb) TO authenticated;
 
 
 --
@@ -11210,6 +12307,24 @@ GRANT ALL ON FUNCTION public.trg_hbt_readings_transport() TO service_role;
 
 REVOKE ALL ON FUNCTION public.trg_processing_sessions_transport() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.trg_processing_sessions_transport() TO service_role;
+
+
+--
+-- Name: FUNCTION untag_log_entry_with_lots(p_entry_tag_id bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.untag_log_entry_with_lots(p_entry_tag_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.untag_log_entry_with_lots(p_entry_tag_id bigint) TO service_role;
+GRANT ALL ON FUNCTION public.untag_log_entry_with_lots(p_entry_tag_id bigint) TO authenticated;
+
+
+--
+-- Name: FUNCTION untick_addition_with_lots(p_check_id bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.untick_addition_with_lots(p_check_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.untick_addition_with_lots(p_check_id bigint) TO service_role;
+GRANT ALL ON FUNCTION public.untick_addition_with_lots(p_check_id bigint) TO authenticated;
 
 
 --
@@ -11383,15 +12498,6 @@ GRANT ALL ON SEQUENCE public.batch_documents_id_seq TO service_role;
 
 
 --
--- Name: TABLE batch_dosing_checks; Type: ACL; Schema: public; Owner: -
---
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.batch_dosing_checks TO authenticated;
-GRANT ALL ON TABLE public.batch_dosing_checks TO service_role;
-GRANT SELECT ON TABLE public.batch_dosing_checks TO claude_reader;
-
-
---
 -- Name: SEQUENCE batch_dosing_checks_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
@@ -11467,15 +12573,6 @@ GRANT SELECT ON TABLE public.cellar_action_tags TO claude_reader;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.fermentation_log_entries TO authenticated;
 GRANT ALL ON TABLE public.fermentation_log_entries TO service_role;
 GRANT SELECT ON TABLE public.fermentation_log_entries TO claude_reader;
-
-
---
--- Name: TABLE fermentation_log_entry_tags; Type: ACL; Schema: public; Owner: -
---
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.fermentation_log_entry_tags TO authenticated;
-GRANT ALL ON TABLE public.fermentation_log_entry_tags TO service_role;
-GRANT SELECT ON TABLE public.fermentation_log_entry_tags TO claude_reader;
 
 
 --
@@ -11983,6 +13080,24 @@ GRANT ALL ON SEQUENCE public.inventory_audit_log_id_seq TO service_role;
 
 
 --
+-- Name: TABLE stock_movements; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.stock_movements TO authenticated;
+GRANT ALL ON TABLE public.stock_movements TO service_role;
+GRANT SELECT ON TABLE public.stock_movements TO claude_reader;
+
+
+--
+-- Name: TABLE lot_balances; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lot_balances TO authenticated;
+GRANT ALL ON TABLE public.lot_balances TO service_role;
+GRANT SELECT ON TABLE public.lot_balances TO claude_reader;
+
+
+--
 -- Name: SEQUENCE lots_id_seq; Type: ACL; Schema: public; Owner: -
 --
 
@@ -12076,6 +13191,23 @@ GRANT ALL ON SEQUENCE public.processing_sessions_id_seq TO service_role;
 
 
 --
+-- Name: TABLE product_articles; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.product_articles TO authenticated;
+GRANT ALL ON TABLE public.product_articles TO service_role;
+GRANT SELECT ON TABLE public.product_articles TO claude_reader;
+
+
+--
+-- Name: SEQUENCE product_articles_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.product_articles_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.product_articles_id_seq TO service_role;
+
+
+--
 -- Name: TABLE product_sheet_revisions; Type: ACL; Schema: public; Owner: -
 --
 
@@ -12116,6 +13248,23 @@ GRANT SELECT ON TABLE public.product_sheet_status TO claude_reader;
 
 GRANT SELECT,USAGE ON SEQUENCE public.product_sheets_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.product_sheets_id_seq TO service_role;
+
+
+--
+-- Name: TABLE products; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.products TO authenticated;
+GRANT ALL ON TABLE public.products TO service_role;
+GRANT SELECT ON TABLE public.products TO claude_reader;
+
+
+--
+-- Name: SEQUENCE products_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.products_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.products_id_seq TO service_role;
 
 
 --
@@ -12212,6 +13361,15 @@ GRANT SELECT ON TABLE public.recipe_comments TO claude_reader;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.recipe_costs TO authenticated;
 GRANT ALL ON TABLE public.recipe_costs TO service_role;
 GRANT SELECT ON TABLE public.recipe_costs TO claude_reader;
+
+
+--
+-- Name: TABLE recipe_default_products; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.recipe_default_products TO authenticated;
+GRANT ALL ON TABLE public.recipe_default_products TO service_role;
+GRANT SELECT ON TABLE public.recipe_default_products TO claude_reader;
 
 
 --
@@ -12316,15 +13474,6 @@ GRANT SELECT ON TABLE public.roles TO claude_reader;
 
 GRANT SELECT,USAGE ON SEQUENCE public.roles_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.roles_id_seq TO service_role;
-
-
---
--- Name: TABLE stock_movements; Type: ACL; Schema: public; Owner: -
---
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.stock_movements TO authenticated;
-GRANT ALL ON TABLE public.stock_movements TO service_role;
-GRANT SELECT ON TABLE public.stock_movements TO claude_reader;
 
 
 --
