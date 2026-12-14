@@ -383,3 +383,11 @@ Decisions (Jaap, 14-12): 26353 volumes are litres; acid amounts are mL;
 (26365 to 26401, 26404 to 26411); 26402 was never brewed; the bottle
 sessions of 26359 and 26375 are added. Not imported: 26402, 26423 (empty
 workbook), brew comments, the 1.2 hl of 26391 that went to OGW.
+
+Lot numbers (14-12): `import_lots.py` had only run in the first round, so
+batches from 26300 on had few or no lot numbers. Run again on the latest
+workbooks: 842 lot numbers filled (empty fields only). Where a batch has the
+same ingredient on two lines with different lots, the nth workbook line now
+goes to the nth app row (before, both rows got the same lot). "Amber 50" and
+"Pealed Roasted Barley" are matched to the app names. About 40 workbook lots
+stay unmatched: the ingredient is not on the app recipe of that batch.

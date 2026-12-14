@@ -25,7 +25,9 @@ STOP = re.compile(r'^(totaal|total|hop totaal|hop total|target water)', re.I)
 DUTCH = [('oranjeschillen zoet', 'sweet orange peel'), ('oranjeschillen', 'orange peel'), ('gemberpoeder', 'ginger powder'),
          ('melkzuur', 'lactic acid'), ('fosforzuur', 'phosphoric acid'), ('zuurmout', 'acidulated malt'),
          ('gemoute ', 'malted '), ('vlokken', ' flakes'), ('mout', ' malt'), ('tarwe', 'wheat '), ('haver', 'oat '),
-         ('gerste', 'barley '), ('rogge', 'rye '), ('maïs', 'corn '), ('mais', 'corn ')]
+         ('gerste', 'barley '), ('rogge', 'rye '), ('maïs', 'corn '), ('mais', 'corn '),
+         # spelling in the workbooks vs the app name (Jaap, 14-12)
+         ('pealed ', 'peeled '), ('amber 50', 'amber aromatic 50')]
 
 
 def key(name):
@@ -108,7 +110,9 @@ def sql(src, dest):
         d = json.load(open(p))
         for x in d.get('lots', []):
             rows.append((d['batch_number'], x['type'], x['name'], x['lot'], key(x['name']), english_key(x['name'])))
-    values = ',\n    '.join(f'({lit(b)}, {lit(t)}, {lit(n)}, {lit(l)}, {lit(k)}, {lit(a)})' for b, t, n, l, k, a in rows)
+    # ord keeps the workbook order, so the nth line of an ingredient pairs with its nth app row
+    values = ',\n    '.join(f'({i}, {lit(b)}, {lit(t)}, {lit(n)}, {lit(l)}, {lit(k)}, {lit(a)})'
+                             for i, (b, t, n, l, k, a) in enumerate(rows, 1))
     body = f"""do $$
 declare
   r record;
@@ -119,15 +123,22 @@ declare
   v_unmatched text;
   v_result text;
 begin
-  create temp table _lots (batch_number text, addition_type text, name text, lot text, key text, alt text) on commit drop;
+  create temp table _lots (ord int, batch_number text, addition_type text, name text, lot text, key text, alt text) on commit drop;
   insert into _lots values
     {values};
   alter table _lots add column family text;
   update _lots set family = case when addition_type in ('boil_hop', 'dry_hop') then 'hop' else addition_type end;
+  -- nth line of the same ingredient in the batch (same name, boil and dry hop one family)
+  alter table _lots add column rn int, add column cnt int;
+  update _lots l set rn = x.rn, cnt = x.cnt
+    from (select ord, row_number() over w as rn, count(*) over (partition by batch_number, key, family) as cnt
+          from _lots window w as (partition by batch_number, key, family order by ord)) x
+    where x.ord = l.ord;
   create temp table _bi on commit drop as
     select bi.id, b.batch_number, bi.ingredient_id, bi.addition_type,
            case when bi.addition_type in ('boil_hop', 'dry_hop') then 'hop' else bi.addition_type end as family,
-           regexp_replace(lower(regexp_replace(i.name, '\\s*\\([^)]*\\)\\s*$', '')), '[^a-z0-9]', '', 'g') as key
+           regexp_replace(lower(regexp_replace(i.name, '\\s*\\([^)]*\\)\\s*$', '')), '[^a-z0-9]', '', 'g') as key,
+           0::bigint as rn, 0::bigint as cnt
     from public.batch_ingredients bi
     join public.batches b on b.id = bi.batch_id
     join public.ingredients i on i.id = bi.ingredient_id
@@ -142,11 +153,17 @@ begin
   insert into _bi
     select bi.id, b.batch_number, bi.ingredient_id, bi.addition_type,
            case when bi.addition_type in ('boil_hop', 'dry_hop') then 'hop' else bi.addition_type end,
-           regexp_replace(lower(regexp_replace(i.name, '\\s*\\([^)]*\\)\\s*$', '')), '[^a-z0-9]', '', 'g')
+           regexp_replace(lower(regexp_replace(i.name, '\\s*\\([^)]*\\)\\s*$', '')), '[^a-z0-9]', '', 'g'),
+           0, 0
     from public.batch_ingredients bi
     join public.batches b on b.id = bi.batch_id and b.batch_number in (select batch_number from _lots)
     join public.ingredients i on i.id = bi.ingredient_id
     where not bi.is_removed;
+  update _bi x set rn = y.rn, cnt = y.cnt
+    from (select id, row_number() over w as rn, count(*) over (partition by batch_number, key, family) as cnt
+          from _bi window w as (partition by batch_number, key, family
+                                order by addition_type = 'dry_hop', (select sort_order from public.batch_ingredients where id = _bi.id), id)) y
+    where y.id = x.id;
 
   -- 2. passes, each only on rows without a lot: same name and type, same name in the family
   --    (boil and dry hop are one family), the English name, and last a unique prefix in the
@@ -157,7 +174,8 @@ begin
       from _lots l
       join _bi x on x.batch_number = l.batch_number
       join public.batch_ingredients bi on bi.id = x.id and bi.lot_number is null
-      where case v_n
+      where (l.cnt <> x.cnt or l.rn = x.rn or v_n > 2)  -- as many lines as rows: pair them in order
+        and case v_n
               when 1 then x.key = l.key and x.addition_type = l.addition_type
               when 2 then x.key = l.key and x.family = l.family
               when 3 then x.key = l.alt and x.addition_type = l.addition_type
@@ -167,7 +185,7 @@ begin
                    and (select count(distinct y.ingredient_id) from _bi y where y.batch_number = l.batch_number and y.family = l.family
                           and (y.key like l.key || '%' or y.key like l.alt || '%' or l.key like y.key || '%')) = 1
             end
-      order by x.id, (x.addition_type = l.addition_type) desc)
+      order by x.id, (x.addition_type = l.addition_type) desc, l.ord)
     update public.batch_ingredients bi set lot_number = m.lot from m where bi.id = m.id;
     get diagnostics v_set = row_count;
     v_lines := v_lines || ('pass ' || v_n || ': ' || v_set);
