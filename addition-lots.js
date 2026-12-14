@@ -24,9 +24,22 @@ const ADD_EPS = 1e-6;
 
 const additionLotChoices = typeof lotChoices === 'function' ? lotChoices : require('./order-picking.js').lotChoices;
 
-/** Whether a batch line gets its lot when it is added: a yeast or cellar addition with an amount. */
+/**
+ * Whether a batch line asks for its lot when it is added: a yeast or cellar
+ * addition, also without an amount ("as needed", e.g. Lactic Acid: the amount
+ * is typed in the popup). An amount of 0 = not used.
+ */
 function needsAdditionLot(row) {
-  return !!row && ADDITION_LOT_TYPES.includes(row.addition_type) && !row.is_removed && Number(row.quantity || 0) !== 0;
+  return !!row && ADDITION_LOT_TYPES.includes(row.addition_type) && !row.is_removed
+    && (row.quantity === null || row.quantity === undefined || Number(row.quantity) !== 0);
+}
+
+/**
+ * Whether "Cellar adds completed" waits for this line's lots: only lines with
+ * an amount (an "as needed" addition is not always used).
+ */
+function requiresAdditionLot(row) {
+  return needsAdditionLot(row) && row.quantity !== null && row.quantity !== undefined;
 }
 
 const roundQ = (q) => Math.round(q * 1000) / 1000;
@@ -171,7 +184,7 @@ async function showAdditionLotsDialog(opts) {
         }).join('');
         return `<div class="pk-line" data-al-line="${line.id}">
           <div class="pk-head"><b>${escapeHtml(line.name)}</b>${line.sub ? `<span class="br-note">${escapeHtml(line.sub)}</span>` : ''}
-            <span class="pk-need">Calculated <b>${line.need && line.need.q > 0 ? escapeHtml(formatAmount(line.need)) : '—'}</b></span></div>
+            <span class="pk-need">${line.need && line.need.q > 0 ? `Calculated <b>${escapeHtml(formatAmount(line.need))}</b>` : 'No amount in the recipe · <b>type what you added</b>'}</span></div>
           ${choices.length ? `<table class="pk-lots"><tbody>${rowHtml}</tbody></table>
             <div class="pk-add-row"><button class="br-ghost" type="button" data-al-add="${line.id}">+ Lot</button></div>`
             : '<div class="pk-msg err">No lot of this ingredient in stock. Book it in first (Inventory › Book in material).</div>'}</div>`;
@@ -228,5 +241,5 @@ async function showAdditionLotsDialog(opts) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { ADDITION_LOT_TYPES, needsAdditionLot, proposeLots, lotRowsError, toLotBookings, additionLotsOf };
+  module.exports = { ADDITION_LOT_TYPES, needsAdditionLot, requiresAdditionLot, proposeLots, lotRowsError, toLotBookings, additionLotsOf };
 }

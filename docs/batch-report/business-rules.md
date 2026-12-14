@@ -89,7 +89,9 @@ ignoring case; no longer generated from the name (21-10).
   picking (`needsSignOff`).
 
 ## Lots of yeast and cellar additions (`addition-lots.js`, batches with `lots_from_stock`)
-- Lines: yeast and cellar additions with an amount (`needsAdditionLot`).
+- Lines: yeast and cellar additions (`needsAdditionLot`), also "as needed" ones
+  without an amount (e.g. Lactic Acid: the amount is typed in the popup); an
+  amount of 0 = not used.
 - Moment: yeast when "Pitched on" is filled in (Brewing; changing an existing
   date asks nothing); cellar additions at fermentation / lagering with the
   action tag that ticks off a plan step linked to them (`stepTickedBy`, or the
@@ -108,7 +110,8 @@ ignoring case; no longer generated from the name (21-10).
   fails (`addition_lots_delete_guard`).
 - Source `addition`, reason Normal addition: needs accounting sign-off.
 - "Cellar adds completed" (Processing): every cellar addition and yeast line
-  has lots (page check and `batches_cellar_additions_guard`).
+  with an amount has lots (`requiresAdditionLot`, page check and
+  `batches_cellar_additions_guard`); "as needed" lines do not hold it up.
 - Overview: these lines show their lot codes; the button books an extra lot by
   hand (`book_addition_lots`), for an addition without a tick.
 - A reason is required for every deviating row (UI blocks leaving it empty

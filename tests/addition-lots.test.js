@@ -7,7 +7,10 @@ const { convertStockQuantity: conv } = require('../stock-units.js');
 // lines in scope
 assert.strictEqual(a.needsAdditionLot({ addition_type: 'yeast', quantity: 500 }), true);
 assert.strictEqual(a.needsAdditionLot({ addition_type: 'cellar_addition', quantity: 4 }), true);
-assert.strictEqual(a.needsAdditionLot({ addition_type: 'cellar_addition', quantity: null }), false);   // no amount: nothing to book
+assert.strictEqual(a.needsAdditionLot({ addition_type: 'cellar_addition', quantity: null }), true);    // "as needed" (Lactic Acid): asks too, amount typed
+assert.strictEqual(a.needsAdditionLot({ addition_type: 'cellar_addition', quantity: 0 }), false);      // 0 = not used
+assert.strictEqual(a.requiresAdditionLot({ addition_type: 'cellar_addition', quantity: null }), false); // does not hold up Cellar adds completed
+assert.strictEqual(a.requiresAdditionLot({ addition_type: 'cellar_addition', quantity: 4 }), true);
 assert.strictEqual(a.needsAdditionLot({ addition_type: 'cellar_addition', quantity: 4, is_removed: true }), false);
 assert.strictEqual(a.needsAdditionLot({ addition_type: 'dry_hop', quantity: 4 }), false);              // picked at order picking
 // addition book-outs need accounting sign-off
