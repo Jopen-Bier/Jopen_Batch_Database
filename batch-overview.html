@@ -162,6 +162,27 @@
         saveStatus: page.save, renderSoon, userId: page.user.id });
     }
 
+    // Received on = date + 24-hour time; no time counts as 00:00, no date clears it.
+    function saveReceivedAt() {
+      const date = document.getElementById('ov-received-date').value;
+      const time = parseTimeInput(document.getElementById('ov-received-time').value) || '00:00';
+      return saveReceived({ received_at: date ? new Date(`${date}T${time}`).toISOString() : null });
+    }
+
+    // The delivery moves the stage and the dosing volume (batch_stages): reload that row after saving.
+    async function saveReceived(patch) {
+      if (!(await saveBatch(patch))) return false;
+      const { data } = await supabaseClient.from('batch_stages').select('*').eq('batch_id', page.ctx.batch.id).maybeSingle();
+      if (data) {
+        page.ctx.stageRow = data;
+        page.ctx.stage = data.stage;
+        page.save = renderBatchHeader(document.getElementById('ov-header'), page.ctx, 'overview');
+        page.save.saved();
+      }
+      renderSoon();
+      return true;
+    }
+
     function saveBatch(patch) {
       // batches has no updated_by column
       return saveRowPatch({ table: 'batches', row: page.ctx.batch, patch, saveStatus: page.save, renderSoon, stampUpdatedBy: false });
@@ -225,16 +246,36 @@
       const hl = num(recipe.brew_volume_hl);
       const incomingHl = num(page.ctx.stageRow && page.ctx.stageRow.incoming_volume_hl);
       const dis = page.canEdit ? '' : ' disabled';
+      // Received beer: the delivery instead of the brews; the incoming volume
+      // also holds the delivery, so "From splits" shows only what is left.
+      const received = !!batch.is_received_beer;
+      const receivedHl = received ? num(batch.received_volume_hl) || 0 : 0;
+      const splitHl = (incomingHl || 0) - receivedHl;
+      const at = batch.received_at ? new Date(batch.received_at) : null;
+      const pad = (n) => String(n).padStart(2, '0');
+      const atDate = at ? `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}` : '';
+      const atTime = at ? `${pad(at.getHours())}:${pad(at.getMinutes())}` : '';
+      const brewer = (recipe.breweries && recipe.breweries.name) || '—';
+      const receivedRows = page.canEdit
+        ? `<div class="br-kr"><span class="k">Received from</span><span class="c">${escapeHtml(brewer)}</span></div>
+           <div class="br-kr"><label class="k" for="ov-received-date">Received on</label><span class="c" style="display:flex; align-items:center; gap:6px; justify-content:flex-end;">
+             <input id="ov-received-date" type="date" class="br-in" style="width:auto;" value="${escapeHtml(atDate)}" aria-label="Received on (date)">
+             <input id="ov-received-time" class="br-in" style="width:64px;" ${TIME_INPUT_ATTRS} value="${escapeHtml(atTime)}" aria-label="Received at (time)"></span></div>
+           <div class="br-kr"><label class="k" for="ov-received-hl">Received volume</label><span class="c" style="display:flex; align-items:center; gap:6px; justify-content:flex-end;">
+             <input id="ov-received-hl" class="br-in" inputmode="decimal" style="width:80px;" value="${batch.received_volume_hl === null || batch.received_volume_hl === undefined ? '' : escapeHtml(String(batch.received_volume_hl))}" aria-label="Received volume in hl"> hl</span></div>`
+        : `<div class="br-kr"><span class="k">Received from</span><span class="c">${escapeHtml(brewer)}</span></div>
+           <div class="br-kr"><span class="k">Received on</span><span class="c">${at ? escapeHtml(`${formatDate(atDate)} ${atTime}`) : '—'}</span></div>
+           <div class="br-kr"><span class="k">Received volume</span><span class="c">${receivedHl ? fmt(receivedHl) + ' hl' : '—'}</span></div>`;
       document.getElementById('ov-batch-card').innerHTML = `
         <div class="br-label">Batch</div>
         <div class="br-kr"><span class="k">Recipe</span><span class="c"><a href="receptoverzicht.html?id=${recipe.id}">${escapeHtml(recipe.name || '')} ${escapeHtml(versionText(recipe.version_major, recipe.version_minor))}</a></span></div>
         <div class="br-kr"><span class="k">Beer style</span><span class="c">${escapeHtml(recipe.beer_style || '—')}</span></div>
         <div class="br-kr"><span class="k">Brewery</span><span class="c">${escapeHtml(BREWERY_NAMES[recipe.location] || '—')}</span></div>
-        ${page.canEdit
+        ${received ? receivedRows : page.canEdit
           ? `<div class="br-kr"><label class="k" for="ov-brew-count">Number of brews</label><span class="c" style="display:flex; align-items:center; gap:6px; justify-content:flex-end;">
                <input id="ov-brew-count" class="br-in" inputmode="decimal" style="width:64px;" value="${brews === null ? '' : escapeHtml(String(brews))}" aria-label="Number of brews">${hl ? ` × ${fmt(hl)} hl` : ''}</span></div>`
           : `<div class="br-kr"><span class="k">Number of brews</span><span class="c">${brews === null ? '—' : fmt(brews)}${hl ? ` × ${fmt(hl)} hl` : ''}</span></div>`}
-        ${incomingHl ? `<div class="br-kr"><span class="k">From splits</span><span class="c">${fmt(incomingHl)} hl</span></div>
+        ${splitHl > 0 ? `<div class="br-kr"><span class="k">From splits</span><span class="c">${fmt(splitHl)} hl</span></div>
         <div class="br-kr"><span class="k">Batch volume <span class="br-note">· dosing</span></span><span class="c">${fmt(dosingVolumeHl(amountCtx()))} hl</span></div>` : ''}
         <div class="br-kr"><span class="k">Beer risk · beer status</span><span>${pill(BEER_RISK_LABELS, BEER_RISK_COLORS, risk)} ${pill(BEER_STATUS_LABELS, BEER_STATUS_COLORS, status)}</span></div>
         <div class="br-field"><label class="br-label" for="ov-pick-date">Date order picking</label>
@@ -620,6 +661,14 @@
       main.addEventListener('change', (e) => {
         const el = e.target;
         if (el.id === 'ov-pick-date') return saveBatch({ order_picking_date: el.value || null });
+        if (el.id === 'ov-received-date' || el.id === 'ov-received-time') return saveReceivedAt();
+        if (el.id === 'ov-received-hl') {
+          const value = el.value.trim() === '' ? null : num(el.value);
+          if (value !== null && !(value > 0)) { el.classList.add('bad'); el.title = 'A volume above 0 hl'; return; }
+          if (el.value.trim() !== '' && value === null) { el.classList.add('bad'); el.title = 'Not a number'; return; }
+          el.classList.remove('bad');
+          return saveReceived({ received_volume_hl: value });
+        }
         if (el.id === 'ov-brew-count') {
           // Fewer brews than planned (26316: 2 planned, 1 made): the totals and the stage follow.
           const value = num(el.value);

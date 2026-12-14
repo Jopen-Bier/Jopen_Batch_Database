@@ -410,6 +410,21 @@ Page `recipe-analytics.html` (sidebar: Brewhouse efficiency), module
   can be marked; missing data must be fixed. Marking needs edit rights on
   batches.
 
+## Received beer (not brewed here)
+- Beer brewed by another brewery that Jopen only processes and fills (Jaap,
+  11-12). Batch creation option "Received beer (not brewed here)":
+  `batches.is_received_beer`, always 0 brews (check constraint). The brewer
+  is the recipe's (`recipes.brewery_id`); each external beer has its own
+  recipe under that brewer.
+- One delivery per batch: `batches.received_at` and `received_volume_hl`,
+  filled in on the Overview. `batch_stages` counts the delivery as incoming
+  beer, like a split: on arrival the batch is in Lagering (into GLT / LT), or
+  Processing takes it straight to HBT; dosing, cellar loss and the volume
+  balance use the received volume.
+- Brewing tab: "Not brewed here" instead of the brew forms. Filling report
+  balance: "Received from <brewer>" instead of "Brewed into GLT". Recipe
+  analytics: filter "Received beer", kept apart from "From splits".
+
 ## Transfers (splits)
 - A transfer reduces the source volume and adds an incoming line on the
   receiving batch from `transferred_at`.

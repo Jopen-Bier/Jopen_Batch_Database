@@ -70,6 +70,14 @@
   #bc-melding.fout { color: #a33f2c; }
   #bc-melding.ok { color: #2f7d3c; }
   #bc-geen-rechten { color: #6b6b6b; font-size: 0.9em; }
+  /* Brewed here / received beer (batches.is_received_beer) */
+  .bc-type { display: inline-flex; border: 1px solid #ccc; border-radius: 6px; overflow: hidden; margin-bottom: 16px; }
+  .bc-type label { padding: 7px 14px; cursor: pointer; font-size: 0.92em; display: flex; align-items: center; gap: 6px; }
+  .bc-type label + label { border-left: 1px solid #ccc; }
+  .bc-type input { margin: 0; }
+  .bc-type label:has(input:checked) { background: var(--jopen-red-tint); font-weight: 600; }
+  .bc-hint { font-size: 0.88em; color: #555; background: #f7f7f5; border-radius: 6px; padding: 8px 12px; margin-bottom: 16px; max-width: 640px; }
+  .bc-hint.warn { background: #fdf1d8; color: #7a4f17; }
   .bc-lijst-box {
     max-height: 420px; overflow-y: auto; border: 1px solid #eee; border-radius: 8px;
   }
@@ -116,6 +124,11 @@
       </div>
 
       <div id="bc-formulier">
+        <div class="bc-type" role="radiogroup" aria-label="Batch type">
+          <label><input type="radio" name="bc-type" value="brewed" checked> Brewed here</label>
+          <label><input type="radio" name="bc-type" value="received"> Received beer (not brewed here)</label>
+        </div>
+        <div class="bc-hint" id="bc-received-hint" style="display:none;">Beer from another brewery that we only process and fill: the batch has no brews. Fill in the date and volume on the Overview when the beer arrives; it then goes to the cellar, or straight to Processing.</div>
         <div class="bc-field">
           <label for="bc-recept-zoek">Recipe</label>
           <input type="text" id="bc-recept-zoek" placeholder="Search by recipe name…" autocomplete="off" />
@@ -127,6 +140,7 @@
           <div class="bc-preview-grid">
             <div><span class="lbl">Beer style</span><span id="bc-preview-stijl"></span></div>
             <div><span class="lbl">Location</span><span id="bc-preview-locatie"></span></div>
+            <div><span class="lbl">Brewer</span><span id="bc-preview-brouwer"></span></div>
             <div><span class="lbl">Brouwsel (hl)</span><span id="bc-preview-hl"></span></div>
             <div><span class="lbl">Version</span><span id="bc-preview-versie"></span></div>
             <div><span class="lbl">Status</span><span id="bc-preview-status"></span></div>
@@ -140,7 +154,9 @@
           <input type="number" id="bc-batchnummer" placeholder="e.g. 26225" />
         </div>
 
-        <div class="bc-veldrij">
+        <div class="bc-hint warn" id="bc-brewer-warning" style="display:none;"></div>
+
+        <div class="bc-veldrij" id="bc-brews-row">
           <div class="bc-field" style="width:220px;">
             <label for="bc-brouwsels">Number of brews</label>
             <input type="number" id="bc-brouwsels" min="0.01" step="0.01" placeholder="e.g. 2 or 1.5" />
@@ -218,7 +234,7 @@
     async function laadRecepten() {
       const { data, error } = await supabaseClient
         .from('recipes')
-        .select('id, naam:name, bierstijl:beer_style, locatie:location, brouwsel_hl:brew_volume_hl, status, versie_major:version_major, versie_minor:version_minor')
+        .select('id, naam:name, bierstijl:beer_style, locatie:location, brouwsel_hl:brew_volume_hl, status, versie_major:version_major, versie_minor:version_minor, breweries(name)')
         .neq('status', 'archived')
         .order('name');
       if (error) {
@@ -241,7 +257,7 @@
       } else {
         container.innerHTML = matches.map(r => `
           <div data-id="${r.id}">${escapeHtml(r.naam)}
-            <span style="color:#999;"> — v${r.versie_major}.${r.versie_minor}${r.bierstijl ? ' · ' + escapeHtml(r.bierstijl) : ''}</span>
+            <span style="color:#999;"> — v${r.versie_major}.${r.versie_minor}${r.bierstijl ? ' · ' + escapeHtml(r.bierstijl) : ''}${r.breweries && r.breweries.name ? ' · ' + escapeHtml(r.breweries.name) : ''}</span>
           </div>`).join('');
       }
       container.style.display = 'block';
@@ -262,6 +278,7 @@
       document.getElementById('bc-preview-naam').textContent = recept.naam;
       document.getElementById('bc-preview-stijl').textContent = recept.bierstijl || '—';
       document.getElementById('bc-preview-locatie').textContent = locationLabel(recept.locatie);
+      document.getElementById('bc-preview-brouwer').textContent = (recept.breweries && recept.breweries.name) || '—';
       document.getElementById('bc-preview-hl').textContent = recept.brouwsel_hl ?? '—';
       document.getElementById('bc-preview-versie').textContent = `v${recept.versie_major}.${recept.versie_minor}`;
       document.getElementById('bc-preview-status').textContent = valueLabel(RECIPE_STATUS_LABELS, recept.status);
@@ -283,12 +300,29 @@
       vak.textContent = totaal.toLocaleString('nl-NL', { maximumFractionDigits: 2 }) + ' hl';
     }
 
+    // Received beer (batches.is_received_beer): no brews, the brewer is the recipe's.
+    const isReceived = () => document.querySelector('input[name="bc-type"]:checked').value === 'received';
+
+    function updateTypeFields() {
+      const received = isReceived();
+      document.getElementById('bc-received-hint').style.display = received ? '' : 'none';
+      document.getElementById('bc-brews-row').style.display = received ? 'none' : '';
+      const recipe = alleRecepten.find(r => String(r.id) === String(geselecteerdRecipeId));
+      const brewer = recipe && recipe.breweries ? recipe.breweries.name : null;
+      const warning = document.getElementById('bc-brewer-warning');
+      // A received beer is brewed elsewhere: the recipe should name that brewer (a hint, not a block).
+      warning.style.display = received && recipe && (!brewer || brewer === 'Jopen') ? '' : 'none';
+      warning.textContent = `The brewer of this recipe is ${brewer || 'not set'}. For received beer, set the brewery that brews it on the recipe.`;
+    }
+
     function werkMaakKnopBij() {
       werkBatchVolumeBij();
+      updateTypeFields();
       const nummer = document.getElementById('bc-batchnummer').value.trim();
       const brouwsels = document.getElementById('bc-brouwsels').value.trim();
-      document.getElementById('bc-maak-btn').disabled = !(magAanmaken && geselecteerdRecipeId && nummer !== '' && brouwsels !== '');
+      document.getElementById('bc-maak-btn').disabled = !(magAanmaken && geselecteerdRecipeId && nummer !== '' && (isReceived() || brouwsels !== ''));
     }
+    document.querySelectorAll('input[name="bc-type"]').forEach((el) => el.addEventListener('change', werkMaakKnopBij));
 
     document.getElementById('bc-recept-zoek').addEventListener('input', (e) => {
       geselecteerdRecipeId = null;
@@ -316,7 +350,8 @@
       const batchnummerVal = document.getElementById('bc-batchnummer').value.trim();
       const brouwselsVal = document.getElementById('bc-brouwsels').value.trim();
       const recept = alleRecepten.find(r => String(r.id) === String(geselecteerdRecipeId));
-      if (!recept || batchnummerVal === '' || brouwselsVal === '') return;
+      const received = isReceived();
+      if (!recept || batchnummerVal === '' || (!received && brouwselsVal === '')) return;
 
       const { data: { session } } = await supabaseClient.auth.getSession();
       const gebruikerId = session?.user?.id ?? null;
@@ -328,7 +363,8 @@
         batchnummer: Number(batchnummerVal),
         recipe_id: recept.id,
         naam: recept.naam,
-        aantal_brouwsels: Number(brouwselsVal),
+        aantal_brouwsels: received ? 0 : Number(brouwselsVal),
+        is_received_beer: received,
         aangemaakt_door: gebruikerId,
       }));
 
@@ -375,7 +411,7 @@
       for (let van = 0; ; van += PAGINA) {
         const { data, error } = await supabaseClient
           .from('batches')
-          .select('id, batchnummer:batch_number, naam:name, aantal_brouwsels:brew_count, aangemaakt_op:created_at, users!batches_created_by_fkey(name), recipes(locatie:location, bierstijl:beer_style)')
+          .select('id, batchnummer:batch_number, naam:name, aantal_brouwsels:brew_count, is_received_beer, aangemaakt_op:created_at, users!batches_created_by_fkey(name), recipes(locatie:location, bierstijl:beer_style)')
           // aangemaakt_op alone isn't a reliable sort key: rows inserted in the same
           // statement (e.g. a bulk historical import) all share one timestamp, so ties
           // need a tiebreaker. id (insertion order) does that cheaply.
@@ -458,7 +494,7 @@
         <tr>
           <td>${escapeHtml(String(b.batchnummer))}</td>
           <td>${escapeHtml(b.naam)}</td>
-          <td>${b.aantal_brouwsels ?? '—'}</td>
+          <td>${b.is_received_beer ? 'Received' : b.aantal_brouwsels ?? '—'}</td>
           <td>${b.aangemaakt_op ? new Date(b.aangemaakt_op).toLocaleString() : '—'}</td>
           <td>${escapeHtml(b.users?.name || '—')}</td>
           <td style="white-space:nowrap;"><button type="button" class="bc-download-btn" data-batchnummer="${escapeHtml(String(b.batchnummer))}" style="background:none;border:1px solid var(--jopen-red);color:var(--jopen-red);border-radius:4px;padding:3px 10px;cursor:pointer;font-size:0.85em;">Download</button>${magVerwijderen ? `<button type="button" class="bc-verwijder-btn" data-batchnummer="${escapeHtml(String(b.batchnummer))}" style="background:none;border:1px solid #a33f2c;color:#a33f2c;border-radius:4px;padding:3px 10px;cursor:pointer;font-size:0.85em;margin-left:6px;">Delete</button>` : ''}</td>
