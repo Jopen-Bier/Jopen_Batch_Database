@@ -42,6 +42,29 @@ function needsSignOff(movement) {
   return !(movement && movement.source === 'order_picking' && movement.reason === 'normal');
 }
 
+/**
+ * Addition bookings that were fully returned before anyone signed them off:
+ * a booking and its return add up to zero, so accounting does not need to
+ * see them. Grouped per batch line, lot and tick/tag; returns the ids to hide.
+ * A partial return, or a group with a signed-off booking, stays visible.
+ */
+function returnedAdditionIds(movements) {
+  const groups = new Map();
+  (movements || []).forEach((m) => {
+    if (!m || m.source !== 'addition') return;
+    const key = [m.batch_id, m.batch_ingredient_id, m.lot_id, m.dosing_check_id ?? '', m.log_entry_tag_id ?? ''].join('|');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(m);
+  });
+  const hide = new Set();
+  groups.forEach((list) => {
+    if (list.length < 2 || list.some((m) => m.booked_in_accounting)) return;
+    const net = list.reduce((s, m) => s + Number(m.quantity || 0), 0);
+    if (Math.abs(net) < PICK_EPS) list.forEach((m) => hide.add(m.id));
+  });
+  return hide;
+}
+
 /** Reason of a pick: normal while picking, a correction once picking is complete. */
 function pickReason(orderPickingComplete) {
   return orderPickingComplete ? 'correction' : 'normal';
@@ -137,7 +160,7 @@ function pickDelta(current, target) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    PICKING_TYPES, PICKING_GROUPS, BOOK_OUT_REASONS, reasonLabel, needsSignOff, pickReason,
+    PICKING_TYPES, PICKING_GROUPS, BOOK_OUT_REASONS, reasonLabel, needsSignOff, returnedAdditionIds, pickReason,
     isPickingLine, picksByLot, pickedTotal, lineState, openLines, lotChoices, suggestedPick, pickDelta,
   };
 }
