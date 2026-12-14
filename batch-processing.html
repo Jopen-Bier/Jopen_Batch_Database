@@ -736,7 +736,7 @@
         const mv = await supabaseClient.from('stock_movements').select('batch_ingredient_id, quantity').eq('batch_id', page.ctx.batch.id).not('batch_ingredient_id', 'is', null);
         if (!all.error && !mv.error) {
           const booked = (id) => mv.data.filter((m) => m.batch_ingredient_id === id).reduce((t, m) => t + Number(m.quantity), 0);
-          const open = all.data.filter((r) => needsAdditionLot(r) && !(booked(r.id) > 0));
+          const open = all.data.filter((r) => requiresAdditionLot(r) && !(booked(r.id) > 0));
           if (open.length) {
             const names = open.map((r) => page.names[r.ingredient_id] || r.note || r.addition_type);
             el.checked = false;
