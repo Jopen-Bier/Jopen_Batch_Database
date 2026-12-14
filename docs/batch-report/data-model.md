@@ -15,11 +15,11 @@ FKs to `batches(id)` use `on delete cascade` (a batch can be deleted in
 ## Existing tables used (do not duplicate their facts)
 | Table | Used for |
 |---|---|
-| `batches` | batch number, name, recipe, brew count, status, yeast pitching (`yeast_*`), `order_picking_date`, `glt_empty` |
+| `batches` | batch number, name, recipe, brew count, status, yeast pitching (`yeast_*`), `order_picking_date`, `glt_empty`, `lots_from_stock` (lots picked from stock; false for batches before 14-12-2026) |
 | `recipes` | name, version (`version_major`/`version_minor`), `location` (`wp`/`jk`) = brewhouse, `brew_volume_hl` |
 | `recipe_ingredients` | `addition_type` (malt, boil_hop, dry_hop, brewhouse_addition, cellar_addition, yeast), `quantity`, `unit`, `timing` (dry hop: `warm`, `cold_16`, `cold_2`, …), `alpha_pct`, `color_ebc`, `hop_dosing_tank`, `all_in_first_brew` |
 | `recipe_specs`, `recipe_fermentation`, `recipe_brewing_specs`, `recipe_packaging`, `recipe_process_steps`, `recipe_comments` | specs and targets shown read-only on the batch screens |
-| `lots`, `stock_movements` | lots per batch ingredient = consumption on the batch (`batch_id`, `recipe_ingredient_id`, `off_recipe`, `is_correction`, accounting sign-off) |
+| `lots`, `stock_movements` | lots per batch ingredient = consumption on the batch (`batch_id`, `batch_ingredient_id` for order picking, `reason` normal / off_recipe / spoilage / correction, `source` manual / order_picking, accounting sign-off); view `lot_balances` = received − booked out per lot |
 | `users` | `name`, `role_id`; new `initials` |
 | `permission_modules`, `role_permissions` | module `batches` |
 

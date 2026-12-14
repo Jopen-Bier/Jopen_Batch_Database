@@ -58,7 +58,8 @@
   /* Reason (14-12-2026): exactly one, required */
   .vr-reasons { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 14px; }
   .vr-reasons.missing { border-color: #e2b35b; background: #fffaf0; }
-  .vr-reason { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; font-size: 15px; cursor: pointer; margin: 0; }
+  .vr-reasons .vr-reason { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; font-size: 15px; cursor: pointer; margin: 0;
+    text-transform: none; letter-spacing: 0; font-family: inherit; color: inherit; }
   .vr-reason input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
   .vr-reason small { display: block; color: #6b6355; font-size: 12px; }
   #vr-manu-resultaten {
@@ -190,9 +191,9 @@
               <label for="vr-manu-batch">Beer batch</label>
               <select id="vr-manu-batch"><option value="">Loading…</option></select>
             </div>
-            <div>
-              <label>Reason *</label>
-              <div class="vr-reasons missing" id="vr-manu-reasons"></div>
+            <div class="vr-field">
+              <label id="vr-manu-reasons-label">Reason *</label>
+              <div class="vr-reasons missing" id="vr-manu-reasons" role="group" aria-labelledby="vr-manu-reasons-label"></div>
             </div>
           </div>
           <div class="vr-field"><label for="vr-manu-notitie">Notes</label><textarea id="vr-manu-notitie" rows="2" placeholder="e.g. which recipe line this covers, or why it's off-recipe"></textarea></div>

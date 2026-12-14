@@ -28,7 +28,7 @@ Agreed with Jaap. Date = when decided. Do not change without asking.
 | 19-10 | Brews needed = `brew_count` rounded up. A fractional brew count (3.33) is a dosing factor of a split batch (e.g. 130 hl ÷ 40 hl per brew), not physical brews; such batches get no brews. |
 | 19-10 | "Pitched by" (`batches.yeast_pitched_by`) is a user; default the person who fills in "Pitched on". |
 | 19-10 | Brewers get delete rights on batches (role matrix), consistent with edit (Jaap). |
-| 19-10 | **Lots per batch ingredient come from `stock_movements`** (consumption booked on the batch). No separate lot table. Corrections after deviations are stock movements with `is_correction` (existing accounting sign-off). |
+| 19-10 | **Lots per batch ingredient come from `stock_movements`** (consumption booked on the batch). No separate lot table. Corrections after deviations are stock movements with `is_correction` (existing accounting sign-off). *(14-12: now `reason = 'correction'`; see 14-12.)* |
 | 19-10 | HBT tables: `batch_hbts`, `hbt_readings`. `hbt`, `glt`, `lt`, `ckt` are kept as lowercase plant abbreviations. |
 | 09-10 | Dry hop and cellar amounts in the recipe are batch totals. (Dry hop: replaced on 19-11, see below.) |
 | 09-10 | Volume tolerance ±0.5 hl. HBT end value = its last reading. |
@@ -132,9 +132,13 @@ Agreed with Jaap. Date = when decided. Do not change without asking.
 | 11-12 | Ordering materials: Inventory › Order materials (one supplier, materials + amounts, order number typed with a grey suggestion yymmdd + initials + order of the day, not unique) saves the order and opens an Outlook email (two buttons: Dutch / English) to the supplier's Orders contact (new choice on the supplier's contacts), else the main contact. Inventory › Ordered materials lists the orders with a computed status (In order / Partly delivered / Delivered / Cancelled); per line Book in opens Book in material prefilled (ingredient, supplier, order date, order number, open quantity, unit) and links the lot to the line. Partial deliveries stay open (orange ~) until the ordered amount is booked in or the line is closed by hand. Cancel (with reason) instead of delete, only while nothing is booked in. Rights: Inventory. No prices on orders. |
 | 11-12 | Order materials: "Edit email" changes the standard order email per language for everyone (order_email_templates; placeholders {contact} {lines} {order_number} {delivery_date} {sender}; {lines} required; "Standard text" puts the built-in text back). A single email can still be changed in Outlook. "Order without email" saves the order only, for materials ordered in a webshop. |
 | 11-12 | Transport tank: beer processed straight into a transport tank is a separate choice on Processing ("Transport tank": TT60, own; TTxx, external, 240 hl), not an HBT with "Intended for: Tank" (that choice is gone for HBTs). Same readings and Release; CO2 target fixed to tank (keg spec). The filling session (date = processing date, volume = end value, finished) and the filling report line (TT60 → Tank beer Jopenkerk, TTxx → Tank beer external, 1 count = 100 l) are made and kept up to date automatically; nothing to enter on Filling or Filling report. A batch can have HBTs and a transport tank. |
+| 14-12 | Order picking with lots from stock (batches from 14-12-2026, `batches.lots_from_stock`): malt, boil hops, brewing additions and dry hops get their lots on the batch Overview (Lot button per line, or "Pick lots" for the whole list; also from the Raw tile on Active batches). Several lots per line; oldest lot first; exactly the batch amount (no over-picking for now). A lot is booked out (`stock_movements`, source `order_picking`, linked to the batch line) as soon as its amount is in; "Order picking complete" only when every line has its lots (database check). After completion a change is booked as a Correction. Lots can never go below zero (`lot_balances`). Yeast (at brewing) and cellar additions (fermentation, lagering, processing) follow later. Older batches keep their typed lot numbers. The 68 test book-outs were removed. |
+| 14-12 | Book out material: every book-out has exactly one reason: Normal addition, Off-recipe, Spoilage or Correction (`stock_movements.reason`, replaces the three flags). Only Normal additions from order picking skip accounting sign-off; everything else (yeast, cellar additions, corrections, off-recipe, spoilage) needs it. Scope: ingredients; packaging materials later. |
 
 ## Parked (do not build yet)
 - Closing the filling report (Completed / Signed) and the "Entered in Mdrank"
   fields: wait for Jaap's talk with the admin.
-- Stock booking from the batch report (corrections, lots chosen at batch
-  creation).
+- Lots for yeast and cellar additions from the batch report (ticking an
+  addition on Brewing / Fermentation log / Processing asks for the lot and
+  puts the line on Book out material). Order picking of malt, hops and
+  brewing additions is built (14-12).
