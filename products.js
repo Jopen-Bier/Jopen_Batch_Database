@@ -4,7 +4,8 @@
 // how product, client and best before follow each other on a filling session.
 // Tables: products, product_articles, recipe_default_products (planning, on
 // products.html) and filling_sessions.product_id / brewery_id /
-// best_before_date (Filling tab). Test: tests/products.test.js.
+// best_before_date (not used on the Filling tab yet: way of working still to
+// be agreed with the team, 16-12-2026). Test: tests/products.test.js.
 //
 // Browser: <script src="pallet-labels.js"></script><script src="products.js">
 // (uses thtDate from pallet-labels.js). Node: require('../products.js').

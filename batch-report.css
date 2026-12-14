@@ -405,13 +405,6 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .fr-loss.ok { background: #e1ead9; color: #33473a; }
 .fr-loss.lost { background: #fdf1d8; color: #7a4f17; }
 .fr-loss.short { background: #f8dcd3; color: #8f2909; }
-/* session info on the filling report: product line, reported by, comment */
-.fr-info { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--br-line-soft); padding-bottom: 10px; }
-.fr-info-line { font-size: 13px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-.fr-info-line a { margin-left: auto; }
-.fr-info-fields { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
-.fr-info-fields .br-field:first-child { flex: 0 1 220px; min-width: 0; }
-.fr-missing { color: var(--br-alert-text); font-weight: 700; }
 .fr-upload { display: inline-flex; align-items: center; cursor: pointer; }
 .fr-doc-actions { text-align: right; white-space: nowrap; width: 160px; }
 .fr-doc-other { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
