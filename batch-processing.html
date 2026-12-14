@@ -48,6 +48,9 @@
   <script src="recipe-values.js"></script>
   <script src="batch-stages.js"></script>
   <script src="batch-ingredients.js"></script>
+  <script src="stock-units.js"></script>
+  <script src="order-picking.js"></script>
+  <script src="addition-lots.js"></script>
   <script src="batch-brews.js?v=20261103"></script>
   <script src="fermentation-log.js?v=20261030"></script>
   <script src="processing.js?v=20261212a"></script>
@@ -63,7 +66,7 @@
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
       sessions: [], comments: [], hbts: [], readings: [], transfers: [], incoming: [], brews: [], tanks: [],
       users: [], initialsOf: () => '', ferm: {}, packaging: {}, specs: {}, processSteps: {}, ingredients: [], names: {}, timings: [],
-      activeSessionId: null, commentDraft: false,
+      activeSessionId: null, commentDraft: false, movements: [],
     };
     const fmt = (v, digits) => (v === null || v === undefined || v === '' ? '—'
       : Number(v).toLocaleString('en-GB', { maximumFractionDigits: digits ?? 2 }));
@@ -124,6 +127,16 @@
         (data || []).forEach((i) => { page.names[i.id] = i.name; });
       }
       page.activeSessionId = page.sessions.length ? page.sessions[page.sessions.length - 1].id : null;
+      await loadMovements();
+    }
+
+    // Addition book-outs of this batch (lots per processing tick); batches picked from stock only.
+    async function loadMovements() {
+      if (!fromStock()) { page.movements = []; return; }
+      const { data, error } = await supabaseClient.from('stock_movements')
+        .select('id, lot_id, quantity, batch_ingredient_id, source, dosing_check_id, lots(lot_code)')
+        .eq('batch_id', page.ctx.batch.id).eq('source', 'addition').order('id');
+      page.movements = error ? [] : data || [];
     }
 
     // ------------------------------------------------------------ saving
@@ -131,7 +144,61 @@
     const dosing = createDosingChecks(() => ({
       batchId: page.ctx.batch.id, checks: page.dosingChecks, userId: page.user.id, canEdit: page.canEdit,
       saveStatus: page.save, initialsOf: page.initialsOf,
+      withLots: (lineId) => fromStock() && needsAdditionLot(page.ingredients.find((r) => r.id === lineId)),
+      tickWithLots, untickWithLots,
     }), renderSoon);
+
+    // ------------------------------------------------------------ lots of processing additions (addition-lots.js)
+    const fromStock = () => !!(page.ctx && page.ctx.batch.lots_from_stock);
+    const lineName = (r) => page.names[r.ingredient_id] || r.note || '(no ingredient)';
+    const hbtLevel = (h) => { const end = hbtEnd(readingsOf(h)); return end ? Number(end.level_hl) : null; };
+
+    // Amount for one HBT: per hl / l × the HBT's level; otherwise the batch amount.
+    function hbtNeed(r, h) {
+      const basis = amountBasis(r.addition_type, r.unit), level = hbtLevel(h);
+      if (basis && ['hl', 'l'].includes(basis.per) && level) {
+        return batchAmount(r.addition_type, r.unit, r.quantity, { brewCount: 0, brewVolumeHl: 0, incomingHl: level });
+      }
+      return batchAmount(r.addition_type, r.unit, r.quantity, amountContext(page.ctx.batch, page.ctx.recipe, page.ctx.stageRow));
+    }
+
+    function lotCodesOfCheck(check) {
+      if (!check) return '';
+      return additionLotsOf(page.movements, check.batch_ingredient_id, { dosingCheckId: check.id })
+        .map((p) => (page.movements.find((m) => m.lot_id === p.lotId) || {}).lots?.lot_code || '?').join(' + ');
+    }
+
+    async function tickWithLots(lineId, kind, hbtId) {
+      const r = page.ingredients.find((x) => x.id === lineId);
+      const h = page.hbts.find((x) => x.id === hbtId);
+      let row = null;
+      await openAdditionLotsDialog({
+        title: `${lineName(r)} · ${hbtName(h)}`, okLabel: 'Book out and tick',
+        lines: [{ id: r.id, name: lineName(r), ingredientId: r.ingredient_id, need: hbtNeed(r, h), sub: 'into ' + hbtName(h) }],
+        save: async (lots) => {
+          const { data, error } = await supabaseClient.rpc('tick_addition_with_lots',
+            { p_batch_id: page.ctx.batch.id, p_batch_ingredient_id: r.id, p_batch_hbt_id: h.id, p_lots: lots });
+          if (error) return error.message;
+          row = data;
+          return null;
+        },
+      });
+      if (row) { await loadMovements(); page.save.saved(); }
+      return row;
+    }
+
+    async function untickWithLots(check) {
+      const codes = lotCodesOfCheck(check);
+      const ok = await confirmDialog({ title: 'Untick this addition?', okLabel: 'Untick',
+        text: codes ? `The lots booked out for it (${codes}) go back to stock; accounting sees the return as a correction.` : 'Nothing was booked out for it.' });
+      if (!ok) return false;
+      page.save.saving();
+      const { error } = await supabaseClient.rpc('untick_addition_with_lots', { p_check_id: check.id });
+      if (error) { page.save.failed(error.message); return false; }
+      await loadMovements();
+      page.save.saved();
+      return true;
+    }
     const saveBatch = (patch) => saveRowPatch({ table: 'batches', row: page.ctx.batch, patch, saveStatus: page.save, renderSoon, stampUpdatedBy: false });
     const saveRow = (table, row, patch) => saveRowPatch({ table, row, patch, saveStatus: page.save, renderSoon, userId: page.user.id });
     const insertRow = (table, values, list, opts = {}) => insertBatchRow({ table, values, list, saveStatus: page.save, userId: page.user.id, ...opts });
@@ -507,11 +574,11 @@
         return `<tr><td><b>${escapeHtml(page.names[r.ingredient_id] || r.note || '(no ingredient)')}</b>${r.note && page.names[r.ingredient_id] ? ` <span class="br-note">${escapeHtml(r.note)}</span>` : ''}</td>
           <td class="small">${escapeHtml(label(r.timing))}</td>
           <td class="c">${escapeHtml(String(r.quantity ?? ''))} ${escapeHtml(r.unit || '')}${amount ? ` <span class="br-note">· batch ${escapeHtml(formatAmount(amount))}</span>` : ''}</td>
-          ${hbts.map((h) => dosing.cellHtml(r, 'hbt', h.id, perHbt(r, h))).join('')}</tr>`;
+          ${hbts.map((h) => dosing.cellHtml(r, 'hbt', h.id, [perHbt(r, h), lotCodesOfCheck(dosingCheck(page.dosingChecks, r.id, 'hbt', h.id))].filter(Boolean).join(' · '))).join('')}</tr>`;
       }).join('');
       el.innerHTML = `
         <div class="br-head" style="align-items:baseline;"><div class="br-label">Additions processing · per HBT</div>
-          <span class="br-note${progress.total && progress.done === progress.total ? ' bd-done' : ''}">${progress.total ? `${progress.done}/${progress.total} added · ` : ''}tick when it is added to the HBT</span></div>
+          <span class="br-note${progress.total && progress.done === progress.total ? ' bd-done' : ''}">${progress.total ? `${progress.done}/${progress.total} added · ` : ''}tick when it is added to the HBT${fromStock() ? ' · the tick asks which lot you used' : ''}</span></div>
         <div class="br-table-wrap"><table class="br-ing" style="min-width:${360 + hbts.length * 80}px;">
           <thead><tr><th>Addition</th><th style="width:110px;">Timing</th><th class="r" style="width:160px;">Dosing</th>
             ${hbts.map((h) => `<th class="bd-check">${escapeHtml(hbtName(h))}</th>`).join('')}</tr></thead>
@@ -660,6 +727,28 @@
       };
     }, renderSoon);
 
+    // "Cellar adds completed" on a batch picked from stock: every cellar addition and
+    // yeast line needs its lots (the database checks it too).
+    async function setCellarAddsDone(el) {
+      if (el.checked && fromStock()) {
+        const all = await supabaseClient.from('batch_ingredients').select('id, ingredient_id, addition_type, quantity, note, is_removed')
+          .eq('batch_id', page.ctx.batch.id).in('addition_type', ADDITION_LOT_TYPES);
+        const mv = await supabaseClient.from('stock_movements').select('batch_ingredient_id, quantity').eq('batch_id', page.ctx.batch.id).not('batch_ingredient_id', 'is', null);
+        if (!all.error && !mv.error) {
+          const booked = (id) => mv.data.filter((m) => m.batch_ingredient_id === id).reduce((t, m) => t + Number(m.quantity), 0);
+          const open = all.data.filter((r) => needsAdditionLot(r) && !(booked(r.id) > 0));
+          if (open.length) {
+            const names = open.map((r) => page.names[r.ingredient_id] || r.note || r.addition_type);
+            el.checked = false;
+            showMessage(`Cellar adds are not complete: no lot yet for ${names.join(', ')}. Choose the lot when you tick the addition (Fermentation log, Processing; yeast on Brewing), or on the batch Overview.`, true);
+            return;
+          }
+        }
+      }
+      showMessage('');
+      return saveBatch({ cellar_additions_done: el.checked });
+    }
+
     // ------------------------------------------------------------ events
     function numberOrBad(el) {
       const v = parseNumberInput(el.value);
@@ -675,7 +764,7 @@
         const el = e.target;
         if (transfersCard.handleChange(el)) return;
         if (dosing.handleChange(el)) return;
-        if (el.id === 'pr-adds-done') return saveBatch({ cellar_additions_done: el.checked });
+        if (el.id === 'pr-adds-done') return setCellarAddsDone(el);
         if (el.id === 'pr-tasting-comment') return saveBatch({ tasting_comment: el.value.trim() || null });
         if (el.id === 'pr-add-hbt') { if (el.value) addHbt(Number(el.value)); return; }
         if (el.id === 'pr-draft-comment') return saveDraftComment();

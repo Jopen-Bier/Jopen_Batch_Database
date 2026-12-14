@@ -55,6 +55,7 @@
   <script src="batch-ingredients.js?v=20261211"></script>
   <script src="stock-units.js"></script>
   <script src="order-picking.js"></script>
+  <script src="addition-lots.js"></script>
   <script src="batch-report-shell.js"></script>
   <script>
     // ingredient_categories ids → the cards whose search lists them
@@ -97,8 +98,11 @@
     // additions and dry hops get their lots in the picking popup, not typed.
     const fromStock = () => !!page.ctx.batch.lots_from_stock;
     const isStockLine = (r) => fromStock() && PICKING_TYPES.includes(r.addition_type);
-    const lotText = (r) => (isStockLine(r) ? pickedLotCodes(r) : r.lot_number || stockLot(r)) || '—';
-    const lotCell = (r) => (isStockLine(r) ? lotButton(r) : textInput(r, 'lot_number', r.lot_number, 'Lot number', stockLot(r) || 'Lot number'));
+    // Yeast and cellar additions on a batch from stock: the lot is booked when the addition is done (addition-lots.js).
+    const isAdditionLotLine = (r) => fromStock() && ADDITION_LOT_TYPES.includes(r.addition_type);
+    const lotText = (r) => (isStockLine(r) ? pickedLotCodes(r) : isAdditionLotLine(r) ? additionLotCodes(r) : r.lot_number || stockLot(r)) || '—';
+    const lotCell = (r) => (isStockLine(r) ? lotButton(r) : isAdditionLotLine(r) ? additionLotButton(r)
+      : textInput(r, 'lot_number', r.lot_number, 'Lot number', stockLot(r) || 'Lot number'));
 
     function showMessage(text, isError) {
       const el = document.getElementById('ov-message');
@@ -168,7 +172,7 @@
 
     // Picks of this batch and the lots of its ingredients (lot_balances: received − booked out).
     async function loadStock() {
-      const groups = [...new Set(page.rows.filter((r) => PICKING_TYPES.includes(r.addition_type))
+      const groups = [...new Set(page.rows.filter((r) => PICKING_TYPES.includes(r.addition_type) || ADDITION_LOT_TYPES.includes(r.addition_type))
         .map((r) => page.groupOf[r.ingredient_id]).filter(Boolean))];
       const [mv, lots] = await Promise.all([
         supabaseClient.from('stock_movements').select('id, lot_id, quantity, batch_ingredient_id, source, reason')
@@ -742,6 +746,36 @@
       return `<button type="button" class="pk-lotbtn ${l.state}" data-pick-line="${r.id}" title="${escapeHtml(stateText(l))}">${escapeHtml(text)}</button>`;
     }
 
+    function additionLotCodes(r) {
+      const lots = lotsById();
+      return additionLotsOf(page.movements, r.id).map((p) => (lots.get(p.lotId) || {}).lot_code || '?').join(' + ');
+    }
+
+    // Lot of a yeast / cellar addition: booked when it is ticked (Brewing, Fermentation log,
+    // Processing). The button books an extra lot by hand, e.g. for an addition without a tick.
+    function additionLotButton(r) {
+      const codes = additionLotCodes(r);
+      const where = r.addition_type === 'yeast' ? 'Chosen when “Pitched on” is filled in (Brewing)' : 'Chosen when the addition is ticked (Fermentation log / Processing)';
+      if (!page.canEdit || r.is_removed) return `<span class="small" title="${escapeHtml(where)}">${escapeHtml(codes || 'at addition')}</span>`;
+      return `<button type="button" class="pk-lotbtn ${codes ? 'ok' : 'open'}" data-addition-lot="${r.id}" title="${escapeHtml(where + '. Click to book a lot here.')}">${escapeHtml(codes || 'at addition')}</button>`;
+    }
+
+    async function bookAdditionLot(lineId) {
+      const r = page.rows.find((x) => x.id === lineId);
+      const booked = additionLotsOf(page.movements, r.id).length;
+      const saved = await openAdditionLotsDialog({
+        title: `${ingredientName(r)} · book a lot`, okLabel: 'Book out',
+        intro: booked ? `Already booked: ${additionLotCodes(r)}. This books an extra lot on top (to return stock, untick the addition or use Book out material › Correction). It goes to accounting for sign-off.`
+          : 'Normally the lot is chosen when the addition is ticked. Use this when there is no tick for it. It goes to accounting for sign-off.',
+        lines: [{ id: r.id, name: ingredientName(r), ingredientId: r.ingredient_id, need: booked ? null : summaryAmount(r, amountCtx(), ingredientName(r)) }],
+        save: async (lots) => {
+          const { error } = await supabaseClient.rpc('book_addition_lots', { p_batch_id: page.ctx.batch.id, p_lots: lots });
+          return error ? error.message : null;
+        },
+      });
+      if (saved) { await loadStock(); page.save.saved(); renderSoon(); }
+    }
+
     function openPicking(lineId, note) {
       page.picking = { lineId: lineId ?? null, pending: {}, message: '', note: note || '' };
       renderSoon();
@@ -952,6 +986,8 @@
       main.addEventListener('click', (e) => {
         if (e.target.closest('#ov-open-summary')) { page.summaryOpen = true; renderSoon(); return; }
         if (e.target.closest('#ov-open-picking')) return openPicking(null);
+        const addLot = e.target.closest('button[data-addition-lot]');
+        if (addLot) return bookAdditionLot(Number(addLot.dataset.additionLot));
         const lotBtn = e.target.closest('button[data-pick-line]');
         if (lotBtn) return openPicking(Number(lotBtn.dataset.pickLine));
         const add = e.target.closest('button[data-add]');

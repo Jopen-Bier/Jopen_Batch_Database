@@ -242,7 +242,9 @@
     "ingevoerde_eenheid": "entered_unit",
     "reason": "reason",
     "source": "source",
-    "batch_ingredient_id": "batch_ingredient_id"
+    "batch_ingredient_id": "batch_ingredient_id",
+    "dosing_check_id": "dosing_check_id",
+    "log_entry_tag_id": "log_entry_tag_id"
    },
    "notes": {
     "type": "Waarden: ontvangst→receipt, reservering→reservation, uitboeking→issue, correctie→correction"

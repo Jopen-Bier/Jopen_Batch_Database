@@ -476,3 +476,6 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .pk-lotbtn.over, .pk-lotbtn.unit { background: #f8dcd3; border-color: #e0a796; color: #a3492f; }
 .pk-lotbtn.ok { background: #eef4e7; border-color: #b9cfa9; color: #33473a; }
 .pk-lotbtn:disabled { cursor: default; }
+
+/* Lot of a cellar addition on a Fermentation log tag (addition-lots.js) */
+.fl-chip-lot { font-weight: 400; opacity: 0.8; }

@@ -654,6 +654,7 @@
       let html = '';
       if (m.reason) html += `<span class="status-pill ${m.reason === 'correction' ? 'status-correction' : m.reason === 'normal' ? 'status-ok' : 'status-flag'}">${escapeHtml(reasonLabel(m.reason))}</span> `;
       if (m.source === 'order_picking') html += '<span class="status-pill status-flag">Order picking</span> ';
+      if (m.source === 'addition') html += '<span class="status-pill status-flag">Addition</span> ';
       return html;
     }
 
@@ -770,7 +771,7 @@
         ...(m.ingevoerde_hoeveelheid != null ? [['Entered as', `${m.ingevoerde_hoeveelheid} ${m.ingevoerde_eenheid || ''}`]] : []),
         ['Requested by', m.users?.name || '—'],
         ['Reason', reasonLabel(m.reason)],
-        ['Booked from', m.source === 'order_picking' ? 'Order picking (batch Overview)' : 'Book out material / Stock overview'],
+        ['Booked from', m.source === 'order_picking' ? 'Order picking (batch Overview)' : m.source === 'addition' ? 'Addition ticked on the batch (Brewing, Fermentation log or Processing)' : 'Book out material / Stock overview'],
         ['Notes', m.notitie || '—'],
         ['Status', m.geboekt_in_boekhouding ? 'Signed off' : 'Pending'],
         ...(m.geboekt_in_boekhouding ? [

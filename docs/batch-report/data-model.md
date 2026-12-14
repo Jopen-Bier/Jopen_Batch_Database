@@ -19,7 +19,7 @@ FKs to `batches(id)` use `on delete cascade` (a batch can be deleted in
 | `recipes` | name, version (`version_major`/`version_minor`), `location` (`wp`/`jk`) = brewhouse, `brew_volume_hl` |
 | `recipe_ingredients` | `addition_type` (malt, boil_hop, dry_hop, brewhouse_addition, cellar_addition, yeast), `quantity`, `unit`, `timing` (dry hop: `warm`, `cold_16`, `cold_2`, …), `alpha_pct`, `color_ebc`, `hop_dosing_tank`, `all_in_first_brew` |
 | `recipe_specs`, `recipe_fermentation`, `recipe_brewing_specs`, `recipe_packaging`, `recipe_process_steps`, `recipe_comments` | specs and targets shown read-only on the batch screens |
-| `lots`, `stock_movements` | lots per batch ingredient = consumption on the batch (`batch_id`, `batch_ingredient_id` for order picking, `reason` normal / off_recipe / spoilage / correction, `source` manual / order_picking, accounting sign-off); view `lot_balances` = received − booked out per lot |
+| `lots`, `stock_movements` | lots per batch ingredient = consumption on the batch (`batch_id`, `batch_ingredient_id` for order picking, `reason` normal / off_recipe / spoilage / correction, `source` manual / order_picking / addition, `dosing_check_id` / `log_entry_tag_id` = the Processing tick or Fermentation log tag an addition lot belongs to, accounting sign-off); view `lot_balances` = received − booked out per lot |
 | `users` | `name`, `role_id`; new `initials` |
 | `permission_modules`, `role_permissions` | module `batches` |
 
