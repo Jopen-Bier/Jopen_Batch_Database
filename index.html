@@ -56,6 +56,11 @@
           <p class="jopen-tegel-omschrijving">What was filled per week, per package and client.</p>
           <span class="jopen-tegel-status actief">Active</span>
         </a>
+        <a class="jopen-tegel" href="products.html" id="tile-products" style="display:none;">
+          <div class="jopen-tegel-titel">Products &amp; EAN</div>
+          <p class="jopen-tegel-omschrijving">Products as sold: client, best before, EAN per article, default per recipe.</p>
+          <span class="jopen-tegel-status actief">Active</span>
+        </a>
       </div>
     </div>
 
@@ -157,6 +162,9 @@
         document.getElementById('group-batch-reports').style.display = '';
         document.getElementById('tile-filling-overview').style.display = '';
         showBatchCounts();
+      }
+      if (gebruiker && await magBekijkenModule('products')) {
+        document.getElementById('tile-products').style.display = '';
       }
     });
   </script>

@@ -78,7 +78,12 @@ function missingChecks(session, format) {
 // One overview row per filling session.
 // ctx: { articles: Map id → article, batches: Map id → batch,
 //        recipes: Map id → recipe, breweries: Map id → brewery,
-//        users: Map id → user, hbts: Map id → batch_hbt, tanks: Map id → tank }
+//        users: Map id → user, hbts: Map id → batch_hbt, tanks: Map id → tank,
+//        products: Map id → product, productDefaults: Map recipe_group_id → product_id }
+// Beer = the session's product, else the recipe's default product (Products
+// page), else the recipe name (flagged). Client = the session's client, else
+// the product's, else the recipe's brewery. Reported by = the session's
+// reported_by, else whoever booked the first article.
 function buildSessionRows(sessions, sessionArticles, ctx) {
   const linesBySession = new Map();
   sessionArticles.forEach((l) => {
@@ -88,7 +93,13 @@ function buildSessionRows(sessions, sessionArticles, ctx) {
   return sessions.map((s) => {
     const batch = ctx.batches.get(s.batch_id) || {};
     const recipe = ctx.recipes.get(batch.recipe_id) || null;
-    const brewery = recipe ? ctx.breweries.get(recipe.brewery_id) : null;
+    const products = ctx.products || new Map();
+    const defaults = ctx.productDefaults || new Map();
+    let product = s.product_id ? products.get(s.product_id) || null : null;
+    const productFrom = product ? 'session' : null;
+    if (!product && recipe && defaults.has(recipe.recipe_group_id)) product = products.get(defaults.get(recipe.recipe_group_id)) || null;
+    const breweryId = s.brewery_id || (product && product.brewery_id) || (recipe && recipe.brewery_id) || null;
+    const brewery = breweryId ? ctx.breweries.get(breweryId) : null;
     const hbt = ctx.hbts.get(s.batch_hbt_id);
     const tank = hbt ? ctx.tanks.get(hbt.tank_id) : null;
     const units = {};
@@ -115,7 +126,8 @@ function buildSessionRows(sessions, sessionArticles, ctx) {
       if (!firstLine || line.id < firstLine.id) firstLine = line;
     });
     // The person who booked the articles in = who did the filling report.
-    if (firstLine && firstLine.created_by) reporter = ctx.users.get(firstLine.created_by) || null;
+    if (s.reported_by) reporter = ctx.users.get(s.reported_by) || null;
+    else if (firstLine && firstLine.created_by) reporter = ctx.users.get(firstLine.created_by) || null;
     const formats = Object.keys(litresByFormat);
     const mainFormat = s.package_format
       || formats.sort((a, b) => litresByFormat[b] - litresByFormat[a])[0] || null;
@@ -124,7 +136,8 @@ function buildSessionRows(sessions, sessionArticles, ctx) {
     const warnings = [];
     if (!litres) warnings.push('No articles booked in the filling report');
     if (!recipe) warnings.push('No recipe linked');
-    if (recipe && !brewery) warnings.push('No client (recipe has no brewery)');
+    if (recipe && !product) warnings.push('No product: recipe name shown (set a default product for the recipe on the Products page)');
+    if ((recipe || product) && !brewery) warnings.push('No client');
     return {
       sessionId: s.id,
       batchId: s.batch_id,
@@ -134,8 +147,12 @@ function buildSessionRows(sessions, sessionArticles, ctx) {
       year: week.year,
       batchNumber: batch.batch_number || '?',
       tank: tank ? (tank.number ?? tank.code) : null,
-      beer: (recipe && recipe.name) || batch.name || '?',
+      beer: product ? product.name : (recipe && recipe.name) || batch.name || '?',
+      productId: product ? product.id : null,
+      productFrom: product ? productFrom || 'default' : null,
+      recipeName: recipe ? recipe.name : null,
       recipeId: recipe ? recipe.id : null,
+      bestBefore: s.best_before_date || null,
       client: brewery ? brewery.name : null,
       format: mainFormat,
       units,
@@ -147,7 +164,7 @@ function buildSessionRows(sessions, sessionArticles, ctx) {
       mdrankDone: !!batch.mdrank_processed_at,
       reportedBy: reporter ? (reporter.initials || reporter.name) : null,
       reportedByName: reporter ? reporter.name : null,
-      note: notes.concat(comments).join('; '),
+      note: [s.comment && s.comment.trim()].filter(Boolean).concat(notes, comments).join('; '),
       warnings,
       source: 'app',
     };

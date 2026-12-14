@@ -40,15 +40,18 @@ const ctx = {
   articles,
   batches: new Map([[10, { id: 10, batch_number: '26329', name: 'Aperolling', recipe_id: 100, mdrank_processed_at: null }],
                     [11, { id: 11, batch_number: '26330', name: 'Batch name only', recipe_id: 999, mdrank_processed_at: '2026-12-01T10:00:00Z' }]]),
-  recipes: new Map([[100, { id: 100, name: 'Aperolling in the DIPA', brewery_id: 1 }]]),
-  breweries: new Map([[1, { id: 1, name: 'Jopen' }]]),
+  recipes: new Map([[100, { id: 100, name: 'Aperolling in the DIPA', brewery_id: 1, recipe_group_id: 'g1' }]]),
+  breweries: new Map([[1, { id: 1, name: 'Jopen' }], [2, { id: 2, name: 'Collab Co' }]]),
+  products: new Map([[7, { id: 7, name: 'Aperolling', brewery_id: 1 }], [8, { id: 8, name: 'Aperolling Collab', brewery_id: 2 }]]),
+  productDefaults: new Map([['g1', 7]]),
   users: new Map([['u1', { id: 'u1', name: 'Tess W', initials: 'TW' }], ['u2', { id: 'u2', name: 'Other', initials: 'OT' }]]),
   hbts: new Map([[50, { id: 50, tank_id: 500 }]]),
   tanks: new Map([[500, { id: 500, number: 16, code: 'HBT16' }]]),
 };
 const sessions = [
   { id: 1, batch_id: 10, filling_date: '2026-11-30', batch_hbt_id: 50, package_format: 'can', ...allOk },
-  { id: 2, batch_id: 10, filling_date: '2026-11-30', batch_hbt_id: 50, package_format: null, is_first_package_checked: true },
+  { id: 2, batch_id: 10, filling_date: '2026-11-30', batch_hbt_id: 50, package_format: null, is_first_package_checked: true,
+    product_id: 8, brewery_id: 2, reported_by: 'u2', comment: ' blanco labels ', best_before_date: '2028-05-30' },
   { id: 3, batch_id: 11, filling_date: '2026-12-01', batch_hbt_id: null, package_format: 'tank' },
 ];
 const lines = [
@@ -66,19 +69,35 @@ assert.strictEqual(r1.note, '126x printed can 12x33; export pallets');
 assert.strictEqual(r1.reportedBy, 'TW');                         // first booked line (lowest id)
 assert.strictEqual(r1.tank, 16);
 assert.strictEqual(r1.client, 'Jopen');
-assert.strictEqual(r1.beer, 'Aperolling in the DIPA');
+assert.strictEqual(r1.beer, 'Aperolling');                       // recipe's default product
+assert.strictEqual(r1.productFrom, 'default');
+assert.strictEqual(r1.bestBefore, null);
 assert.strictEqual(r1.checksDone, true);
 assert.strictEqual(r1.weekKey, '2026-W49');
 assert.strictEqual(r2.units['keg_20'], 266);
 assert.strictEqual(r2.hl, 53.2);
 assert.strictEqual(r2.format, 'keg');                            // from articles when the session has none
-assert.strictEqual(r2.note, '66x KeyKeg 20L');
+assert.strictEqual(r2.note, 'blanco labels; 66x KeyKeg 20L');     // session comment first
+assert.strictEqual(r2.beer, 'Aperolling Collab');                 // product chosen on the session
+assert.strictEqual(r2.productFrom, 'session');
+assert.strictEqual(r2.client, 'Collab Co');
+assert.strictEqual(r2.reportedBy, 'OT');                          // reported_by beats the first booked line
+assert.strictEqual(r2.bestBefore, '2028-05-30');
+assert.deepStrictEqual(r2.warnings, []);
 assert.strictEqual(r2.missingChecks.length, 2);
 assert.strictEqual(r3.hl, 0);
 assert.strictEqual(r3.beer, 'Batch name only');                  // recipe not visible → batch name
 assert.deepStrictEqual(r3.warnings, ['No articles booked in the filling report', 'No recipe linked']);
 assert.strictEqual(r3.mdrankDone, true);
 assert.strictEqual(r3.reportedBy, null);
+
+// No product at all: recipe name, flagged; client from the recipe
+const [r4] = f.buildSessionRows([sessions[0]], lines, { ...ctx, productDefaults: new Map() });
+assert.strictEqual(r4.beer, 'Aperolling in the DIPA');
+assert.strictEqual(r4.productId, null);
+assert.strictEqual(r4.client, 'Jopen');
+assert.strictEqual(r4.warnings.length, 1);
+assert.ok(r4.warnings[0].startsWith('No product'));
 
 // Summary
 const s = f.summarise(rows);
