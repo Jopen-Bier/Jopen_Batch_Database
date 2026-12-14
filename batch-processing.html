@@ -427,7 +427,8 @@
         return;
       }
       const field = (id, label, inner) => `<div class="br-field pr-field"><label class="br-label" for="${id}">${label}</label>${inner}</div>`;
-      const input = (field, type = 'text', extra = '') => `<input class="br-input" id="pr-${field.replace(/_/g, '-')}" data-session-field="${field}" type="${type}" value="${val(type === 'time' ? (s[field] || '').slice(0, 5) : s[field])}"${type === 'text' ? ' inputmode="decimal"' : ''}${extra}${dis()}>`;
+      // A time is a 24-hour text field (TIME_INPUT_ATTRS): saved once when it is left, not on every digit.
+      const input = (field, type = 'text', extra = '') => `<input class="br-input" id="pr-${field.replace(/_/g, '-')}" data-session-field="${field}" ${type === 'time' ? TIME_INPUT_ATTRS : 'type="text" inputmode="decimal"'} value="${val(type === 'time' ? (s[field] || '').slice(0, 5) : s[field])}"${extra}${dis()}>`;
       const cell = (field, extra = '') => `<td><input class="br-in${extra}" data-session-field="${field}" value="${val(s[field])}" inputmode="decimal" aria-label="${field}"${dis()}></td>`;
       const timeCell = (field) => `<td><input class="br-in l" ${TIME_INPUT_ATTRS} data-session-field="${field}" value="${val((s[field] || '').slice(0, 5))}" aria-label="${field}"${dis()}></td>`;
       const fromTanks = page.tanks.filter((t) => ['glt', 'lt', 'ckt'].includes(t.tank_type) && (t.is_active || t.id === s.tank_id));
