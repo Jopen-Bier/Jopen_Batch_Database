@@ -825,7 +825,7 @@
         html += pickLineHtml(l);
       });
       const status = open.length
-        ? `${all.length - open.length} of ${all.length} lines complete · still open: ${open.map((l) => ingredientName(l.row)).join(', ')}`
+        ? `${all.length - open.length} of ${all.length} lines complete`
         : all.length ? 'All lines have their lots' : 'No malt, hops or brewing additions on this batch.';
       const overlay = document.createElement('div');
       overlay.className = 'br-dialog-overlay';
@@ -837,8 +837,8 @@
           <div style="display:flex; gap:8px;">${single ? '<button class="br-ghost" type="button" id="pk-show-all">Whole list</button>' : ''}<button class="br-ghost" type="button" id="pk-close">Close</button></div>
         </div>
         <div class="br-note">${done
-          ? 'Order picking is complete: every change here is booked as a <b>Correction</b> and goes to accounting for sign-off. Lower an amount to return stock to that lot.'
-          : 'Oldest lot first. A lot is booked out as a Normal addition as soon as its amount is in (no accounting sign-off); lower it or use the bin to return it. Each line needs exactly the batch amount.'}</div>
+          ? 'Picking is complete: a change here is booked as a <b>Correction</b> for accounting.'
+          : 'Oldest lot first. Booked out as soon as the amount is in; lower it or use the bin to return it.'}</div>
         ${page.picking.note ? `<div class="br-note-box">${escapeHtml(page.picking.note)}</div>` : ''}
         ${page.stockError ? `<div class="br-note-box">Could not load the stock: ${escapeHtml(page.stockError.message || String(page.stockError))}</div>` : ''}
         ${page.canPick ? '' : '<div class="br-note-box">Read only: picking lots needs edit rights on both Batches and Inventory.</div>'}
