@@ -53,6 +53,8 @@
   <script src="brew-calculations.js"></script>
   <script src="batch-stages.js"></script>
   <script src="batch-ingredients.js?v=20261211"></script>
+  <script src="stock-units.js"></script>
+  <script src="order-picking.js"></script>
   <script src="batch-report-shell.js"></script>
   <script>
     // ingredient_categories ids → the cards whose search lists them
@@ -76,6 +78,9 @@
       specs: {}, ferm: {}, brewing: {}, packaging: {}, water: null, revision: null,
       draft: null,   // { type } while a new row waits for its ingredient
       mdrankByGroup: {}, summaryOpen: false,
+      // order picking with lots from stock (14-12-2026)
+      movements: [], lotBalances: [], stockError: null, canPick: false,
+      picking: null,   // { lineId (null = whole list), pending: { lineId: [lotId] }, message, note } while the picking popup is open
     };
 
     const num = (v) => toNumber(v);
@@ -88,8 +93,12 @@
     // Lot numbers are typed in by hand for now (Jaap, 23-10: stock comes later);
     // a lot booked out in stock shows as the placeholder.
     const stockLot = (r) => page.lotsByGroup[page.groupOf[r.ingredient_id]] || '';
-    const lotText = (r) => r.lot_number || stockLot(r) || '—';
-    const lotCell = (r) => textInput(r, 'lot_number', r.lot_number, 'Lot number', stockLot(r) || 'Lot number');
+    // Batches picked from stock (batches.lots_from_stock): malt, boil hops, brewing
+    // additions and dry hops get their lots in the picking popup, not typed.
+    const fromStock = () => !!page.ctx.batch.lots_from_stock;
+    const isStockLine = (r) => fromStock() && PICKING_TYPES.includes(r.addition_type);
+    const lotText = (r) => (isStockLine(r) ? pickedLotCodes(r) : r.lot_number || stockLot(r)) || '—';
+    const lotCell = (r) => (isStockLine(r) ? lotButton(r) : textInput(r, 'lot_number', r.lot_number, 'Lot number', stockLot(r) || 'Lot number'));
 
     function showMessage(text, isError) {
       const el = document.getElementById('ov-message');
@@ -154,6 +163,22 @@
         if (!lots[group].includes(code)) lots[group].push(code);
       });
       Object.keys(lots).forEach((g) => { page.lotsByGroup[g] = lots[g].join(' + '); });
+      if (page.ctx.batch.lots_from_stock) await loadStock();
+    }
+
+    // Picks of this batch and the lots of its ingredients (lot_balances: received − booked out).
+    async function loadStock() {
+      const groups = [...new Set(page.rows.filter((r) => PICKING_TYPES.includes(r.addition_type))
+        .map((r) => page.groupOf[r.ingredient_id]).filter(Boolean))];
+      const [mv, lots] = await Promise.all([
+        supabaseClient.from('stock_movements').select('id, lot_id, quantity, batch_ingredient_id, source, reason')
+          .eq('batch_id', page.ctx.batch.id).eq('movement_type', 'consumption').order('id'),
+        groups.length ? supabaseClient.from('lot_balances').select('*').in('ingredient_group_id', groups).order('lot_id')
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      page.stockError = mv.error || lots.error || null;
+      page.movements = mv.error ? [] : mv.data || [];
+      page.lotBalances = lots.error ? [] : lots.data || [];
     }
 
     // ------------------------------------------------------------ saving
@@ -214,7 +239,12 @@
         okLabel: 'Remove',
       });
       if (!ok) return;
-      if (await saveRow(id, { is_removed: true })) showUndoToast(name, () => saveRow(id, { is_removed: false }));
+      if (await saveRow(id, { is_removed: true })) {
+        showUndoToast(name, () => saveRow(id, { is_removed: false }));
+        if (isStockLine(row) && picksByLot(page.movements, id).length && page.canPick) {
+          openPicking(id, `${name} is removed: return its picked lots (bin or amount 0)${orderPicked() ? '; this is booked as a correction' : ''}.`);
+        }
+      }
     }
 
     // ------------------------------------------------------------ rendering
@@ -227,6 +257,7 @@
       renderIngredients();
       renderChanges();
       renderSummary();
+      renderPicking();
     }
 
     function renderStrip() {
@@ -284,7 +315,7 @@
           <select id="ov-picked-by" class="br-input"${dis}><option value="">—</option>${(page.users || [])
             .filter((u) => u.is_active || u.id === batch.order_picking_completed_by)
             .map((u) => `<option value="${escapeHtml(u.id)}"${u.id === batch.order_picking_completed_by ? ' selected' : ''}>${escapeHtml(u.name)}</option>`).join('')}</select></div>
-        <label class="br-check"><input type="checkbox" id="ov-picked"${orderPicked() ? ' checked' : ''}${dis}> Order picking complete</label>`;
+        ${pickingControls(dis)}`;
       const r = page.revision;
       document.getElementById('ov-revision').innerHTML = `
         <div class="br-label">Recipe revisions</div>
@@ -294,6 +325,17 @@
                <div style="font-size:13px; color:var(--br-hop-dark);">${escapeHtml(r.change_description || '')}</div>`
             : '<div class="br-note">No revisions recorded.</div>'}
         <a href="receptoverzicht.html?id=${recipe.id}" style="font-size:12px;">Full history in recipe</a>`;
+    }
+
+    // "Order picking complete", and for batches picked from stock the "Pick lots" button:
+    // the box stays off until every line has its lots (it then opens the list instead).
+    function pickingControls(dis) {
+      const box = `<label class="br-check"><input type="checkbox" id="ov-picked"${orderPicked() ? ' checked' : ''}${dis}> Order picking complete</label>`;
+      if (!fromStock()) return box;
+      const all = pickingLines();
+      const open = openLines(all);
+      return `<button class="br-ghost" type="button" id="ov-open-picking">Pick lots · ${all.length - open.length} of ${all.length} lines</button>${box}
+        ${open.length && !orderPicked() ? `<div class="br-note">${open.length} ${open.length === 1 ? 'line still needs' : 'lines still need'} lots</div>` : ''}`;
     }
 
     function calculatedColour() {
@@ -574,9 +616,11 @@
             <div class="br-label">Changes vs recipe · this batch</div>
             <span class="br-note">${list.length} ${list.length === 1 ? 'change' : 'changes'}${missing ? ` · <b style="color:#7a4f17;">${missing} without reason</b>` : ''} · built from the tables above</span>
           </div>
-          <span class="br-pill" style="${picked ? 'background:#fdf1d8; color:#7a4f17;' : 'background:#f1eee5; color:#6b6355;'}">${picked ? 'Order picking complete · awaiting accounting sign-off' : 'Not picked yet'}</span>
+          <span class="br-pill" style="${picked ? 'background:#fdf1d8; color:#7a4f17;' : 'background:#f1eee5; color:#6b6355;'}">${picked ? (fromStock() ? 'Order picking complete' : 'Order picking complete · awaiting accounting sign-off') : 'Not picked yet'}</span>
         </div>
-        <div class="br-note-box">${picked
+        <div class="br-note-box">${fromStock() ? (picked
+          ? 'Lots were picked from stock. A change to malt, hops or brewing additions opens the lot popup: the extra issue or the return to the same lot is booked as a correction and goes to accounting for sign-off.'
+          : 'Malt, hops and brewing additions are picked from stock with "Pick lots"; a change here changes what still has to be picked.') : picked
           ? 'Stock was already booked out at order picking. Each change becomes a correction on the lot (extra issue or return) and goes to accounting for sign-off, like other stock movements. Booking it is done in Book out material for now.'
           : 'Nothing booked out yet. Changes only update the picking list; stock moves at order picking.'}</div>
         ${list.length ? `<div class="br-table-wrap"><table class="br-ing" style="min-width:1040px;">
@@ -645,6 +689,213 @@
       document.body.appendChild(overlay);
     }
 
+    // ------------------------------------------------------------ order picking with lots (14-12-2026)
+    // Every lot picked for a line is a stock_movements row (source order_picking,
+    // linked to the line, in the lot unit); changing an amount books the difference.
+    // Before "Order picking complete" a pick is a Normal addition (no accounting
+    // sign-off); after it, a Correction (sign-off). Rules: order-picking.js.
+    const lotsById = () => new Map(page.lotBalances.map((l) => [l.lot_id, l]));
+    const ROLE_OF = { malt: 'Malt', boil_hop: 'Boil hop', dry_hop: 'Dry hop', brewhouse_addition: 'Brewing addition' };
+    const dmy = (d) => (d ? `${String(d).slice(8, 10)}-${String(d).slice(5, 7)}-${String(d).slice(0, 4)}` : '—');
+    const lotQty = (q, unit) => `${fmt(q, 3)} ${unit || ''}`.trim();
+
+    function pickingLine(r) {
+      const lots = lotsById();
+      const picks = picksByLot(page.movements, r.id);
+      const need = r.is_removed ? { q: 0, unit: null } : summaryAmount(r, amountCtx(), ingredientName(r));
+      const picked = need && need.unit ? pickedTotal(picks, lots, need.unit, convertStockQuantity) : (picks.length ? null : 0);
+      return { row: r, need, picks, picked, state: lineState(need, picked, picks.length) };
+    }
+
+    // Lines to pick, in the order of the picking groups; a removed line stays while it still has picks.
+    function pickingLines() {
+      return PICKING_GROUPS.flatMap((g) => page.rows
+        .filter((r) => g.types.includes(r.addition_type) && (!r.is_removed || picksByLot(page.movements, r.id).length))
+        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id))
+        .map(pickingLine);
+    }
+
+    function pickedLotCodes(r) {
+      const lots = lotsById();
+      return picksByLot(page.movements, r.id).map((p) => (lots.get(p.lotId) || {}).lot_code || '?').join(' + ');
+    }
+
+    function stateText(l) {
+      const need = l.need;
+      const amt = (q) => formatAmount({ q, unit: need.unit });
+      switch (l.state) {
+        case 'ok': return `✓ ${formatAmount(need)} picked`;
+        case 'short': return `${amt(l.picked)} / ${formatAmount(need)} · ${amt(need.q - l.picked)} to go`;
+        case 'over': return need && need.q > 0 ? `${amt(l.picked)} / ${formatAmount(need)} · ${amt(l.picked - need.q)} too much`
+          : l.row.is_removed ? 'Line removed · return the picked lots' : 'No batch amount · return the picked lots';
+        case 'unit': return 'A lot unit does not match the batch amount';
+        case 'no_amount': return 'No batch amount';
+        default: return 'Not picked';
+      }
+    }
+
+    function lotButton(r) {
+      const l = pickingLine(r);
+      const codes = pickedLotCodes(r);
+      const text = !l.picks.length ? (l.state === 'no_amount' ? 'No batch amount' : 'Choose lot')
+        : l.state === 'ok' ? codes : `${codes} · ${stateText(l)}`;
+      return `<button type="button" class="pk-lotbtn ${l.state}" data-pick-line="${r.id}" title="${escapeHtml(stateText(l))}">${escapeHtml(text)}</button>`;
+    }
+
+    function openPicking(lineId, note) {
+      page.picking = { lineId: lineId ?? null, pending: {}, message: '', note: note || '' };
+      renderSoon();
+    }
+
+    function pickRow(line, p, lots, pending) {
+      const lot = lots.get(p.lotId) || {};
+      const dis = page.canPick ? '' : ' disabled';
+      return `<tr>
+        <td style="width:170px;"><b>${escapeHtml(lot.lot_code || '?')}</b></td>
+        <td class="small">${lot.lot_code ? `${escapeHtml(lotQty(lot.remaining, lot.unit))} left · BB ${escapeHtml(dmy(lot.best_before_date))}` : ''}</td>
+        <td style="width:100px;"><input class="br-in" inputmode="decimal" data-pick-for="${line.row.id}" data-pick-lot="${p.lotId}" value="${pending ? '' : escapeHtml(String(p.quantity))}" aria-label="Amount from ${escapeHtml(lot.lot_code || 'lot')}"${dis}></td>
+        <td style="width:28px;">${escapeHtml(lot.unit || '')}</td>
+        <td class="pk-booked" style="width:96px;">${pending ? 'enter amount' : '✓ booked out'}</td>
+        <td style="width:34px;">${page.canPick && !pending ? `<button class="br-del" type="button" data-unpick="${line.row.id}:${p.lotId}" aria-label="Return all to this lot">${TRASH_ICON}</button>` : ''}</td></tr>`;
+    }
+
+    function pickLineHtml(line) {
+      const lots = lotsById();
+      const pending = (page.picking.pending[line.row.id] || []).filter((id) => !line.picks.some((p) => p.lotId === id));
+      const group = page.groupOf[line.row.ingredient_id];
+      const choices = lotChoices(page.lotBalances.filter((b) => b.ingredient_group_id === group))
+        .filter((b) => !line.picks.some((p) => p.lotId === b.lot_id) && !pending.includes(b.lot_id));
+      const rows = line.picks.map((p) => pickRow(line, p, lots, false)).concat(pending.map((id) => pickRow(line, { lotId: id, quantity: 0 }, lots, true))).join('');
+      const add = page.canPick ? `<div class="pk-add-row"><select class="br-in" data-add-lot="${line.row.id}" aria-label="Add a lot for ${escapeHtml(ingredientName(line.row))}">
+          <option value="">${choices.length ? '+ Lot…' : 'No lot in stock for this ingredient'}</option>
+          ${choices.map((b) => `<option value="${b.lot_id}">${escapeHtml(b.lot_code || '(no code)')} · ${escapeHtml(lotQty(b.remaining, b.unit))} left · BB ${escapeHtml(dmy(b.best_before_date))}</option>`).join('')}</select></div>` : '';
+      return `<div class="pk-line ${line.state}" data-line="${line.row.id}">
+        <div class="pk-head"><b>${escapeHtml(ingredientName(line.row))}</b><span class="br-note">${escapeHtml(ROLE_OF[line.row.addition_type] || '')}${line.row.timing && line.row.addition_type !== 'malt' ? ' · ' + escapeHtml(line.row.addition_type === 'dry_hop' ? dryHopTimingLabel(line.row.timing) : String(line.row.timing)) : ''}</span>
+          <span class="pk-need">Batch amount <b>${line.need ? escapeHtml(formatAmount(line.need)) : '—'}</b></span><span class="pk-chip ${line.state}">${escapeHtml(stateText(line))}</span></div>
+        ${rows ? `<table class="pk-lots"><tbody>${rows}</tbody></table>` : ''}
+        ${add}</div>`;
+    }
+
+    function renderPicking() {
+      document.getElementById('ov-picking')?.remove();
+      if (!page.picking || !fromStock()) return;
+      const single = page.picking.lineId !== null;
+      const all = pickingLines();
+      const lines = single ? all.filter((l) => l.row.id === page.picking.lineId) : all;
+      const open = openLines(all);
+      const done = orderPicked();
+      let html = '', group = null;
+      lines.forEach((l) => {
+        const g = PICKING_GROUPS.find((x) => x.types.includes(l.row.addition_type));
+        if (!single && g.key !== group) { group = g.key; html += `<div class="pk-group">${escapeHtml(g.title)}</div>`; }
+        html += pickLineHtml(l);
+      });
+      const status = open.length
+        ? `${all.length - open.length} of ${all.length} lines complete · still open: ${open.map((l) => ingredientName(l.row)).join(', ')}`
+        : all.length ? 'All lines have their lots' : 'No malt, hops or brewing additions on this batch.';
+      const overlay = document.createElement('div');
+      overlay.className = 'br-dialog-overlay';
+      overlay.id = 'ov-picking';
+      overlay.innerHTML = `<div class="br-dialog pk-dialog${single ? ' single' : ''}" role="dialog" aria-modal="true" aria-labelledby="ov-picking-title">
+        <div class="br-head" style="align-items:center;">
+          <div><div class="br-note">Batch ${escapeHtml(page.ctx.batch.batch_number)} · ${escapeHtml(page.ctx.recipe.name || '')}</div>
+            <div class="br-dialog-title" id="ov-picking-title" style="font-size:20px;">${single ? 'Lots · ' + escapeHtml(ingredientName(lines[0] ? lines[0].row : {})) : 'Order picking · lots from stock'}</div></div>
+          <div style="display:flex; gap:8px;">${single ? '<button class="br-ghost" type="button" id="pk-show-all">Whole list</button>' : ''}<button class="br-ghost" type="button" id="pk-close">Close</button></div>
+        </div>
+        <div class="br-note">${done
+          ? 'Order picking is complete: every change here is booked as a <b>Correction</b> and goes to accounting for sign-off. Lower an amount to return stock to that lot.'
+          : 'Oldest lot first. A lot is booked out as a Normal addition as soon as its amount is in (no accounting sign-off); lower it or use the bin to return it. Each line needs exactly the batch amount.'}</div>
+        ${page.picking.note ? `<div class="br-note-box">${escapeHtml(page.picking.note)}</div>` : ''}
+        ${page.stockError ? `<div class="br-note-box">Could not load the stock: ${escapeHtml(page.stockError.message || String(page.stockError))}</div>` : ''}
+        ${page.canPick ? '' : '<div class="br-note-box">Read only: picking lots needs edit rights on both Batches and Inventory.</div>'}
+        ${page.picking.message ? `<div class="pk-msg err">${escapeHtml(page.picking.message)}</div>` : ''}
+        <div style="display:flex; flex-direction:column; gap:8px;">${html || '<div class="br-note">Nothing to pick.</div>'}</div>
+        <div class="pk-foot">
+          <label class="br-check"><input type="checkbox" id="pk-complete"${done ? ' checked' : ''}${page.canEdit && (done || !open.length) ? '' : ' disabled'}> <b>Order picking complete</b></label>
+          <span class="pk-msg${open.length ? '' : ' ok'}">${escapeHtml(status)}</span>
+        </div></div>`;
+      document.body.appendChild(overlay);
+    }
+
+    async function setPick(lineId, lotId, value) {
+      const target = String(value).trim() === '' ? 0 : num(value);
+      page.picking.message = '';
+      if (target === null || target < 0) { page.picking.message = 'Enter an amount of 0 or more.'; return renderSoon(); }
+      const pending = page.picking.pending[lineId] || [];
+      const current = (picksByLot(page.movements, lineId).find((p) => p.lotId === lotId) || {}).quantity || 0;
+      const delta = pickDelta(current, target);
+      if (delta === null) { page.picking.pending[lineId] = pending.filter((id) => id !== lotId); return renderSoon(); }
+      page.save.saving();
+      const { data, error } = await supabaseClient.from('stock_movements').insert({
+        lot_id: lotId, movement_type: 'consumption', quantity: delta, batch_id: page.ctx.batch.id, batch_ingredient_id: lineId,
+        source: 'order_picking', reason: pickReason(orderPicked()), created_by: page.user.id,
+        note: orderPicked() ? (delta > 0 ? 'Extra issue after order picking' : 'Return to lot after order picking') : null,
+      }).select('id, lot_id, quantity, batch_ingredient_id, source, reason').single();
+      if (error) { page.save.failed(error.message); page.picking.message = 'Not booked: ' + error.message; return renderSoon(); }
+      page.movements.push(data);
+      const lot = page.lotBalances.find((l) => l.lot_id === lotId);
+      if (lot) { lot.booked_out = Number(lot.booked_out) + delta; lot.remaining = Number(lot.remaining) - delta; }
+      page.picking.pending[lineId] = pending.filter((id) => id !== lotId);
+      page.save.saved();
+      renderSoon();
+    }
+
+    function addLot(lineId, lotId) {
+      const row = page.rows.find((r) => r.id === lineId);
+      const line = pickingLine(row);
+      const lot = page.lotBalances.find((l) => l.lot_id === lotId);
+      const q = lot ? suggestedPick(line.need, line.picked, lot, convertStockQuantity) : null;
+      if (q && q > 0) return setPick(lineId, lotId, q);
+      page.picking.pending[lineId] = [...(page.picking.pending[lineId] || []), lotId];
+      renderSoon(`[data-pick-for="${lineId}"][data-pick-lot="${lotId}"]`);
+    }
+
+    // "Order picking complete": only when every line has exactly its batch amount in lots.
+    function setPickingComplete(checked, el) {
+      if (checked && fromStock()) {
+        const open = openLines(pickingLines());
+        if (open.length) {
+          if (el) el.checked = false;
+          openPicking(null, `Order picking cannot be completed yet: ${open.map((l) => ingredientName(l.row)).join(', ')} ${open.length === 1 ? 'needs' : 'need'} lots for exactly the batch amount.`);
+          return;
+        }
+      }
+      return saveBatch(checked
+        ? { order_picking_completed_at: new Date().toISOString(), order_picking_completed_by: page.ctx.batch.order_picking_completed_by || page.user.id }
+        : { order_picking_completed_at: null });
+    }
+
+    function bindPickingEvents() {
+      document.addEventListener('change', (e) => {
+        const el = e.target;
+        if (!el.closest('#ov-picking')) return;
+        if (el.id === 'pk-complete') return setPickingComplete(el.checked, el);
+        if (el.dataset.addLot && el.value) return addLot(Number(el.dataset.addLot), Number(el.value));
+        if (el.dataset.pickFor) return setPick(Number(el.dataset.pickFor), Number(el.dataset.pickLot), el.value);
+      });
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('#ov-picking')) return;
+        if (e.target.id === 'ov-picking' || e.target.closest('#pk-close')) { page.picking = null; return renderSoon(); }
+        if (e.target.closest('#pk-show-all')) { page.picking.lineId = null; return renderSoon(); }
+        const un = e.target.closest('button[data-unpick]');
+        if (un) { const [line, lot] = un.dataset.unpick.split(':').map(Number); setPick(line, lot, 0); }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && page.picking) { page.picking = null; renderSoon(); }
+        if (e.key === 'Enter' && e.target.closest('#ov-picking') && e.target.matches('input.br-in')) e.target.blur();
+      });
+    }
+
+    // After order picking is complete a changed batch amount is booked as a correction:
+    // the line's popup opens with what is still to issue or to return.
+    function afterAmountChange(id) {
+      const row = page.rows.find((r) => r.id === id);
+      if (!row || !isStockLine(row) || !orderPicked() || !page.canPick) return;
+      const line = pickingLine(row);
+      if (line.state === 'ok' || line.state === 'no_amount') return;
+      openPicking(id, `The batch amount of ${ingredientName(row)} changed after order picking: ${stateText(line)}. Book the difference on a lot (extra issue or return to the same lot); it goes to accounting as a correction.`);
+    }
+
     // ------------------------------------------------------------ events
     function pickDraftIngredient(input) {
       if (!page.draft || page.draft.adding) return;
@@ -679,11 +930,7 @@
         // Order picked by = order_picking_completed_by (Jaap, 08-12): chosen here; ticking
         // "complete" without a choice fills in whoever ticks, as before. Unticking keeps the picker.
         if (el.id === 'ov-picked-by') return saveBatch({ order_picking_completed_by: el.value || null });
-        if (el.id === 'ov-picked') {
-          return saveBatch(el.checked
-            ? { order_picking_completed_at: new Date().toISOString(), order_picking_completed_by: page.ctx.batch.order_picking_completed_by || page.user.id }
-            : { order_picking_completed_at: null });
-        }
+        if (el.id === 'ov-picked') return setPickingComplete(el.checked, el);
         if (el.id === 'ov-draft-input') return pickDraftIngredient(el);
         const id = Number(el.dataset.id), field = el.dataset.field;
         if (!id || !field) return;
@@ -691,7 +938,7 @@
           const value = el.value.trim() === '' ? null : num(el.value);
           if (el.value.trim() !== '' && value === null) { el.classList.add('bad'); el.title = 'Not a number'; return; }
           el.classList.remove('bad');
-          saveRow(id, { [field]: value });
+          saveRow(id, { [field]: value }).then((ok) => { if (ok && field === 'quantity') afterAmountChange(id); });
         } else if (field === 'deviation_reason' || field === 'timing' || field === 'lot_number') {
           saveRow(id, { [field]: el.value.trim() || null });
         } else if (field === 'unit') {
@@ -704,6 +951,9 @@
       });
       main.addEventListener('click', (e) => {
         if (e.target.closest('#ov-open-summary')) { page.summaryOpen = true; renderSoon(); return; }
+        if (e.target.closest('#ov-open-picking')) return openPicking(null);
+        const lotBtn = e.target.closest('button[data-pick-line]');
+        if (lotBtn) return openPicking(Number(lotBtn.dataset.pickLine));
         const add = e.target.closest('button[data-add]');
         if (add) { page.draft = { type: add.dataset.add }; renderSoon('#ov-draft-input'); return; }
         const remove = e.target.closest('button[data-remove]');
@@ -730,6 +980,7 @@
       }
       if (!batchId) { showMessage('No batch chosen. Open a batch from All batches or Active batches.', true); return; }
       page.canEdit = await magBewerkenModule('batches');
+      page.canPick = page.canEdit && await magBewerkenModule('inventory');
       const loadError = await loading;
       if (loadError) {
         showMessage('Could not load the batch: ' + (loadError.message || loadError), true);
@@ -740,6 +991,8 @@
       showMessage('');
       document.getElementById('ov-content').style.display = 'flex';
       bindEvents();
+      bindPickingEvents();
+      if (fromStock() && location.hash === '#picking') page.picking = { lineId: null, pending: {}, message: '', note: '' };
       renderAll();
     }
 

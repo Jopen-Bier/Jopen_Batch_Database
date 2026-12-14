@@ -682,7 +682,7 @@
 
     const { error: mutErr } = await supabaseClient.from('stock_movements').insert(toDb('stock_movements', {
       lot_id: l.id, type: 'consumption', hoeveelheid: l.resterend,
-      notitie: 'Lot marked empty from Stock overview', is_correction: true,
+      notitie: 'Lot marked empty from Stock overview', reason: 'correction', source: 'manual',
       geboekt_in_boekhouding: false, aangemaakt_door: session?.user?.id ?? null,
     }));
     if (mutErr) { alert('Could not book out this lot: ' + mutErr.message); btn.disabled = false; btn.textContent = 'Mark lot as empty'; return; }
