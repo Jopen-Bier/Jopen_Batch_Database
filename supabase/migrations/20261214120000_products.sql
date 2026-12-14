@@ -1,14 +1,14 @@
 -- Products (Jaap, 1/14-12-2026): the beer as it is sold, separate from the
 -- recipe. Planning owns them (not the recipe editor): name, client
 -- (brewery), best-before months per package and the EAN per packaging
--- article. A recipe (all its versions, via recipe_group_id) can become
--- several products; one is the default the filling report proposes.
+-- article. Planning also sets the default product per recipe (all its
+-- versions, via recipe_group_id); the Filling tab proposes it.
 -- Old products are kept as inactive rows so 2026 fillings keep their name.
 --
--- The filling session gets what the filling report adds after the run:
--- product (sales name), client, best before (filling date + the product's
--- months, editable), who entered the report, and a comment. All additive:
--- existing rows stay null.
+-- The filling session gets product (sales name), client and best before
+-- (filling date + the product's months, editable) on the Filling tab, where
+-- the pallet label needs them, plus who entered the filling report and a
+-- comment. All additive: existing rows stay null.
 
 insert into public.permission_modules (module_key, name, sort_order)
 values ('products', 'Products & EAN', 15)
@@ -102,35 +102,39 @@ create policy product_articles_delete on public.product_articles for delete to a
 revoke all on public.product_articles from anon;
 grant select, insert, update, delete on public.product_articles to authenticated;
 
--- ---------------------------------------------------------- recipe_products
--- Which products a recipe can become. Keyed on recipe_group_id, so every
--- version of the recipe keeps the link. One default per recipe group.
-create table if not exists public.recipe_products (
-  id bigint generated always as identity primary key,
-  recipe_group_id uuid not null,
-  product_id bigint not null constraint recipe_products_product_id_fkey references public.products (id) on delete cascade,
-  is_default boolean not null default false,
+-- -------------------------------------------------- recipe_default_products
+-- The product the Filling tab proposes for a recipe. Keyed on
+-- recipe_group_id, so every version of the recipe keeps it; one row per
+-- recipe group. Set by planning on the Products page (planning cannot edit
+-- recipes); the filling crew can still pick another product per session.
+create table if not exists public.recipe_default_products (
+  recipe_group_id uuid primary key,
+  product_id bigint not null constraint recipe_default_products_product_id_fkey references public.products (id) on delete cascade,
   created_at timestamptz not null default now(),
-  created_by uuid default auth.uid() constraint recipe_products_created_by_fkey references public.users (id) on delete set null,
-  constraint recipe_products_group_product_key unique (recipe_group_id, product_id)
+  created_by uuid default auth.uid() constraint recipe_default_products_created_by_fkey references public.users (id) on delete set null,
+  updated_at timestamptz not null default now(),
+  updated_by uuid constraint recipe_default_products_updated_by_fkey references public.users (id) on delete set null
 );
 
-create unique index if not exists recipe_products_one_default on public.recipe_products (recipe_group_id) where is_default;
-create index if not exists idx_recipe_products_product on public.recipe_products (product_id);
+create index if not exists idx_recipe_default_products_product on public.recipe_default_products (product_id);
 
-comment on table public.recipe_products is 'Products a recipe (all versions: recipes.recipe_group_id) can become; is_default = proposed on the filling report.';
+comment on table public.recipe_default_products is 'Default product per recipe (all versions: recipes.recipe_group_id), proposed on the Filling tab. Managed on the Products page.';
 
-alter table public.recipe_products enable row level security;
-drop policy if exists recipe_products_select on public.recipe_products;
-create policy recipe_products_select on public.recipe_products for select to authenticated using (true);
-drop policy if exists recipe_products_insert on public.recipe_products;
-create policy recipe_products_insert on public.recipe_products for insert to authenticated with check ((select can_edit('products')));
-drop policy if exists recipe_products_update on public.recipe_products;
-create policy recipe_products_update on public.recipe_products for update to authenticated using ((select can_edit('products'))) with check ((select can_edit('products')));
-drop policy if exists recipe_products_delete on public.recipe_products;
-create policy recipe_products_delete on public.recipe_products for delete to authenticated using ((select can_delete('products')));
-revoke all on public.recipe_products from anon;
-grant select, insert, update, delete on public.recipe_products to authenticated;
+alter table public.recipe_default_products enable row level security;
+drop policy if exists recipe_default_products_select on public.recipe_default_products;
+create policy recipe_default_products_select on public.recipe_default_products for select to authenticated using (true);
+drop policy if exists recipe_default_products_insert on public.recipe_default_products;
+create policy recipe_default_products_insert on public.recipe_default_products for insert to authenticated with check ((select can_edit('products')));
+drop policy if exists recipe_default_products_update on public.recipe_default_products;
+create policy recipe_default_products_update on public.recipe_default_products for update to authenticated using ((select can_edit('products'))) with check ((select can_edit('products')));
+drop policy if exists recipe_default_products_delete on public.recipe_default_products;
+create policy recipe_default_products_delete on public.recipe_default_products for delete to authenticated using ((select can_delete('products')));
+revoke all on public.recipe_default_products from anon;
+grant select, insert, update, delete on public.recipe_default_products to authenticated;
+
+drop trigger if exists trg_recipe_default_products_updated_at on public.recipe_default_products;
+create trigger trg_recipe_default_products_updated_at before update on public.recipe_default_products
+  for each row execute function public.set_updated_at();
 
 -- -------------------------------------------------- filling_sessions additions
 alter table public.filling_sessions
@@ -147,7 +151,7 @@ alter table public.filling_sessions
 create index if not exists idx_filling_sessions_product on public.filling_sessions (product_id);
 create index if not exists idx_filling_sessions_brewery on public.filling_sessions (brewery_id);
 
-comment on column public.filling_sessions.product_id is 'Sales name filled in this session (default: the recipe''s default product).';
+comment on column public.filling_sessions.product_id is 'Sales name filled in this session (default: recipe_default_products for the recipe).';
 comment on column public.filling_sessions.brewery_id is 'Client of this filling (default: the product''s brewery, else the recipe''s).';
 comment on column public.filling_sessions.best_before_date is 'Filling date + the product''s best-before months for this package; editable.';
 comment on column public.filling_sessions.reported_by is 'Who entered the numbers in the filling report (default: the logged-in user).';
