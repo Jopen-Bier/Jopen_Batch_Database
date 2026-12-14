@@ -9,7 +9,8 @@ BREW_COLS = ['software_order_number', 'mash_in_started_at', 'mash_water_hl', 'ma
              'last_runnings_ph', 'first_wort_volume_hl', 'cumulative_sparge_volume_hl', 'lauter_time_min', 'boil_start_ph',
              'boil_start_extract', 'boil_start_volume_hl', 'boil_acid_l', 'boil_acid_ph_note', 'boil_time_min', 'boil_end_extract',
              'whirlpool_volume_hl', 'whirlpool_extract', 'whirlpool_ph', 'whirlpool_rest_min', 'aeration_ppm', 'water_addition_hl',
-             'brew_volume_hl', 'brewing_ended_at', 'extra_addition']
+             'brew_volume_hl', 'brewing_ended_at', 'extra_addition', 'sparge_water_hl', 'sparge_runnings_hl',
+             'ckt_cip_program', 'is_aeration_filter_steamed', 'is_wort_line_sterilized']
 BATCH_COLS = ['yeast_temp_start', 'yeast_temp_max', 'yeast_strain', 'yeast_rehydrated', 'yeast_weight', 'yeast_with_first_brew',
               'yeast_pitched_on', 'yeast_program_on', 'glt_empty', 'tasting_comment', 'tasting_result']
 LOG_COLS = ['extract', 'temp_high', 'temp_low', 'ph', 'comment']

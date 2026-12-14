@@ -360,3 +360,26 @@ Result: 64 batches filled (324 log rows, 5 brews, 29 processing sessions,
 workbook, 5 transfers (26357 was created as a name-only recipe and batch),
 185 documents uploaded. 30 batches moved on in stage (none closed by the
 import itself; 26276 and 26320 closed by their documents).
+
+## Third round: end of brewing year (14-12-2026)
+Brewing stopped for the year; the folders of all 2026 batches were uploaded
+again (7 zips, many duplicates) and sorted into `batch-reports-2026` by md5
+(`workbooks/`, `documents/<type>/`). 60 of 105 workbooks had changed since
+17-11; those were compared and filled with the same tools.
+
+- `gap_sql.py` now also fills the brew fields `sparge_water_hl`,
+  `sparge_runnings_hl`, `ckt_cip_program`, `is_aeration_filter_steamed` and
+  `is_wort_line_sterilized`; without them a brew row inserted by the import
+  missed those values.
+- Rows are only added where the workbook and the app line up on date and
+  HBT; where the app already held merged or reordered sessions the row is
+  listed for review instead of guessed.
+- The SQL files are run by Jaap in the SQL Editor (exact copies): a run
+  typed over by hand failed its checksum guard and wrote nothing, which is
+  the guard doing its job.
+
+Decisions (Jaap, 14-12): 26353 volumes are litres; acid amounts are mL;
+26401 and 26411 are splits with brew count 0 and their transfers are added
+(26365 to 26401, 26404 to 26411); 26402 was never brewed; the bottle
+sessions of 26359 and 26375 are added. Not imported: 26402, 26423 (empty
+workbook), brew comments, the 1.2 hl of 26391 that went to OGW.
