@@ -56,17 +56,17 @@
           <p class="jopen-tegel-omschrijving">What was filled per week, per package and client.</p>
           <span class="jopen-tegel-status actief">Active</span>
         </a>
-        <a class="jopen-tegel" href="products.html" id="tile-products" style="display:none;">
-          <div class="jopen-tegel-titel">Products &amp; EAN</div>
-          <p class="jopen-tegel-omschrijving">Products as sold: client, best before, EAN per article, default per recipe.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
       </div>
     </div>
 
     <div class="jopen-groep">
       <h2 class="jopen-groep-titel">Databases</h2>
       <div class="jopen-tegels">
+        <a class="jopen-tegel" href="packaging.html" id="tile-packaged-goods" style="display:none;">
+          <div class="jopen-tegel-titel">Packaged goods</div>
+          <p class="jopen-tegel-omschrijving">Products &amp; EAN, SKUs and packaging materials.</p>
+          <span class="jopen-tegel-status actief">Active</span>
+        </a>
         <a class="jopen-tegel" href="receptoverzicht.html">
           <div class="jopen-tegel-titel">Recipes</div>
           <p class="jopen-tegel-omschrijving">View, search, and (after logging in) edit recipes.</p>
@@ -163,8 +163,8 @@
         document.getElementById('tile-filling-overview').style.display = '';
         showBatchCounts();
       }
-      if (gebruiker && await magBekijkenModule('products')) {
-        document.getElementById('tile-products').style.display = '';
+      if (gebruiker && (await magBekijkenModule('products') || await magBekijkenModule('packaging'))) {
+        document.getElementById('tile-packaged-goods').style.display = '';
       }
     });
   </script>

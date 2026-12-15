@@ -42,12 +42,12 @@ const JOPEN_MODULE_GROEPEN = [
   { naam: 'Planning', items: [
       { naam: 'Brewing planning', href: 'brouwplanning.html', moduleKey: 'brewing_planning' },
       { naam: 'Filling overview', href: 'filling-overview.html', moduleKey: 'batches' },
-      { naam: 'Products & EAN', href: 'products.html', moduleKey: 'products' },
   ]},
   { naam: 'Databases', items: [
       { naam: 'Recipes', href: 'receptoverzicht.html', moduleKey: 'recipes' },
       { naam: 'Ingredients', href: 'ingredienten.html', moduleKey: 'ingredients' },
-      { naam: 'Packaging', href: 'packaging.html', moduleKey: 'packaging' },
+      // Packaged goods: tab Products & EAN (module products) + SKUs / Materials (module packaging)
+      { naam: 'Packaged goods', href: 'packaging.html', moduleKey: 'packaging', moduleKeys: ['products', 'packaging'] },
       { naam: 'Suppliers & brewers', href: 'suppliers.html', moduleKey: 'suppliers' },
   ]},
   { naam: 'Inventory', items: [
@@ -184,7 +184,11 @@ async function renderNav(huidigeGebruiker) {
   // Groepen filteren op zichtbare items (can_view voor de moduleKey, of geen
   // moduleKey -- die worden nooit verborgen), en lege groepen weglaten.
   const zichtbareGroepen = JOPEN_MODULE_GROEPEN
-    .map(groep => ({ ...groep, items: groep.items.filter(m => !m.moduleKey || (rechten[m.moduleKey] && rechten[m.moduleKey].view)) }))
+    .map(groep => ({ ...groep, items: groep.items.filter(m => {
+      // moduleKeys: visible with view rights on any of these modules
+      const keys = m.moduleKeys || (m.moduleKey ? [m.moduleKey] : []);
+      return !keys.length || keys.some(k => rechten[k] && rechten[k].view);
+    }) }))
     .filter(groep => groep.items.length > 0);
 
   const categorieenHtml = zichtbareGroepen.map((groep, i) => {
