@@ -118,4 +118,33 @@ assert.strictEqual(p.hbtFilledOn({ id: 7 }, rd, sess), null);
   assert.deepStrictEqual(p.hbtFormatChoices(F, ['tank']).map((f) => f.code), ['bottle', 'can', 'keg', 'tank']);   // older fill keeps it
 }
 
+// HBT calculators (Jaap, 15-12): ratio from the batch line, Nagardo on the end value
+{
+  const names = { 1: 'Nagardo', 2: 'Alginate 2% solution', 3: 'Super F' };
+  const lines = [{ addition_type: 'cellar_addition', ingredient_id: 3, quantity: 100, unit: 'ml/hl' },
+    { addition_type: 'cellar_addition', ingredient_id: 1, quantity: '13.5', unit: 'mg/l' },
+    { addition_type: 'cellar_addition', ingredient_id: 2, quantity: 0.4, unit: 'l/hl' }];
+  assert.deepStrictEqual(p.hbtCalcRatio(lines, names, 'nagardo'), { ratio: 13.5, unit: 'mg/l' });
+  assert.deepStrictEqual(p.hbtCalcRatio(lines, names, 'alginate'), { ratio: 0.4, unit: 'l/hl' });
+  assert.strictEqual(p.hbtCalcRatio([{ ...lines[1], is_removed: true }], names, 'nagardo'), null);
+  // 110.3 hl × 13.5 ppm = 11030 l × 13.5 / 1000 = 148.9 g in 14.9 l water
+  const n = p.hbtNagardo(110.3, 13.5);
+  assert.strictEqual(n.volumeL, 11030);
+  assert.strictEqual(n.weightG.toFixed(1), '148.9');
+  assert.strictEqual(n.waterL.toFixed(2), '14.89');
+  assert.strictEqual(p.hbtNagardo(null, 13.5), null);
+  // PGA on an estimated 120 hl at 0.4 l/hl: 48 l pre-solution, 960 g alginate
+  assert.deepStrictEqual(p.hbtAlginate(120, 0.4), { preL: 48, alginateG: 960, waterL: 48 });
+  assert.strictEqual(p.hbtAlginate('', 0.4), null);
+  // status: open → checked (two signatures saved, orange) → weighed (lab, green)
+  assert.strictEqual(p.nagardoStatus({}), 'open');
+  assert.strictEqual(p.nagardoStatus({ nagardo_checked_at: 'x' }), 'checked');
+  assert.strictEqual(p.nagardoStatus({ nagardo_checked_at: 'x', nagardo_weighed_at: 'y' }), 'weighed');
+  const checked = { nagardo_checked_at: 'x', nagardo_volume_l: 11030, nagardo_ppm: 13.5 };
+  assert.strictEqual(p.nagardoCheckStale(checked, 110.3, 13.5), false);
+  assert.strictEqual(p.nagardoCheckStale(checked, 112, 13.5), true);     // end value changed after the check
+  assert.strictEqual(p.nagardoCheckStale(checked, 110.3, 14), true);     // ratio changed on the Overview
+  assert.strictEqual(p.nagardoCheckStale({}, 112, 13.5), false);
+}
+
 console.log('processing: all tests passed');

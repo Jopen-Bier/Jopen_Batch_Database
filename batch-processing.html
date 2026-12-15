@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css" />
+  <link rel="stylesheet" href="batch-report.css?v=20261215" />
 </head>
 <body class="br-page">
 
@@ -53,7 +53,7 @@
   <script src="addition-lots.js"></script>
   <script src="batch-brews.js?v=20261103"></script>
   <script src="fermentation-log.js?v=20261030"></script>
-  <script src="processing.js?v=20261212a"></script>
+  <script src="processing.js?v=20261215a"></script>
   <script src="splits.js"></script>
   <script src="dosing-checks.js"></script>
   <script src="batch-report-shell.js"></script>
@@ -475,7 +475,6 @@
 
     function renderSession() {
       const s = activeSession();
-      const calc = cellarCalculatorsFor(page.ingredients, page.names);
       const tabs = page.sessions.map((x) => `<button type="button" data-session-tab="${x.id}" class="${x.id === page.activeSessionId ? 'on' : ''}">${x.session_number} · ${sessionDay(x.processing_date)}</button>`).join('');
       const head = `
         <div class="br-head" style="align-items:center;">
@@ -485,9 +484,6 @@
             ${s && page.canDelete ? `<button class="br-del" type="button" id="pr-delete-session" aria-label="Delete this session">${TRASH_ICON}</button>` : ''}
             ${page.sessions.length ? '<button class="br-ghost" type="button" id="pr-email">Email report</button>' : ''}
           </div>
-          ${calc.nagardo || calc.alginate ? `<div style="display:flex; gap:8px; align-items:center;"><span class="br-label">Calculators</span>
-            ${calc.nagardo ? '<button class="br-ghost" type="button" data-calc="nagardo">Nagardo</button>' : ''}
-            ${calc.alginate ? '<button class="br-ghost" type="button" data-calc="alginate">PGA / alginate</button>' : ''}</div>` : ''}
         </div>`;
       if (!s) {
         document.getElementById('pr-session').innerHTML = head + `<div class="br-note">No processing session yet.${page.canEdit ? ' "+ session" starts session 1; its date of processing moves the batch to HBT.' : ''}</div>`;
@@ -617,6 +613,143 @@
         <td>${page.canDelete ? `<button class="br-del" type="button" data-delete-reading="${r.id}" aria-label="Delete reading">${TRASH_ICON}</button>` : ''}</td></tr>`;
     }
 
+    // ------------------------------------------------------------ HBT calculators (Jaap, 15-12)
+    // Nagardo and PGA / alginate per HBT; the ratio is the batch line on the Overview.
+    const calcRatio = (kind) => hbtCalcRatio(page.ingredients, page.names, kind);
+    const nameOfUser = (id) => (id ? page.initialsOf(id) || '?' : '—');
+
+    function hbtCalcButtons(h, end) {
+      const nag = calcRatio('nagardo'), alg = calcRatio('alginate');
+      if (!nag && !alg) return '';
+      const status = nagardoStatus(h);
+      const stale = nag && nagardoCheckStale(h, end && end.level_hl, nag.ratio);
+      const nagText = status === 'weighed' ? `✓ Nagardo · weighed ${nameOfUser(h.nagardo_weighed_by)}`
+        : status === 'checked' ? `Nagardo · checked ${nameOfUser(h.nagardo_checked_by_1)} / ${nameOfUser(h.nagardo_checked_by_2)}` : 'Nagardo';
+      return `<span class="pr-calc-group"><span class="br-label">Calculators</span>
+        ${nag ? `<button type="button" class="pr-calc pr-calc-${status}${stale ? ' stale' : ''}" data-hbt-calc="nagardo" data-hbt-calc-for="${h.id}"
+          title="${stale ? 'End value or ratio changed after the check: check again' : 'Nagardo on the end value'}">${escapeHtml(nagText)}${stale ? ' ⚠' : ''}</button>` : ''}
+        ${alg ? `<button type="button" class="pr-calc" data-hbt-calc="alginate" data-hbt-calc-for="${h.id}">PGA / alginate</button>` : ''}</span>`;
+    }
+
+    function calcDialog(id, title, bodyHtml) {
+      document.getElementById(id)?.remove();
+      const overlay = document.createElement('div');
+      overlay.className = 'br-dialog-overlay';
+      overlay.id = id;
+      overlay.innerHTML = `<div class="br-dialog" role="dialog" aria-modal="true" aria-labelledby="${id}-title" style="max-width:480px;">
+        <div class="br-dialog-title" id="${id}-title">${escapeHtml(title)}</div><div class="pr-calc-body">${bodyHtml}</div></div>`;
+      const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey); };
+      const onKey = (e) => { if (e.key === 'Escape') close(); };
+      overlay.addEventListener('click', (e) => { if (e.target === overlay || e.target.closest('[data-calc-close]')) close(); });
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(overlay);
+      return { overlay, close, body: overlay.querySelector('.pr-calc-body') };
+    }
+
+    const outRows = (rows) => `<div class="fl-calc-out">${rows.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`).join('')}</div>`;
+    const ratioRow = (r, label) => `<div class="br-kr"><span class="k">${label}</span><span class="c">${r ? `${fmt(r.ratio)} ${escapeHtml(r.unit)} <span class="br-note">· from the Overview</span>` : '—'}</span></div>`;
+
+    // PGA goes in while filling: the volume is the operator's estimate from the planning.
+    function openAlginateDialog(h) {
+      const ratio = calcRatio('alginate');
+      const state = { hl: '' };
+      const d = calcDialog('pr-alg-calc', `PGA / alginate · ${hbtName(h)}`, '');
+      const render = () => {
+        const r = ratio && hbtAlginate(parseNumberInput(state.hl), ratio.ratio);
+        d.body.innerHTML = `${ratioRow(ratio, 'Ratio')}
+          <div class="br-field"><label class="br-label" for="pr-alg-hl">Volume (hl) · estimate from the planning</label>
+            <input class="br-input" id="pr-alg-hl" inputmode="decimal" value="${escapeHtml(state.hl)}"></div>
+          ${r ? outRows([['Pre-solution', `${fmt(r.preL, 1)} l`], ['Alginate', `${fmt(r.alginateG, 0)} g`], ['Hot water', `${fmt(r.waterL, 1)} l`]])
+            : '<div class="fl-calc-out"><span class="br-note">Fill in the volume.</span></div>'}
+          <div class="br-dialog-buttons"><button type="button" class="br-ghost" data-calc-close>Close</button>
+            ${page.canEdit ? `<button type="button" class="br-primary" id="pr-alg-save"${r ? '' : ' disabled'}>Save as comment</button>` : ''}</div>`;
+      };
+      render();
+      d.overlay.addEventListener('input', (e) => {
+        if (e.target.id !== 'pr-alg-hl') return;
+        state.hl = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const el = d.overlay.querySelector('#pr-alg-hl'); el.focus(); el.setSelectionRange(pos, pos);
+      });
+      d.overlay.addEventListener('click', async (e) => {
+        if (!e.target.closest('#pr-alg-save')) return;
+        const r = hbtAlginate(parseNumberInput(state.hl), ratio.ratio);
+        if (!r) return;
+        const now = new Date();
+        await insertRow('processing_comments', { batch_id: page.ctx.batch.id, comment_time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+          comment: `${hbtName(h)}: PGA/alginate ${fmt(r.alginateG, 0)} g in ${fmt(r.waterL, 1)} l hot water (${fmt(ratio.ratio)} l/hl on ${fmt(parseNumberInput(state.hl), 1)} hl, estimate)` }, page.comments);
+        d.close();
+        renderSoon();
+      });
+      d.overlay.querySelector('#pr-alg-hl').focus();
+    }
+
+    // Nagardo is dosed once the HBT is full: the volume is its end value. Two people
+    // check the calculation and save (orange); the lab signs the weighing (green).
+    function openNagardoDialog(h) {
+      const ratio = calcRatio('nagardo');
+      const end = hbtEnd(readingsOf(h));
+      const st = { c1: h.nagardo_checked_by_1 || '', c2: h.nagardo_checked_by_2 || '', lab: h.nagardo_weighed_by || '' };
+      const d = calcDialog('pr-nag-calc', `Nagardo · ${hbtName(h)}`, '');
+      const signRow = (key, label, locked) => `<div class="pr-sign"><span class="br-label">${label}</span>
+        <select class="br-input" data-sign-pick="${key}" aria-label="${label}"${locked || !page.canEdit ? ' disabled' : ''}>${userOptions(st[key])}</select>
+        ${locked || !page.canEdit ? '' : `<button type="button" class="br-ghost" data-sign="${key}">Sign</button>`}</div>`;
+      const render = () => {
+        const status = nagardoStatus(h);
+        const stale = ratio && nagardoCheckStale(h, end && end.level_hl, ratio.ratio);
+        const r = ratio && hbtNagardo(end && end.level_hl, ratio.ratio);
+        const checked = status !== 'open' && !stale;
+        const canSaveCheck = !checked && r && st.c1 && st.c2 && st.c1 !== st.c2;
+        d.body.innerHTML = `${ratioRow(ratio, 'Dose')}
+          <div class="br-kr"><span class="k">Volume</span><span class="c">${end && end.level_hl !== null
+            ? `${fmt(end.level_hl, 1)} hl = ${fmt(r ? r.volumeL : end.level_hl * 100, 0)} l <span class="br-note">· End line of this HBT</span>` : '<span class="br-note">Enter the End measurement of this HBT first.</span>'}</span></div>
+          ${r ? outRows([['Nagardo', `${fmt(r.weightG, 1)} g`], ['Water (1 % solution)', `${fmt(r.waterL, 2)} l`]]) : ''}
+          ${stale ? '<div class="pr-calc-warn">The end value or the dose changed after the check: check and sign again.</div>' : ''}
+          <div class="pr-calc-step${checked ? ' done' : ''}"><div class="pr-calc-step-title">1 · Check the calculation (two people)</div>
+            ${checked ? `<div>✓ ${escapeHtml(nameOfUser(h.nagardo_checked_by_1))} and ${escapeHtml(nameOfUser(h.nagardo_checked_by_2))} · ${stamp(h.nagardo_checked_at)}</div>`
+              : `${signRow('c1', 'Signed by', false)}${signRow('c2', 'and by', false)}
+                ${st.c1 && st.c1 === st.c2 ? '<div class="br-note">Two different people must sign.</div>' : ''}
+                ${page.canEdit ? `<div class="br-dialog-buttons"><button type="button" class="br-primary" id="pr-nag-save-check"${canSaveCheck ? '' : ' disabled'}>Save check</button></div>` : ''}`}</div>
+          <div class="pr-calc-step${status === 'weighed' && !stale ? ' done' : ''}"><div class="pr-calc-step-title">2 · Weighing with the lab</div>
+            ${!checked ? '<div class="br-note">After the check.</div>'
+              : status === 'weighed' ? `<div>✓ Weighed with ${escapeHtml(nameOfUser(h.nagardo_weighed_by))} · ${stamp(h.nagardo_weighed_at)}</div>`
+                : `${signRow('lab', 'Lab', false)}
+                  ${page.canEdit ? `<div class="br-dialog-buttons"><button type="button" class="br-primary" id="pr-nag-save-lab"${st.lab ? '' : ' disabled'}>Save weighing</button></div>` : ''}`}</div>
+          <div class="br-dialog-buttons">
+            ${page.canEdit && status !== 'open' ? '<button type="button" class="br-ghost" id="pr-nag-reset" style="margin-right:auto;">Start again</button>' : ''}
+            <button type="button" class="br-ghost" data-calc-close>Close</button></div>`;
+      };
+      render();
+      d.overlay.addEventListener('change', (e) => {
+        const pick = e.target.closest('select[data-sign-pick]');
+        if (pick) { st[pick.dataset.signPick] = pick.value; render(); }
+      });
+      d.overlay.addEventListener('click', async (e) => {
+        const sign = e.target.closest('button[data-sign]');
+        if (sign) { st[sign.dataset.sign] = page.user.id; return render(); }
+        if (e.target.closest('#pr-nag-save-check')) {
+          const r = hbtNagardo(end && end.level_hl, ratio.ratio);
+          if (!r || !st.c1 || !st.c2 || st.c1 === st.c2) return;
+          await saveRow('batch_hbts', h, { nagardo_volume_l: r.volumeL, nagardo_ppm: ratio.ratio, nagardo_checked_by_1: st.c1, nagardo_checked_by_2: st.c2,
+            nagardo_checked_at: new Date().toISOString(), nagardo_weighed_by: null, nagardo_weighed_at: null });
+          st.lab = '';
+          return render();
+        }
+        if (e.target.closest('#pr-nag-save-lab')) {
+          if (!st.lab) return;
+          await saveRow('batch_hbts', h, { nagardo_weighed_by: st.lab, nagardo_weighed_at: new Date().toISOString() });
+          return render();
+        }
+        if (e.target.closest('#pr-nag-reset')) {
+          if (!(await confirmDialog({ title: 'Start the Nagardo check again?', text: 'The signatures of the check and the weighing are removed. This is recorded in the audit trail.', okLabel: 'Start again' }))) return;
+          await saveRow('batch_hbts', h, { nagardo_volume_l: null, nagardo_ppm: null, nagardo_checked_by_1: null, nagardo_checked_by_2: null, nagardo_checked_at: null, nagardo_weighed_by: null, nagardo_weighed_at: null });
+          Object.assign(st, { c1: '', c2: '', lab: '' });
+          return render();
+        }
+      });
+    }
+
     function renderHbts() {
       // A tank can be used again on the same batch (filled, emptied, filled again).
       const used = new Set(page.hbts.map((h) => h.tank_id));
@@ -654,7 +787,7 @@
               <th class="r" style="width:80px;">CO2 g/l</th><th style="width:100px;">CO2 target</th><th style="width:90px;">Spec</th>
               <th class="r" style="width:80px;">Flow hl/h</th><th class="r" style="width:80px;">Turbidity EBC</th><th>Comments</th><th style="width:34px;"></th></tr></thead>
             <tbody>${rows.map((r) => readingRow(r, !!end && r.id === end.id, transport)).join('') || '<tr><td colspan="11" class="small">No readings yet.</td></tr>'}</tbody></table></div>
-          ${page.canEdit ? `<div><button class="br-ghost" type="button" data-add-reading="${h.id}">+ Reading</button></div>` : ''}
+          <div class="pr-hbt-foot">${page.canEdit ? `<button class="br-ghost" type="button" data-add-reading="${h.id}">+ Reading</button>` : ''}${hbtCalcButtons(h, end)}</div>
           ${transport ? `<div class="br-note">${end && end.level_hl !== null
             ? `The end value (<b>${fmt(end.level_hl, 1)} hl</b>) is the filling session (Tank, finished) and its filling report line, made automatically: nothing to enter on Filling or Filling report. Change the HL here and those follow.`
             : 'Once this tank has an end value, its filling session (Tank, finished) and filling report line are made automatically.'}</div>` : ''}
@@ -843,17 +976,10 @@
         const delC = t.closest('button[data-delete-comment]');
         if (delC) return deleteWithUndo('processing_comments', page.comments.find((x) => x.id === Number(delC.dataset.deleteComment)), page.comments, 'comment');
         if (t.closest('#pr-add-comment')) { page.commentDraft = true; return renderSoon('#pr-draft-comment'); }
-        const calc = t.closest('button[data-calc]');
-        if (calc) {
-          const glt = gltVolumeHl();
-          openCellarCalculator({
-            kind: calc.dataset.calc, volumeL: glt ? Math.round(glt * 100) : '', saveLabel: 'Save as comment',
-            onSave: page.canEdit ? async (text) => {
-              const now = new Date();
-              await insertRow('processing_comments', { batch_id: page.ctx.batch.id, comment: text, comment_time: `${pad(now.getHours())}:${pad(now.getMinutes())}` }, page.comments);
-              renderSoon();
-            } : null,
-          });
+        const hc = t.closest('button[data-hbt-calc]');
+        if (hc) {
+          const h = page.hbts.find((x) => x.id === Number(hc.dataset.hbtCalcFor));
+          return hc.dataset.hbtCalc === 'nagardo' ? openNagardoDialog(h) : openAlginateDialog(h);
         }
       });
       main.addEventListener('keydown', (e) => {
