@@ -24,10 +24,6 @@
     .sp-toolbar input[type="search"] { flex: 1; min-width: 200px; max-width: 360px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 0.95em; }
     .sp-toolbar label { font-size: 0.9em; color: #444; display: flex; align-items: center; gap: 6px; }
     .sp-spacer { flex: 1; }
-    .sp-tabs { display: inline-flex; border: 1px solid #bbb; border-radius: 6px; overflow: hidden; }
-    .sp-tabs button { border: none; background: #fff; padding: 7px 14px; cursor: pointer; font-size: 0.92em; }
-    .sp-tabs button + button { border-left: 1px solid #bbb; }
-    .sp-tabs button[aria-pressed="true"] { background: var(--hop-dark); color: #fff; font-weight: 600; }
     .sp-btn { padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 0.95em; border: 1px solid #bbb; background: #fff; }
     .sp-btn-primary { background: var(--hop-dark); border-color: var(--hop-dark); color: #fff; font-weight: 600; }
     .sp-btn-small { padding: 3px 10px; font-size: 0.85em; }
@@ -86,11 +82,11 @@
     <div id="sp-no-access" class="sp-no-access" style="display:none;">You do not have access to Suppliers & brewers. Ask an admin for view rights on "Suppliers & brewers".</div>
 
     <div id="sp-content" style="display:none;">
+      <nav class="jopen-tabs sp-tabs" role="group" aria-label="List" style="margin-bottom:14px;">
+        <button type="button" data-tab="suppliers" aria-pressed="true">Suppliers</button>
+        <button type="button" data-tab="breweries" aria-pressed="false">Brewers</button>
+      </nav>
       <div class="sp-toolbar">
-        <div class="sp-tabs" role="group" aria-label="List">
-          <button type="button" data-tab="suppliers" aria-pressed="true">Suppliers</button>
-          <button type="button" data-tab="breweries" aria-pressed="false">Brewers</button>
-        </div>
         <input type="search" id="sp-search" placeholder="Search company, product or contact…" aria-label="Search" />
         <label><input type="checkbox" id="sp-show-inactive" /> Show inactive</label>
         <span class="sp-spacer"></span>

@@ -24,13 +24,6 @@
     :root { --hop-dark: #33473a; }
     main.pk-main { max-width: 1400px; margin: 0 auto; padding: 24px; }
 
-    .pk-tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--hop-dark); margin: 18px 0 0; }
-    .pk-tabs button {
-      background: #fff; border: 1px solid #ddd; border-bottom: none; border-radius: 8px 8px 0 0;
-      padding: 9px 18px; font-size: 0.95em; cursor: pointer; color: #1f1f1f;
-    }
-    .pk-tabs button.active { background: var(--hop-dark); border-color: var(--hop-dark); color: #fff; font-weight: 600; }
-    .pk-tabs .pk-count { font-size: 0.8em; opacity: 0.75; margin-left: 4px; }
 
     .pk-panel { display: none; background: #fff; border: 1px solid #ddd; border-top: none; border-radius: 0 0 8px 8px; padding: 18px 22px; }
     .pk-panel.active { display: block; }
@@ -38,8 +31,6 @@
 
     .pk-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 12px; }
     .pk-toolbar input[type="search"] { flex: 1; min-width: 180px; max-width: 320px; padding: 7px 10px; border: 1px solid #ccc; border-radius: 6px; font-size: 0.9em; }
-    .pk-filter { background: #fff; border: 1px solid #ccc; border-radius: 16px; padding: 5px 12px; font-size: 0.85em; cursor: pointer; }
-    .pk-filter.active { background: var(--hop-dark); border-color: var(--hop-dark); color: #fff; }
 
     .pk-table-wrap { overflow-x: auto; }
     table.pk-table { width: 100%; border-collapse: collapse; margin: 0 0 12px; min-width: 760px; }
@@ -125,7 +116,6 @@
     @media (max-width: 699px) {
       main.pk-main { padding: 16px; }
       .pk-panel { padding: 14px; }
-      .pk-tabs button { padding: 8px 12px; }
     }
   </style>
 </head>
@@ -145,10 +135,10 @@
         <button type="button" class="pk-discard" id="pk-discard" disabled>Discard</button>
         <button type="button" class="pk-save-all" id="pk-save-all" disabled>Save changes</button>
       </div>
-      <nav class="pk-tabs" role="tablist">
-        <button type="button" role="tab" data-tab="products" hidden>Products &amp; EAN<span class="pk-count" id="pk-count-products"></span></button>
-        <button type="button" role="tab" data-tab="skus">SKUs<span class="pk-count" id="pk-count-skus"></span></button>
-        <button type="button" role="tab" data-tab="materials">Materials<span class="pk-count" id="pk-count-materials"></span></button>
+      <nav class="jopen-tabs pk-tabs" role="tablist" style="margin-top:18px;">
+        <button type="button" role="tab" data-tab="products" hidden>Products &amp; EAN<span class="jopen-tab-count" id="pk-count-products"></span></button>
+        <button type="button" role="tab" data-tab="skus">SKUs<span class="jopen-tab-count" id="pk-count-skus"></span></button>
+        <button type="button" role="tab" data-tab="materials">Materials<span class="jopen-tab-count" id="pk-count-materials"></span></button>
       </nav>
 
       <!-- Tab: Products & EAN (products-tab.js, module "products") -->
@@ -160,7 +150,7 @@
         <div class="pd-bar" style="margin:4px 0 12px;">
           <input class="br-search" type="search" id="pd-search" placeholder="Search product, EAN or recipe" aria-label="Search product, EAN or recipe">
           <select class="br-select" id="pd-client" aria-label="Client"></select>
-          <div class="br-seg" role="group" aria-label="Status" id="pd-status">
+          <div class="jopen-seg" role="group" aria-label="Status" id="pd-status">
             <button type="button" data-status="active" class="on">Active</button>
             <button type="button" data-status="archived">Archived</button>
             <button type="button" data-status="">All</button>
@@ -176,7 +166,7 @@
         <p class="explanation">An SKU is what the Filling report books in: package, litres per SKU and its bill of materials (materials per SKU). The expected material use of a filling session is count × bill of materials. Inactive SKUs are no longer offered but stay on old reports; an SKU that is booked can only be made inactive.</p>
         <div class="pk-toolbar">
           <input type="search" id="pk-sku-search" placeholder="Search SKUs…" aria-label="Search SKUs" />
-          <span id="pk-format-filters"></span>
+          <span class="jopen-seg" id="pk-format-filters" role="group" aria-label="Package"></span>
         </div>
         <div class="pk-table-wrap" id="pk-sku-list"><p class="jopen-subtitel">Loading…</p></div>
         <p id="pk-skus-message" class="jopen-form-melding"></p>
@@ -461,7 +451,7 @@
     function renderFormatFilters() {
       const el = document.getElementById('pk-format-filters');
       el.innerHTML = [['', 'All'], ...PACKAGE_FORMATS].map(([k, l]) =>
-        `<button type="button" class="pk-filter${page.formatFilter === k ? ' active' : ''}" data-format="${k}">${escapeHtml(l)}</button>`).join(' ');
+        `<button type="button" class="${page.formatFilter === k ? 'active' : ''}" data-format="${k}">${escapeHtml(l)}</button>`).join('');
       el.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { page.formatFilter = b.dataset.format; renderSkus(); }));
     }
 

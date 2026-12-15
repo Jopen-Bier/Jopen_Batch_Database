@@ -20,10 +20,8 @@
        ------------------------------------------------------------------ */
     :root { --hop-dark: #33473a; --line: #e4e1d8; --paper: #f6f4ee; }
     main.sb-main { max-width: 1400px; margin: 0 auto; padding: 24px; }
-    .sb-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 0 14px; }
-    .sb-tab { all: unset; cursor: pointer; padding: 9px 16px; border-bottom: 3px solid transparent; color: #666; font-weight: 600; }
-    .sb-tab[aria-selected="true"] { color: var(--hop-dark); border-bottom-color: var(--hop-dark); }
-    .sb-tab:focus-visible { outline: 2px solid var(--hop-dark); }
+    /* Page tabs: shared .jopen-tabs (jopen-shared.css) */
+    .sb-tabs { margin: 0 0 14px; }
     .sb-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
     .sb-toolbar input[type=search] { flex: 1; min-width: 220px; max-width: 380px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; }
     .sb-toolbar label { font-size: 0.86em; color: #555; display: flex; align-items: center; gap: 6px; }
@@ -64,10 +62,10 @@
     <div id="sb-no-access" class="sb-no-access" style="display:none;">You do not have access to Inventory. Ask an admin for view rights on "Inventory".</div>
 
     <div id="sb-content" style="display:none;">
-      <div class="sb-tabs" role="tablist">
+      <nav class="jopen-tabs sb-tabs" role="tablist">
         <button type="button" class="sb-tab" role="tab" data-tab="out" aria-selected="true">Booked out</button>
         <button type="button" class="sb-tab" role="tab" data-tab="in" aria-selected="false">Booked in</button>
-      </div>
+      </nav>
       <div class="sb-toolbar">
         <input type="search" id="sb-search" placeholder="Search ingredient, lot, batch, beer, person…" aria-label="Search bookings" />
         <label>From <input type="date" id="sb-from" /></label>

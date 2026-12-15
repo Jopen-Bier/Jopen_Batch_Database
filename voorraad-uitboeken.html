@@ -28,12 +28,8 @@
   .vr-titel { font-size: 32px; margin: 0 0 4px; }
   .vr-meta { font-family: var(--mono); font-size: 13px; color: #6b6355; margin: 0 0 8px; }
 
-  .vr-tabs { display: flex; gap: 4px; margin-bottom: 18px; border-bottom: 2px solid var(--line); }
-  .vr-tab-btn {
-    background: none; border: none; padding: 10px 16px; font-size: 14px; cursor: pointer; font-family: var(--serif);
-    color: #6b6355; border-bottom: 2px solid transparent; margin-bottom: -2px;
-  }
-  .vr-tab-btn.actief { color: var(--hop-dark); border-bottom-color: var(--hop-dark); font-weight: 700; }
+  /* Page tabs: shared .jopen-tabs (jopen-shared.css) */
+  .vr-tabs { margin-bottom: 18px; }
   .vr-tab-panel { display: none; }
   .vr-tab-panel.actief { display: block; }
   section.vr-block {
@@ -154,10 +150,10 @@
     <h1 class="vr-titel">Book out material</h1>
     <p class="vr-meta">Manual/ad-hoc stock bookings, and accounting sign-off.</p>
 
-    <div class="vr-tabs">
+    <nav class="jopen-tabs vr-tabs" role="tablist">
       <button type="button" class="vr-tab-btn actief" data-tab="handmatig">Manual booking</button>
       <button type="button" class="vr-tab-btn" data-tab="boekhouding">Accounting sign-off</button>
-    </div>
+    </nav>
 
     <!-- ===================== MANUAL BOOKING ===================== -->
     <div class="vr-tab-panel actief" data-tab="handmatig">

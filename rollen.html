@@ -17,11 +17,8 @@
     .rl-intro { max-width: 720px; }
     /* Full width, left-aligned (the shared page box is 1000px, centred) */
     main.rl-main { max-width: none; margin: 0; padding-left: 32px; padding-right: 32px; }
-    .rl-tabs { display: flex; flex-wrap: wrap; gap: 0; margin: 20px 0 0; border-bottom: 2px solid #ddd; }
-    .rl-tabs button { border: none; background: none; padding: 9px 16px; cursor: pointer; font-size: 0.95em; color: #555;
-      border-bottom: 3px solid transparent; margin-bottom: -2px; }
-    .rl-tabs button:hover { color: #222; }
-    .rl-tabs button[aria-selected="true"] { color: #A80016; font-weight: 600; border-bottom-color: #A80016; }
+    /* Page tabs: shared .jopen-tabs (jopen-shared.css) */
+    .rl-tabs { margin: 20px 0 0; }
     .rl-scroll { overflow-x: auto; margin: 0 0 32px; }
     table.rl-matrix { width: auto; min-width: 640px; border-collapse: separate; border-spacing: 0; background: #fff; }
     table.rl-matrix th:first-child, table.rl-matrix td:first-child { position: sticky; left: 0; background: #fff; z-index: 1; }
@@ -167,7 +164,7 @@
       }).join('');
 
       container.innerHTML = `
-        <div class="rl-tabs" role="tablist" aria-label="Part of the app">${groups.map((g) => `<button type="button" role="tab" data-group="${escapeHtml(g)}">${escapeHtml(g)}</button>`).join('')}</div>
+        <nav class="jopen-tabs rl-tabs" role="tablist" aria-label="Part of the app">${groups.map((g) => `<button type="button" role="tab" data-group="${escapeHtml(g)}">${escapeHtml(g)}</button>`).join('')}</nav>
         <div class="rl-scroll"><table class="rl-matrix">
           <thead><tr><th>Role</th><th title="Users with this role must use an authenticator app (6-digit code) after their password">Two-factor</th>${headerHtml}</tr></thead>
           <tbody>${rowsHtml}</tbody>

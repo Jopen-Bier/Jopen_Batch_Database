@@ -286,7 +286,8 @@ Agreed table and column names per table: `supabase/rename-map.json`.
 4. Calculations that another page or app may need → a separate module with
    a test (see `water-salts.js` + `tests/water-salts.test.js`).
 5. Styles: reuse `jopen-shared.css`; page-specific CSS only for what is
-   really unique.
+   really unique. Tabs, switches and side menus use `.jopen-tabs`,
+   `.jopen-seg` and `.jopen-side` (see `docs/ui-style.md`).
 6. Add the page to the table in §4.
 
 ### 5.2 New table or column
@@ -328,7 +329,7 @@ Agreed table and column names per table: `supabase/rename-map.json`.
 | Nightly database backup + trial restore | `.github/workflows/daily-backup.yml` → private `Jopen_Database_Backup` |
 | Nightly storage mirror | same workflow → private `Jopen_Storage_Backup` |
 | Weekly restore test | `.github/workflows/restore-test.yml` |
-| Guard on every push / PR | `.github/workflows/guard.yml` → `tools/ci_guard.py` (no copies of `jopen-utils.js` / `brew-calculations.js` functions; snake_case English names in new migrations, with `-- naming-ok: <name>` for a deliberate exception), `node --check`, `tests/*.test.js` |
+| Guard on every push / PR | `.github/workflows/guard.yml` → `tools/ci_guard.py` (no copies of `jopen-utils.js` / `brew-calculations.js` functions; snake_case English names in new migrations, with `-- naming-ok: <name>` for a deliberate exception; no page-own tab styles, see `docs/ui-style.md`), `node --check`, `tests/*.test.js` |
 | Drift detection | `.github/workflows/schema-snapshot.yml` → `supabase/schema.sql` on branch `schema-snapshot` (not on `main`, which is protected); a commit "Schema gewijzigd" there without a matching migration = drift |
 | Protected `main` | ruleset: no direct pushes, pull request + green Guard required (security phase 2) |
 | Audit trail | `batch_audit_log` (batch header and all batch child tables) and `inventory_audit_log` (lots, stock_movements): old/new row, who, when; append-only for app users (security phase 6) |

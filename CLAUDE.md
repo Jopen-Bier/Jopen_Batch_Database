@@ -76,6 +76,9 @@ Working on the digital batch report? Start at `docs/batch-report/README.md`.
 - Embedding `users` (or any table a row points at more than once): always name
   the foreign key, `users!batches_created_by_fkey(name)`. A second user column
   on the table otherwise breaks the query ("more than one relationship").
+- Tabs, switches and side menus use `.jopen-tabs` / `.jopen-seg` /
+  `.jopen-side` from `jopen-shared.css` (`docs/ui-style.md`); no page-own tab
+  CSS (Guard checks it). The batch report header tabs are the one exception.
 - Generic helpers come from `jopen-utils.js` — never copy them into a page.
   A helper needed on a second page moves to `jopen-utils.js`.
 - A calculation needed in more than one place becomes its own module with a
