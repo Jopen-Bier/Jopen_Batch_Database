@@ -8,10 +8,11 @@
 // cross-contamination at the supplier ("contamination possible" on the
 // supplier's specification), with the maximum the supplier states.
 //   null = not assessed, [] = checked, none possible,
-//   [{ allergen: 'mustard', max_mg_per_kg: 50, basis: 'food', note: '...' }, ...]
-//   max_mg_per_kg: the supplier's upper limit (mg/kg = ppm), null when the
-//     supplier gives none. basis: 'food' = mg of the allergenic food (e.g.
-//     mustard), 'protein' = mg of allergen protein (e.g. gluten ppm).
+//   [{ allergen: 'mustard', max_mg_per_kg: 50, unit: 'mg/kg', note: '...' }, ...]
+//   max_mg_per_kg: the supplier's upper limit, null when the supplier gives
+//     none. unit: 'ppm' or 'mg/kg', as the specification states it; the
+//     number is the same (1 ppm = 1 mg/kg). VITAL treats it as allergen
+//     protein, the cautious reading (as in QR1146).
 // The VITAL calculation per recipe (step 2) uses these limits.
 
 const ALLERGEN_LIST = [
@@ -33,14 +34,11 @@ const ALLERGEN_LIST = [
 
 const ALLERGEN_LABELS = Object.fromEntries(ALLERGEN_LIST);
 
-const CROSS_CONTACT_BASES = [
-  ['food', 'mg/kg'],
-  ['protein', 'mg protein/kg'],
-];
+const CROSS_CONTACT_UNITS = ['mg/kg', 'ppm'];
 
-/** Unit a newly ticked allergen starts with: gluten limits (ppm) are protein, others are per food. */
-function defaultCrossContactBasis(allergen) {
-  return allergen === 'gluten' ? 'protein' : 'food';
+/** Unit a newly ticked allergen starts with: gluten limits are usually given in ppm. */
+function defaultCrossContactUnit(allergen) {
+  return allergen === 'gluten' ? 'ppm' : 'mg/kg';
 }
 
 function allergenLabel(key) {
@@ -66,7 +64,7 @@ function formatLimit(entry) {
   if (entry.max_mg_per_kg == null) return 'no limit given';
   const n = Number(entry.max_mg_per_kg);
   const shown = Number.isInteger(n) ? String(n) : String(n).replace('.', ',');
-  return `max ${shown} mg${entry.basis === 'protein' ? ' protein' : ''}/kg`;
+  return `max ${shown} ${entry.unit === 'ppm' ? 'ppm' : 'mg/kg'}`;
 }
 
 /** "Mustard (max 50 mg/kg), Cereals containing gluten (max 20 mg protein/kg)". */
@@ -101,14 +99,14 @@ function crossContactError(entries, containsKeys) {
     if (e.max_mg_per_kg != null && !(typeof e.max_mg_per_kg === 'number' && e.max_mg_per_kg >= 0 && isFinite(e.max_mg_per_kg))) {
       return `${label}: the maximum must be a number of 0 or more.`;
     }
-    if (e.basis !== 'food' && e.basis !== 'protein') return `${label}: choose whether the limit is per food or per protein.`;
+    if (!CROSS_CONTACT_UNITS.includes(e.unit)) return `${label}: choose the unit (ppm or mg/kg).`;
   }
   return null;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    ALLERGEN_LIST, ALLERGEN_LABELS, CROSS_CONTACT_BASES,
-    allergenLabel, defaultCrossContactBasis, crossContactStatus, crossContactText, crossContactError,
+    ALLERGEN_LIST, ALLERGEN_LABELS, CROSS_CONTACT_UNITS,
+    allergenLabel, defaultCrossContactUnit, crossContactStatus, crossContactText, crossContactError,
   };
 }
