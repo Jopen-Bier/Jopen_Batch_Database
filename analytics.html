@@ -870,7 +870,7 @@ function vitalQaHtml(row) {
   if (state === 'checked') {
     const older = check.recipe_id !== row.recipe.id ? `<div class="qa-muted">on ${escapeHtml(vitalVersionOf(check.recipe_id))}, same inputs</div>` : '';
     const undo = vital.canSignOff ? ` <button type="button" class="qa-btn" data-vital-undo="${check.id}" title="Remove this check">Undo</button>` : '';
-    return `<div class="qa-state approved"><b>✓ Checked</b> · ${who}${undo}<div class="qa-muted">Ref: ${escapeHtml(check.reference)}</div>${older}</div>`;
+    return `<div class="qa-state approved"><b>✓ Checked</b> · ${who}${undo}${check.note || check.reference ? `<div class="qa-muted">${escapeHtml(check.note || check.reference)}</div>` : ''}${older}</div>`;
   }
   if (state === 'not_needed') return '<span class="qa-muted">Not needed: the recipe contains the allergen anyway</span>';
   if (state === 'recheck') {
@@ -925,16 +925,17 @@ function vitalError(text) {
 async function vitalSignOff(recipeId) {
   const row = vital.rows.find((r) => r.recipe.id === recipeId);
   if (!row) return;
-  const reference = prompt(`Check of ${row.recipe.name} v${row.recipe.version}: reference (e.g. the QR1146 revision or the supplier specification)`);
-  if (reference === null) return;
-  if (!reference.trim()) return alert('Give a reference for the check.');
+  // A confirmation with an optional comment (Jaap, 16-12): the supplier
+  // specifications are filed already.
+  const note = prompt(`Confirm that the cross-contamination (VITAL) of ${row.recipe.name} v${row.recipe.version} was checked and is correct.\n\nComment (optional):`, '');
+  if (note === null) return;
   vitalError('');
   const { error } = await supabaseClient.from('recipe_vital_checks').insert({
     recipe_id: row.recipe.id,
     recipe_group_id: row.recipe.groupId,
     inputs: row.inputs,
     result: vitalResultSnapshot(row.summary, vital.data.consumptionKg),
-    reference: reference.trim(),
+    note: note.trim() || null,
   });
   if (error) return vitalError('Could not save the check: ' + error.message);
   await refreshVital();
