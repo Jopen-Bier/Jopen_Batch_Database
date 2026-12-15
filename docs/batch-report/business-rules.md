@@ -312,8 +312,27 @@ against the sheet), card `recipe-brewhouse-design.js`.
   `recipe_process_steps.processing_comment`): rate, timing, batch amount and
   a tick box per HBT (`batch_dosing_checks`); under each box the amount for
   that HBT (rate × its end level) when the rate is per hl / l. "n/m added".
-- The calculators (Nagardo, PGA / alginate) are also on Processing; "Save as
-  comment" adds a processing comment.
+- **Calculators per HBT** (Jaap, 15-12; before: one pair in the session
+  header). Each HBT block has Nagardo and PGA / alginate buttons when the
+  batch has those cellar additions. The ratio is the batch line on the
+  Overview (Nagardo mg/l = ppm, alginate l/hl) and cannot be changed on
+  Processing.
+  - **PGA / alginate** goes in while filling: the operator enters the
+    volume (hl), an estimate from the planning. Pre-solution l = l/hl × hl,
+    alginate g = pre-solution × 20, hot water l = pre-solution. "Save as
+    comment" adds a processing comment with the HBT name.
+  - **Nagardo** is dosed once the HBT is full: volume = the HBT's end value
+    (hl × 100 l). Weight g = l × ppm / 1000, water l = weight / 10 (1 %).
+    1. Two people check the calculation: "Sign" fills in the logged-in user,
+       the name can still be changed (two people on one account); two
+       different names are required. "Save check" stores the volume, ratio,
+       both names and the time (`batch_hbts.nagardo_*`): the button turns
+       **orange**.
+    2. The operator weighs out the Nagardo with the lab; the lab person
+       signs and "Save weighing": the button turns **green**.
+    If the end value or the ratio changes after the check, the button shows
+    a warning and the popup asks to check and sign again ("Start again"
+    clears the signatures; recorded in the audit trail).
 - HBT end value = last `hbt_readings` row (by `sort_order`) of that HBT that
   has a level (a new row still being filled in does not count yet).
   Total end volume = Σ end levels.

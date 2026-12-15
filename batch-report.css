@@ -348,6 +348,20 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .pr-release:hover:not(:disabled) { border-color: var(--br-hop-dark); color: var(--br-hop-dark); }
 .pr-release.on { background: var(--br-hop); border-color: var(--br-hop); color: #fff; font-weight: 700; }
 .pr-release:disabled { cursor: default; }
+.pr-hbt-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.pr-calc-group { display: inline-flex; gap: 8px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+/* HBT calculators: grey = open, orange = checked by two people, green = weighed with the lab (Jaap, 15-12) */
+.pr-calc { border: 1px solid #d8d2c4; background: #fff; color: var(--br-ink); border-radius: 20px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; min-height: 36px; white-space: nowrap; }
+.pr-calc:hover { border-color: var(--br-hop-dark); }
+.pr-calc.pr-calc-checked { background: #e9a23b; border-color: #e9a23b; color: #fff; font-weight: 700; }
+.pr-calc.pr-calc-weighed { background: var(--br-hop); border-color: var(--br-hop); color: #fff; font-weight: 700; }
+.pr-calc.stale { background: #fff; border-color: var(--br-alert); color: var(--br-alert-text); }
+.pr-calc-body { display: flex; flex-direction: column; gap: 8px; }
+.pr-calc-step { border: 1px solid var(--br-line-soft); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.pr-calc-step.done { background: var(--br-ok-bg); border-color: var(--br-ok-line); }
+.pr-calc-step-title { font-weight: 700; font-size: 13px; }
+.pr-calc-warn { background: var(--br-alert-tint); color: var(--br-alert-text); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+.pr-sign { display: grid; grid-template-columns: 80px 1fr auto; gap: 8px; align-items: center; }
 .pr-endval { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
 .br-ing tr.pr-end td { background: #eef0e6; }
 .br-ing td.pr-ok { color: var(--br-hop-dark); font-weight: 700; }

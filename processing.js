@@ -237,8 +237,62 @@ ${rows.map((cells, i) => `<tr>${cells.map((c) => c(i % 2 ? C.zebra : '#ffffff'))
   return { subject, text: t.join('\n'), html };
 }
 
+// --- HBT calculators (Jaap, 15-12) ------------------------------------------
+// Nagardo and PGA / alginate are dosed per HBT. The ratio is the batch line on
+// the Overview (Nagardo mg/l = ppm, alginate l/hl) and is not changed here.
+// PGA goes in while filling, so its volume is the operator's estimate from the
+// planning. Nagardo is dosed once the HBT is full: its volume is the HBT's end
+// value, checked by two people (orange) and weighed out with the lab (green).
+
+/** Ratio of the first batch line whose ingredient name matches: { ratio, unit } or null. */
+function hbtCalcRatio(ingredients, names, kind) {
+  const re = kind === 'nagardo' ? /nagardo/i : /pga|alginat/i;
+  const line = (ingredients || []).find((r) => r.addition_type === 'cellar_addition' && !r.is_removed && re.test(names[r.ingredient_id] || r.note || ''));
+  if (!line) return null;
+  return { ratio: procNumber(line.quantity), unit: line.unit || '' };
+}
+
+/** Nagardo for an HBT from its end value: { volumeL, weightG, waterL } or null. Weight = l × ppm / 1000, 1 % solution. */
+function hbtNagardo(endHl, ppm) {
+  const hl = procNumber(endHl), p = procNumber(ppm);
+  if (!(hl > 0) || !(p > 0)) return null;
+  const volumeL = Math.round(hl * 100 * 10) / 10;
+  const weightG = volumeL * p / 1000;
+  return { volumeL, weightG, waterL: weightG / 10 };
+}
+
+/** PGA / alginate for an estimated volume (hl): { preL, alginateG, waterL } or null. Pre-solution l = l/hl × hl. */
+function hbtAlginate(volumeHl, rateLPerHl) {
+  const hl = procNumber(volumeHl), r = procNumber(rateLPerHl);
+  if (!(hl > 0) || !(r > 0)) return null;
+  const preL = r * hl;
+  return { preL, alginateG: preL * 0.02 * 1000, waterL: preL };
+}
+
+/**
+ * Nagardo status of an HBT: 'open' (not checked), 'checked' (two signatures,
+ * saved: orange) or 'weighed' (lab signed the weighing: green).
+ */
+function nagardoStatus(hbt) {
+  const h = hbt || {};
+  if (h.nagardo_weighed_at) return 'weighed';
+  if (h.nagardo_checked_at) return 'checked';
+  return 'open';
+}
+
+/**
+ * true when the checked calculation no longer matches the HBT: its end value
+ * or the ratio changed after the two signatures (the check has to be redone).
+ */
+function nagardoCheckStale(hbt, endHl, ppm) {
+  if (nagardoStatus(hbt) === 'open') return false;
+  const now = hbtNagardo(endHl, ppm);
+  return !now || Math.abs(now.volumeL - procNumber(hbt.nagardo_volume_l)) > 0.05 || procNumber(hbt.nagardo_ppm) !== procNumber(ppm);
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    hbtCalcRatio, hbtNagardo, hbtAlginate, nagardoStatus, nagardoCheckStale,
     processingSummary,
     O2_HBT_MAX_PPB, durationMinutes, durationText, hbtEnd, hbtFilledOn, isTransportTank, hbtFormatChoices,
     co2Spec, co2Status, o2High, turbidityHigh, puOutOfSpec, maturation, cellarLoss,
