@@ -21,7 +21,7 @@
        supplier_order_contact(). Follow-up: ordered-materials.html.
        ------------------------------------------------------------------ */
     :root { --hop-dark: #33473a; --line: #e4e1d8; --paper: #f6f4ee; }
-    main.om-main { max-width: 1250px; margin: 0 auto; padding: 24px; }
+    main.om-main { max-width: 1400px; margin: 0 auto; padding: 24px; } /* same width as Ordered materials: the tabs stay in place */
     .om-card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 16px 18px; margin-bottom: 14px; }
     .om-card h2 { font-size: 0.8em; text-transform: uppercase; letter-spacing: .06em; color: #8a6a2d; margin: 0 0 12px; }
     .om-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 16px; }
@@ -77,8 +77,12 @@
   <div id="jopen-nav"></div>
 
   <main class="jopen-pagina om-main">
-    <h1>Order materials</h1>
-    <p class="jopen-subtitel">Choose a supplier, add the materials and amounts, then click Order: the order is saved on <a href="ordered-materials.html">Ordered materials</a> and an email to the supplier opens in Outlook (or order without email, e.g. in a webshop).</p>
+    <h1>Ordering</h1>
+    <nav class="jopen-tabs" aria-label="Ordering">
+      <a href="order-materials.html" class="active" aria-current="page">Order materials</a>
+      <a href="ordered-materials.html">Ordered materials</a>
+    </nav>
+    <p class="jopen-subtitel" style="margin-top:14px;">Choose a supplier, add the materials and amounts, then click Order: the order is saved on Ordered materials and an email to the supplier opens in Outlook (or order without email, e.g. in a webshop).</p>
 
     <div id="om-no-access" class="om-no-access" style="display:none;">You need edit rights on Inventory to order materials. Ask an admin.</div>
 
