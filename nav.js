@@ -54,8 +54,8 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Stock overview', href: 'voorraad-overzicht.html', moduleKey: 'inventory' },
       { naam: 'Book in material', href: 'voorraad-inboeken.html', moduleKey: 'inventory' },
       { naam: 'Book out material', href: 'voorraad-uitboeken.html', moduleKey: 'inventory' },
-      { naam: 'Order materials', href: 'order-materials.html', moduleKey: 'inventory' },
-      { naam: 'Ordered materials', href: 'ordered-materials.html', moduleKey: 'inventory' },
+      // Ordering: two pages with folder tabs (Order materials / Ordered materials)
+      { naam: 'Ordering', href: 'order-materials.html', pages: ['ordered-materials.html'], moduleKey: 'inventory' },
       { naam: 'Contracts', href: 'contracts.html', moduleKey: 'inventory' },
       { naam: 'Consumption forecast', href: 'verbruiksprognose.html', moduleKey: 'brewing_planning' },
   ]},
@@ -193,9 +193,11 @@ async function renderNav(huidigeGebruiker) {
     .filter(groep => groep.items.length > 0);
 
   const categorieenHtml = zichtbareGroepen.map((groep, i) => {
-    const bevatActieve = groep.items.some(m => m.href === huidigePagina);
+    // pages: other pages that belong to the same menu item (e.g. tabs)
+    const isOpItem = (m) => m.href === huidigePagina || (m.pages || []).includes(huidigePagina);
+    const bevatActieve = groep.items.some(isOpItem);
     const itemsHtml = groep.items.map(m => {
-      const isActief = m.href === huidigePagina;
+      const isActief = isOpItem(m);
       return `<a href="${m.href}" class="jopen-nav-dropdown-item${isActief ? ' actief' : ''}">${m.naam}</a>`;
     }).join('');
     return `
