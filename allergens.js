@@ -34,9 +34,14 @@ const ALLERGEN_LIST = [
 const ALLERGEN_LABELS = Object.fromEntries(ALLERGEN_LIST);
 
 const CROSS_CONTACT_BASES = [
-  ['food', 'of the allergenic food (e.g. mustard)'],
-  ['protein', 'of allergen protein (e.g. gluten ppm)'],
+  ['food', 'mg/kg'],
+  ['protein', 'mg protein/kg'],
 ];
+
+/** Unit a newly ticked allergen starts with: gluten limits (ppm) are protein, others are per food. */
+function defaultCrossContactBasis(allergen) {
+  return allergen === 'gluten' ? 'protein' : 'food';
+}
 
 function allergenLabel(key) {
   return ALLERGEN_LABELS[key] || key;
@@ -104,6 +109,6 @@ function crossContactError(entries, containsKeys) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     ALLERGEN_LIST, ALLERGEN_LABELS, CROSS_CONTACT_BASES,
-    allergenLabel, crossContactStatus, crossContactText, crossContactError,
+    allergenLabel, defaultCrossContactBasis, crossContactStatus, crossContactText, crossContactError,
   };
 }

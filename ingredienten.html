@@ -485,6 +485,7 @@
       <label class="ing-allergenen-geen"><input type="checkbox" id="ing-cc-geen-cb" /> No cross-contamination possible</label>
     </div>
     <div class="ing-allergenen-uitleg">Tick these to confirm the check. A column with nothing ticked stays "Not assessed".</div>
+    <div class="ing-allergenen-uitleg">Max: the limit from the specification, in the unit it uses. <b>mg/kg</b> = mg of the allergen itself per kg (mustard &lt; 50 mg/kg). <b>mg protein/kg</b> = mg of allergen protein per kg; gluten in ppm is protein. Leave Max empty when the supplier gives no number.</div>
     <table class="ing-allergenen-tabel">
       <thead><tr><th>Allergen</th><th class="c">Contains</th><th class="c">Cross-contamination possible</th></tr></thead>
       <tbody id="ing-allergenen-grid"></tbody>
@@ -713,8 +714,8 @@ function openAllergenenPicker(currentKeys, currentCross, onSave) {
     </tr>
     <tr class="ing-cc-details" data-details="${key}" style="${e ? '' : 'display:none;'}">
       <td colspan="3"><div class="ing-cc-velden">
-        <label>Max <input type="text" inputmode="decimal" class="alg-max" value="${e && e.max_mg_per_kg != null ? e.max_mg_per_kg : ''}" placeholder="none given" /> mg/kg</label>
-        <select class="alg-basis" aria-label="Unit">${basisOptions(e ? e.basis : 'food')}</select>
+        <label>Max <input type="text" inputmode="decimal" class="alg-max" value="${e && e.max_mg_per_kg != null ? e.max_mg_per_kg : ''}" placeholder="none given" /></label>
+        <select class="alg-basis" aria-label="Unit">${basisOptions(e ? e.basis : defaultCrossContactBasis(key))}</select>
         <input type="text" class="alg-note" placeholder="Note / source, e.g. product specification rev. 03" value="${escapeHtml(e && e.note ? e.note : '')}" />
       </div></td>
     </tr>`;
