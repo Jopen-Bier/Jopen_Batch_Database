@@ -58,6 +58,7 @@
     font-family: var(--serif); font-size: 14px; cursor: pointer;
   }
   .vo-print-btn:hover { border-color: var(--hop-dark); }
+  a.vo-print-btn { text-decoration: none; display: inline-block; }
 
   .dd-filter { position: relative; display: inline-block; }
   .dd-filter-btn {
@@ -212,6 +213,7 @@
     </div>
     <label class="vo-toggle"><input type="checkbox" id="vo-alleen-onder-min" /> Below minimum only</label>
     <label class="vo-toggle"><input type="checkbox" id="vo-toon-leeg" /> Show empty stock</label>
+    <a href="stock-bookings.html" class="vo-print-btn" id="vo-bookings-btn">All bookings</a>
     <button type="button" class="vo-print-btn" id="vo-print-btn">Print / export selection</button>
     <div class="vo-count" id="vo-result-count"></div>
   </div>

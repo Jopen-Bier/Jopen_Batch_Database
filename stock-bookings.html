@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Stock bookings</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <style>
+    /* ------------------------------------------------------------------
+       Stock bookings: every book-in (lots) and book-out (stock_movements),
+       newest first, in two tabs. Read only; rows are built by
+       stock-bookings.js. Opened from the Stock overview.
+       ------------------------------------------------------------------ */
+    :root { --hop-dark: #33473a; --line: #e4e1d8; --paper: #f6f4ee; }
+    main.sb-main { max-width: 1400px; margin: 0 auto; padding: 24px; }
+    .sb-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 0 14px; }
+    .sb-tab { all: unset; cursor: pointer; padding: 9px 16px; border-bottom: 3px solid transparent; color: #666; font-weight: 600; }
+    .sb-tab[aria-selected="true"] { color: var(--hop-dark); border-bottom-color: var(--hop-dark); }
+    .sb-tab:focus-visible { outline: 2px solid var(--hop-dark); }
+    .sb-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+    .sb-toolbar input[type=search] { flex: 1; min-width: 220px; max-width: 380px; padding: 8px 10px; border: 1px solid #ccc; border-radius: 6px; }
+    .sb-toolbar label { font-size: 0.86em; color: #555; display: flex; align-items: center; gap: 6px; }
+    .sb-toolbar input[type=date] { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-family: inherit; }
+    .sb-spacer { flex: 1; }
+    .sb-muted { color: #777; font-size: 0.86em; }
+    .sb-card { background: #fff; border: 1px solid #ddd; border-radius: 8px; overflow: auto; }
+    table.sb { width: 100%; border-collapse: collapse; font-size: 0.94em; }
+    table.sb th { font-size: 0.74em; text-transform: uppercase; color: #666; text-align: left; padding: 8px; border-bottom: 2px solid var(--hop-dark); white-space: nowrap; }
+    table.sb td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    table.sb td.n, table.sb th.n { text-align: right; white-space: nowrap; }
+    table.sb td.nowrap { white-space: nowrap; }
+    table.sb td.neg { color: #2f6b3c; }
+    .sb-note { font-size: 0.82em; color: #777; }
+    .sb-pill { font-size: 0.74em; font-weight: 700; padding: 2px 8px; border-radius: 10px; white-space: nowrap; display: inline-block; margin: 1px 2px 1px 0; text-transform: uppercase; letter-spacing: .03em; }
+    .sb-pill.src { background: #eef0ea; color: #44513f; }
+    .sb-pill.normal { background: #dfeee2; color: #2f6b3c; }
+    .sb-pill.correction { background: #e6ecf5; color: #2c4a78; }
+    .sb-pill.flag { background: #f8e3df; color: #a33f2c; }
+    .sb-pill.pending { background: #f4ead2; color: #8a6514; }
+    .sb-pill.signed_off { background: #dfeee2; color: #2f6b3c; }
+    .sb-pill.not_needed { background: #eee; color: #777; }
+    .sb-empty { padding: 24px; color: #777; }
+    .sb-no-access { padding: 40px 0; color: #555; }
+    .sb-more { margin: 12px 0; }
+    .sb-btn { padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 0.95em; border: 1px solid #bbb; background: #fff; font-family: inherit; color: inherit; }
+    @media (max-width: 699px) { main.sb-main { padding: 16px; } .sb-hide-narrow { display: none; } }
+  </style>
+</head>
+<body>
+
+  <div id="jopen-nav"></div>
+
+  <main class="jopen-pagina sb-main">
+    <h1>Stock bookings</h1>
+    <p class="jopen-subtitel">Every booking in and out of stock, newest first. Back to the <a href="voorraad-overzicht.html">Stock overview</a>.</p>
+
+    <div id="sb-no-access" class="sb-no-access" style="display:none;">You do not have access to Inventory. Ask an admin for view rights on "Inventory".</div>
+
+    <div id="sb-content" style="display:none;">
+      <div class="sb-tabs" role="tablist">
+        <button type="button" class="sb-tab" role="tab" data-tab="out" aria-selected="true">Booked out</button>
+        <button type="button" class="sb-tab" role="tab" data-tab="in" aria-selected="false">Booked in</button>
+      </div>
+      <div class="sb-toolbar">
+        <input type="search" id="sb-search" placeholder="Search ingredient, lot, batch, beer, person…" aria-label="Search bookings" />
+        <label>From <input type="date" id="sb-from" /></label>
+        <label>To <input type="date" id="sb-to" /></label>
+        <span class="sb-spacer"></span>
+        <span class="sb-muted" id="sb-count"></span>
+      </div>
+      <div class="sb-card">
+        <table class="sb">
+          <thead id="sb-head"></thead>
+          <tbody id="sb-body"><tr><td class="sb-empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="sb-more" id="sb-more"></div>
+      <p id="sb-message" class="jopen-form-melding"></p>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="order-picking.js"></script>
+  <script src="stock-bookings.js"></script>
+  <script src="nav.js"></script>
+  <script>
+    const PAGE_SIZE = 200;
+    const page = { tab: 'out', ins: [], outs: [], q: '', from: '', to: '', shown: PAGE_SIZE };
+    const $ = (id) => document.getElementById(id);
+    const fmt = (v) => Number(v).toLocaleString('en-GB', { maximumFractionDigits: 3 });
+    const when = (iso) => iso
+      ? new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '—';
+    const day = (iso) => iso ? iso.split('-').reverse().join('-') : '—';
+    const SIGN_OFF = { pending: 'Pending', signed_off: 'Signed off', not_needed: 'No sign-off' };
+
+    function headHtml() {
+      return page.tab === 'out'
+        ? `<tr><th>Booked on</th><th>Batch</th><th>Beer</th><th>Ingredient</th><th>Lot</th><th class="n">Quantity</th><th>Booking</th><th>By</th><th class="sb-hide-narrow">Accounting</th></tr>`
+        : `<tr><th>Booked on</th><th>Received</th><th>Ingredient</th><th>Lot</th><th class="n">Quantity</th><th>Supplier</th><th class="sb-hide-narrow">Order number</th><th>By</th></tr>`;
+    }
+
+    function outRowHtml(r) {
+      const reasonClass = r.reason === 'normal' ? 'normal' : r.reason === 'correction' ? 'correction' : 'flag';
+      const batch = r.batchId
+        ? `<a href="batch-overview.html?id=${encodeURIComponent(r.batchId)}">${escapeHtml(String(r.batch))}</a>`
+        : '—';
+      return `<tr>
+        <td class="nowrap">${when(r.at)}</td>
+        <td class="nowrap">${batch}</td>
+        <td>${escapeHtml(r.beer || '—')}</td>
+        <td>${escapeHtml(r.ingredient)}</td>
+        <td>${escapeHtml(r.lot || '—')}</td>
+        <td class="n${r.quantity < 0 ? ' neg' : ''}">${r.quantity == null ? '—' : fmt(r.quantity) + ' ' + escapeHtml(r.unit)}${r.quantity < 0 ? '<div class="sb-note">returned</div>' : ''}</td>
+        <td><span class="sb-pill src">${escapeHtml(bookingSourceLabel(r.source))}</span>${r.reason ? `<span class="sb-pill ${reasonClass}">${escapeHtml(reasonLabel(r.reason))}</span>` : ''}
+          ${r.note ? `<div class="sb-note">${escapeHtml(r.note)}</div>` : ''}</td>
+        <td>${escapeHtml(r.by || '—')}</td>
+        <td class="sb-hide-narrow"><span class="sb-pill ${r.signOff}">${SIGN_OFF[r.signOff]}</span></td>
+      </tr>`;
+    }
+
+    function inRowHtml(r) {
+      return `<tr>
+        <td class="nowrap">${when(r.at)}</td>
+        <td class="nowrap">${day(r.received)}</td>
+        <td>${escapeHtml(r.ingredient)}</td>
+        <td>${escapeHtml(r.lot || '—')}</td>
+        <td class="n">${r.quantity == null ? '—' : fmt(r.quantity) + ' ' + escapeHtml(r.unit)}</td>
+        <td>${escapeHtml(r.supplier || '—')}</td>
+        <td class="sb-hide-narrow">${escapeHtml(r.order || '—')}</td>
+        <td>${escapeHtml(r.by || '—')}</td>
+      </tr>`;
+    }
+
+    function render() {
+      document.querySelectorAll('.sb-tab').forEach((t) => {
+        const n = t.dataset.tab === 'out' ? page.outs.length : page.ins.length;
+        t.setAttribute('aria-selected', String(t.dataset.tab === page.tab));
+        t.textContent = `${t.dataset.tab === 'out' ? 'Booked out' : 'Booked in'} (${n})`;
+      });
+      const rows = filterBookings(page.tab === 'out' ? page.outs : page.ins, page);
+      const visible = rows.slice(0, page.shown);
+      $('sb-head').innerHTML = headHtml();
+      const cols = page.tab === 'out' ? 9 : 8;
+      $('sb-body').innerHTML = visible.length
+        ? visible.map(page.tab === 'out' ? outRowHtml : inRowHtml).join('')
+        : `<tr><td colspan="${cols}" class="sb-empty">No bookings found.</td></tr>`;
+      $('sb-count').textContent = rows.length === visible.length
+        ? `${rows.length} booking${rows.length === 1 ? '' : 's'}`
+        : `${visible.length} of ${rows.length} bookings`;
+      $('sb-more').innerHTML = rows.length > visible.length
+        ? `<button type="button" class="sb-btn" id="sb-more-btn">Show ${Math.min(PAGE_SIZE, rows.length - visible.length)} more</button>`
+        : '';
+    }
+
+    async function loadAll() {
+      const [ins, outs] = await Promise.all([
+        fetchAllRows(supabaseClient.from('lots')
+          .select('id, created_at, received_date, lot_code, quantity_received, unit, supplier, order_number, status, ingredients(name), users!lots_created_by_fkey(name)')
+          .order('created_at', { ascending: false }).order('id', { ascending: false })),
+        fetchAllRows(supabaseClient.from('stock_movements')
+          .select('id, created_at, quantity, source, reason, note, booked_in_accounting, batch_id, batches(batch_number, name), lots(lot_code, unit, ingredients(name)), users!stock_movements_created_by_fkey(name)')
+          .eq('movement_type', 'consumption')
+          .order('created_at', { ascending: false }).order('id', { ascending: false })),
+      ]);
+      const error = ins.error || outs.error;
+      if (error) { $('sb-message').textContent = 'Could not load the bookings: ' + error.message; }
+      page.ins = bookInRows(ins.data || []);
+      page.outs = bookOutRows(outs.data || [], needsSignOff);
+      render();
+    }
+
+    document.querySelector('.sb-tabs').addEventListener('click', (e) => {
+      const t = e.target.closest('.sb-tab');
+      if (!t) return;
+      page.tab = t.dataset.tab; page.shown = PAGE_SIZE;
+      render();
+    });
+    $('sb-search').addEventListener('input', (e) => { page.q = e.target.value; page.shown = PAGE_SIZE; render(); });
+    $('sb-from').addEventListener('change', (e) => { page.from = e.target.value; page.shown = PAGE_SIZE; render(); });
+    $('sb-to').addEventListener('change', (e) => { page.to = e.target.value; page.shown = PAGE_SIZE; render(); });
+    $('sb-more').addEventListener('click', (e) => {
+      if (!e.target.closest('#sb-more-btn')) return;
+      page.shown += PAGE_SIZE;
+      render();
+    });
+
+    async function initStockBookingsPage() {
+      const user = await getCurrentUser();
+      if (!user) return; // nav.js redirects to login
+      if (!(await magBekijkenModule('inventory'))) { $('sb-no-access').style.display = 'block'; return; }
+      $('sb-content').style.display = 'block';
+      // stock-bookings.html?tab=in opens the book-ins
+      if (new URLSearchParams(window.location.search).get('tab') === 'in') page.tab = 'in';
+      await loadAll();
+    }
+    document.addEventListener('DOMContentLoaded', initStockBookingsPage);
+  </script>
+</body>
+</html>
