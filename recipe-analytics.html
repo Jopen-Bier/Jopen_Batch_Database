@@ -22,23 +22,11 @@
     main.ra-main { max-width: 1240px; margin: 0 auto; padding: 24px; }
     .ra-layout { display: flex; gap: 24px; align-items: flex-start; }
     .ra-sidebar {
-      width: 210px; flex-shrink: 0; background: #fff; border: 1px solid var(--ra-line); border-radius: 8px;
-      padding: 8px; position: sticky; top: calc(var(--jopen-nav-h, 0px) + 20px);
+      width: 210px; flex-shrink: 0; position: sticky; top: calc(var(--jopen-nav-h, 0px) + 20px);
     }
-    .ra-sidebar h3 { font-size: 0.72em; text-transform: uppercase; letter-spacing: .06em; color: var(--ra-muted); margin: 10px 12px 4px; }
-    .ra-sidebar button {
-      display: block; width: 100%; text-align: left; padding: 9px 12px; margin-bottom: 2px;
-      background: transparent; border: none; border-radius: 6px; cursor: pointer; font-size: 0.92em; color: #1f1f1f;
-    }
-    .ra-sidebar button:hover { background: var(--jopen-red-tint); }
-    .ra-sidebar button.actief { background: var(--jopen-red); color: #fff; font-weight: 600; }
     .ra-inhoud { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
     .ra-view { display: flex; flex-direction: column; gap: 16px; }
 
-    .ra-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--jopen-red-dark); }
-    .ra-tab { padding: 9px 18px; border: 1px solid var(--ra-line); border-bottom: none; border-radius: 6px 6px 0 0; background: #ece8e4; color: #555; font-size: 14px; font-weight: 600; cursor: pointer; }
-    .ra-tab.actief { background: var(--jopen-red-dark); border-color: var(--jopen-red-dark); color: #fff; }
-    .ra-tab .ra-count { font-weight: 400; opacity: .85; }
     .ra-toolbar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; background: #fff; border: 1px solid var(--ra-line); border-radius: 8px; padding: 10px 16px; font-size: 13px; }
     .ra-toolbar label { display: flex; align-items: center; gap: 6px; color: #555; }
     .ra-toolbar select, .ra-toolbar input[type=search] { font: inherit; padding: 5px 8px; border: 1px solid #ccc; border-radius: 4px; background: #fff; max-width: 100%; }
@@ -114,13 +102,13 @@
     <div id="ra-toegang" class="ra-melding">Checking access…</div>
 
     <div id="ra-content" class="ra-layout" style="display:none;">
-      <nav class="ra-sidebar" id="ra-sidebar" aria-label="Analyses"></nav>
+      <nav class="jopen-side ra-sidebar" id="ra-sidebar" aria-label="Analyses"></nav>
 
       <div class="ra-inhoud">
         <div id="ra-fout" class="ra-fout" style="display:none;"></div>
 
         <p class="ra-muted" id="ra-intro" style="margin:0;font-size:13px;"></p>
-        <div class="ra-tabs" role="tablist" id="ra-tabs"></div>
+        <nav class="jopen-tabs ra-tabs" role="tablist" id="ra-tabs"></nav>
         <div class="ra-toolbar">
           <label>Year <select id="ra-year"></select></label>
           <label>Batch size <select id="ra-size">
@@ -655,7 +643,7 @@ function renderTabs() {
   const a = A();
   const warnings = allItems().filter((i) => inYear(i) && a.checks[i.check].warning).length;
   document.getElementById('ra-tabs').innerHTML = RA_TABS.map((t) =>
-    `<button type="button" role="tab" class="ra-tab${ra.tab === t.key ? ' actief' : ''}" aria-selected="${ra.tab === t.key}" data-tab="${t.key}">${escapeHtml(t.label)}${t.key === 'checks' && warnings ? ` <span class="ra-count">(${warnings})</span>` : ''}</button>`).join('');
+    `<button type="button" role="tab" class="ra-tab${ra.tab === t.key ? ' actief' : ''}" aria-selected="${ra.tab === t.key}" data-tab="${t.key}">${escapeHtml(t.label)}${t.key === 'checks' && warnings ? ` <span class="jopen-tab-count">(${warnings})</span>` : ''}</button>`).join('');
   document.querySelectorAll('#ra-tabs .ra-tab').forEach((b) => b.addEventListener('click', () => { ra.tab = b.dataset.tab; render(); }));
 }
 
@@ -767,7 +755,7 @@ async function openAnalysis(key) {
 function renderSidebar() {
   const groups = [...new Set(RA_ANALYSES.map((a) => a.group))];
   const sidebar = document.getElementById('ra-sidebar');
-  sidebar.innerHTML = groups.map((g) => `<h3>${escapeHtml(g)}</h3>` + RA_ANALYSES.filter((a) => a.group === g).map((a) =>
+  sidebar.innerHTML = groups.map((g) => `<h3 class="jopen-side-group">${escapeHtml(g)}</h3>` + RA_ANALYSES.filter((a) => a.group === g).map((a) =>
     `<button type="button" data-id="${a.key}">${escapeHtml(a.label)}</button>`).join('')).join('');
   sidebar.querySelectorAll('button').forEach((btn) => btn.addEventListener('click', () => openAnalysis(btn.dataset.id)));
 }

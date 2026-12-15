@@ -26,12 +26,7 @@
   .vp-toolbar .vp-veld { display: flex; flex-direction: column; }
   .vp-samenvatting { font-size: 0.85em; color: #6b6b6b; margin-left: auto; }
 
-  .vp-filter-tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
-  .vp-filter-tabs button {
-    padding: 6px 14px; border-radius: 16px; border: 1px solid #ccc; background: #fff;
-    font-size: 0.85em; cursor: pointer;
-  }
-  .vp-filter-tabs button.actief { background: var(--jopen-red); color: #fff; border-color: var(--jopen-red); }
+  .vp-filter-tabs { margin-bottom: 14px; }
 
   .vp-groep { margin-bottom: 18px; background: #fff; border: 1px solid #ddd; border-radius: 8px; overflow: hidden; }
   .vp-groep-titel {
@@ -112,7 +107,7 @@
       <button type="button" id="vp-export-btn" class="vp-export-btn" disabled>Export to Excel</button>
     </div>
 
-    <div class="vp-filter-tabs" id="vp-filter-tabs">
+    <div class="jopen-seg vp-filter-tabs" id="vp-filter-tabs" role="group" aria-label="Filter">
       <button type="button" class="actief" data-rol="alle">All</button>
       <button type="button" data-rol="malt">Malt &amp; grains</button>
       <button type="button" data-rol="hops">Hops</button>

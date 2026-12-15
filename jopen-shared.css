@@ -307,3 +307,66 @@ a { color: var(--jopen-red); }
 
 .jopen-form-melding.fout { color: #b3261e; }
 .jopen-form-melding.ok { color: #2f7d3c; }
+
+/* ==========================================================================
+   Tabs and switches: one look for the whole app (docs/ui-style.md).
+   Active = dark hop green with white bold text; red stays for the menu bar
+   and alerts. The active item may be marked with .active, .actief, .on,
+   aria-selected="true" or aria-pressed="true" (pages differ in their JS).
+   ========================================================================== */
+:root { --jopen-hop-dark: #33473a; --jopen-hop-soft: #ece8dc; --jopen-muted: #6b6355; }
+
+/* Level 1 · page tabs (folder tabs): parts of a page with their own content.
+   <nav class="jopen-tabs" role="tablist"><button role="tab" class="active">SKUs<span class="jopen-tab-count">(24)</span></button>…</nav> */
+.jopen-tabs {
+  display: flex; gap: 4px; border-bottom: 2px solid var(--jopen-hop-dark);
+  overflow-x: auto; scrollbar-width: thin;
+}
+.jopen-tabs > button, .jopen-tabs > a {
+  flex: none; background: #fff; border: 1px solid #ddd; border-bottom: none; border-radius: 8px 8px 0 0;
+  padding: 9px 18px; font: inherit; font-size: 0.95em; color: #1f1f1f; cursor: pointer; text-decoration: none; white-space: nowrap;
+}
+.jopen-tabs > button:hover, .jopen-tabs > a:hover { background: var(--jopen-hop-soft); }
+.jopen-tabs > .active, .jopen-tabs > .actief, .jopen-tabs > .on,
+.jopen-tabs > [aria-selected="true"], .jopen-tabs > [aria-pressed="true"] {
+  background: var(--jopen-hop-dark); border-color: var(--jopen-hop-dark); color: #fff; font-weight: 600;
+}
+.jopen-tabs > [hidden] { display: none; }
+.jopen-tab-count { font-size: 0.8em; opacity: 0.75; margin-left: 4px; font-weight: 400; }
+@media (max-width: 699px) { .jopen-tabs > button, .jopen-tabs > a { padding: 8px 12px; } }
+
+/* Level 2 · view switch and filters: the same list shown another way or
+   narrowed (By supplier / Overview, Active / Archived, Bottle / Can / Keg).
+   Same look as .br-seg on the batch pages.
+   <div class="jopen-seg" role="group"><button class="on">All</button><button>Bottle</button></div> */
+.jopen-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--jopen-hop-soft); border-radius: 20px; vertical-align: middle; }
+.jopen-seg > button {
+  border: 0; background: transparent; border-radius: 17px; padding: 7px 14px; min-height: 34px;
+  font: inherit; font-size: 13px; color: var(--jopen-muted); cursor: pointer; white-space: nowrap;
+}
+.jopen-seg > button:hover { color: #1f1f1f; background: rgba(255, 255, 255, 0.6); }
+.jopen-seg > .active, .jopen-seg > .actief, .jopen-seg > .on,
+.jopen-seg > [aria-selected="true"], .jopen-seg > [aria-pressed="true"] {
+  background: var(--jopen-hop-dark); color: #fff; font-weight: 700;
+}
+.jopen-seg > [aria-selected="true"]:hover, .jopen-seg > [aria-pressed="true"]:hover,
+.jopen-seg > .active:hover, .jopen-seg > .actief:hover, .jopen-seg > .on:hover { background: var(--jopen-hop-dark); color: #fff; }
+.jopen-seg .jopen-tab-count { opacity: 0.8; }
+
+/* Level 3 · side list: long lists of sections (Settings, Recipe analytics).
+   <nav class="jopen-side"><div class="jopen-side-group">Ingredients</div><button class="actief">…</button></nav>
+   The page sets width / position / its phone layout. */
+.jopen-side { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 8px; }
+.jopen-side button {
+  display: block; width: 100%; text-align: left; padding: 9px 12px; margin-bottom: 2px;
+  background: transparent; border: none; border-radius: 6px; cursor: pointer; font: inherit; font-size: 0.92em; color: #1f1f1f;
+}
+.jopen-side button:hover { background: var(--jopen-hop-soft); }
+.jopen-side button.active, .jopen-side button.actief, .jopen-side button.on, .jopen-side button[aria-current="true"] {
+  background: var(--jopen-hop-dark); color: #fff; font-weight: 600;
+}
+.jopen-side-group {
+  font-size: 0.72em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--jopen-muted); margin: 12px 12px 4px;
+}
+.jopen-side-group:first-child { margin-top: 4px; }

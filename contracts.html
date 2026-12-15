@@ -69,10 +69,6 @@
     .ct-muted { color: #777; font-size: 0.88em; }
 
     /* View switch + Overview matrix (ingredient x supplier per start year) */
-    .ct-views { display: inline-flex; border: 1px solid #bbb; border-radius: 6px; overflow: hidden; }
-    .ct-views button { border: none; background: #fff; padding: 7px 14px; cursor: pointer; font-size: 0.92em; }
-    .ct-views button + button { border-left: 1px solid #bbb; }
-    .ct-views button[aria-pressed="true"] { background: var(--hop-dark); color: #fff; font-weight: 600; }
     table.ct-matrix { border-collapse: separate; border-spacing: 0; background: #fff; font-size: 0.88em; min-width: 100%; }
     table.ct-matrix th, table.ct-matrix td { padding: 6px 9px; border-bottom: 1px solid #eee; white-space: nowrap; }
     table.ct-matrix thead th { position: sticky; top: 0; background: #fff; font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.04em; color: #555; text-align: right; z-index: 1; }
@@ -123,7 +119,7 @@
 
     <div id="ct-content" style="display:none;">
       <div class="ct-toolbar">
-        <div class="ct-views" role="group" aria-label="View">
+        <div class="jopen-seg ct-views" role="group" aria-label="View">
           <button type="button" data-view="suppliers" aria-pressed="true">By supplier</button>
           <button type="button" data-view="overview" aria-pressed="false">Overview</button>
         </div>

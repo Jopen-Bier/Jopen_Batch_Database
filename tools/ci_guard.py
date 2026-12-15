@@ -14,6 +14,10 @@ Checks
 3. Pinned actions (security phase 7): every `uses:` in .github/workflows
    names a full 40-character commit SHA, not a tag or branch that can be
    moved to other code. Dependabot (.github/dependabot.yml) keeps them current.
+4. Tab styles: a page does not style its own tabs, switches or side menus in
+   its inline <style>; it uses .jopen-tabs / .jopen-seg / .jopen-side from
+   jopen-shared.css (docs/ui-style.md). Exemption: put /* tab-style-ok */
+   inside the rule.
 
 Exemption for a deliberate exception: put `-- naming-ok: <identifier>` in
 the migration file. Run from the repo root: python3 tools/ci_guard.py
@@ -278,11 +282,42 @@ def check_paged_queries():
                 report(path, line, f"{m.group(1)}() query must end with .order('id') (a unique key), or pages can skip or repeat rows")
 
 
+# ---------------------------------------------------------------- tab styles
+# One look for tabs across the app (docs/ui-style.md, 15-12-2026). A rule in a
+# page's own <style> whose selector names a tab-like class (…-tab, …-tabs,
+# …-subtabs, …-seg, …-sidebar, …-views) and sets a background, border or
+# colour is a page-own tab style. Layout-only rules (margin, width, sticky)
+# are fine.
+STYLE_BLOCK = re.compile(r'<style[^>]*>(.*?)</style>', re.S | re.I)
+CSS_RULE = re.compile(r'([^{}]+)\{([^{}]*)\}')
+TAB_CLASS = re.compile(r'\.[A-Za-z0-9_-]*-(?:tabs?|subtabs?|seg|sidebar|views)\b')
+TAB_LOOK = re.compile(r'(?<![\w-])(?:background(?:-color)?|border(?:-radius)?|color)\s*:')
+
+
+def check_tab_styles():
+    for path in sorted(ROOT.glob('*.html')):
+        text = path.read_text(encoding='utf-8')
+        for block in STYLE_BLOCK.finditer(text):
+            css = block.group(1)
+            for rule in CSS_RULE.finditer(css):
+                body = rule.group(2)
+                if 'tab-style-ok' in body:
+                    continue
+                selector = re.sub(r'/\*.*?\*/', '', rule.group(1), flags=re.S).strip()
+                body = re.sub(r'/\*.*?\*/', '', body, flags=re.S)
+                if 'jopen-' in selector or not TAB_CLASS.search(selector) or not TAB_LOOK.search(body):
+                    continue
+                pos = block.start(1) + rule.start(1) + rule.group(1).find(selector.split()[0])
+                line = text.count('\n', 0, pos) + 1
+                report(path, line, f'Page-own tab style "{selector[:60]}": use .jopen-tabs / .jopen-seg / .jopen-side from jopen-shared.css (docs/ui-style.md)')
+
+
 if __name__ == '__main__':
     check_helper_copies()
     check_migrations()
     check_pinned_actions()
     check_paged_queries()
+    check_tab_styles()
     for f in findings:
         print(f)
     if findings:

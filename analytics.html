@@ -31,12 +31,8 @@
   .st-kop h1 { margin: 0; }
   .st-sub { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
 
-  .st-tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--hop-dark); margin-bottom: 18px; }
-  .st-tab {
-    padding: 9px 18px; border: 1px solid var(--line); border-bottom: none; border-radius: 6px 6px 0 0;
-    background: #ece8dc; color: var(--muted); font-size: 14px; font-weight: 600; cursor: pointer;
-  }
-  .st-tab.actief { background: var(--hop-dark); color: #fff; border-color: var(--hop-dark); }
+  /* Page tabs and sub-tabs: shared .jopen-tabs / .jopen-seg (jopen-shared.css) */
+  .st-tabs { margin-bottom: 18px; }
 
   .st-toolbar {
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 18px;
@@ -103,9 +99,7 @@
   .st-leeg { padding: 20px; text-align: center; color: #999; font-size: 13px; }
   .st-melding { padding: 40px; text-align: center; color: var(--muted); }
   /* Quality Assurance sub-tabs and Intake control */
-  .qa-subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin: -6px 0 16px; }
-  .qa-subtabs button { padding: 7px 14px; border-radius: 16px; border: 1px solid var(--line); background: #fff; color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; }
-  .qa-subtabs button.actief { background: var(--hop); border-color: var(--hop); color: #fff; }
+  .qa-subtabs { margin: -6px 0 16px; }
   .qa-subcount:empty { display: none; }
   .qa-subcount { font-size: 11px; background: #a33f2c; color: #fff; border-radius: 9px; padding: 0 6px; margin-left: 4px; }
   .qa-sub .st-kaart { max-width: 760px; }
@@ -145,12 +139,12 @@
   <div id="st-toegang" class="st-melding">Checking access…</div>
 
   <div id="st-inhoud" style="display:none;">
-    <div class="st-tabs" id="st-tabs"></div>
+    <nav class="jopen-tabs st-tabs" id="st-tabs" role="tablist"></nav>
     <div id="st-fout" class="st-fout" style="display:none;"></div>
 
     <!-- Quality Assurance: sub-tabs Intake control, Product sheets, Allergens -->
     <section id="st-tab-qa" class="st-tab-paneel">
-      <nav class="qa-subtabs" id="qa-subtabs" role="tablist">
+      <nav class="jopen-seg qa-subtabs" id="qa-subtabs" role="tablist">
         <button type="button" data-sub="intake" class="actief">Intake control <span class="qa-subcount" id="qa-intake-open"></span></button>
         <button type="button" data-sub="productsheets">Product sheets</button>
         <button type="button" data-sub="allergens">Allergens</button>
