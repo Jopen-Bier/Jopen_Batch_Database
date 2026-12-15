@@ -1277,6 +1277,23 @@ $$;
 
 
 --
+-- Name: recipe_vital_checks_stamp(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.recipe_vital_checks_stamp() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  select r.recipe_group_id into new.recipe_group_id from public.recipes r where r.id = new.recipe_id;
+  new.checked_by := auth.uid();
+  new.checked_at := now();
+  return new;
+end;
+$$;
+
+
+--
 -- Name: release_edit_lock(text, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2230,6 +2247,41 @@ $$;
 
 
 --
+-- Name: vital_settings_log(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.vital_settings_log() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  insert into public.vital_settings_history (changed_by, table_name, allergen, old_values, new_values)
+  values (auth.uid(), tg_table_name,
+          to_jsonb(new) ->> 'allergen',  -- null for vital_settings
+          case when tg_op = 'UPDATE' then to_jsonb(old) - 'updated_at' - 'updated_by' end,
+          to_jsonb(new) - 'updated_at' - 'updated_by');
+  return new;
+end;
+$$;
+
+
+--
+-- Name: vital_settings_stamp(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.vital_settings_stamp() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  new.updated_at := now();
+  new.updated_by := auth.uid();
+  return new;
+end;
+$$;
+
+
+--
 -- Name: water_settings_log(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2589,7 +2641,15 @@ CREATE TABLE public.batch_hbts (
     created_by uuid DEFAULT auth.uid(),
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by uuid,
+    nagardo_volume_l numeric,
+    nagardo_ppm numeric,
+    nagardo_checked_by_1 uuid,
+    nagardo_checked_by_2 uuid,
+    nagardo_checked_at timestamp with time zone,
+    nagardo_weighed_by uuid,
+    nagardo_weighed_at timestamp with time zone,
     CONSTRAINT batch_hbts_intended_formats_check CHECK ((intended_formats <@ ARRAY['bottle'::text, 'can'::text, 'keg'::text, 'tank'::text])),
+    CONSTRAINT batch_hbts_nagardo_check CHECK ((((nagardo_checked_at IS NULL) OR ((nagardo_checked_by_1 IS NOT NULL) AND (nagardo_checked_by_2 IS NOT NULL) AND (nagardo_checked_by_1 <> nagardo_checked_by_2) AND (nagardo_volume_l IS NOT NULL) AND (nagardo_ppm IS NOT NULL))) AND ((nagardo_weighed_at IS NULL) OR ((nagardo_checked_at IS NOT NULL) AND (nagardo_weighed_by IS NOT NULL))))),
     CONSTRAINT batch_hbts_released_check CHECK (((released_at IS NULL) = (released_by IS NULL)))
 );
 
@@ -4108,7 +4168,7 @@ CREATE TABLE public.ingredients (
     mdrank_code text,
     mdrank_code_2 text,
     cross_contact_allergens jsonb,
-    CONSTRAINT ingredients_cross_contact_allergens_check CHECK (((cross_contact_allergens IS NULL) OR ((jsonb_typeof(cross_contact_allergens) = 'array'::text) AND (NOT jsonb_path_exists(cross_contact_allergens, 'strict $[*]?(@.type() != "object")'::jsonpath)) AND (NOT jsonb_path_exists(cross_contact_allergens, '$[*]?((!(@."allergen" like_regex "^(gluten|crustaceans|eggs|fish|peanuts|soybeans|milk|nuts|celery|mustard|sesame|sulphites|lupin|molluscs)$") || !(@."basis" == "food" || @."basis" == "protein")) || exists (@."max_mg_per_kg") && !(@."max_mg_per_kg" == null || @."max_mg_per_kg".type() == "number" && @."max_mg_per_kg" >= 0))'::jsonpath))))),
+    CONSTRAINT ingredients_cross_contact_allergens_check CHECK (((cross_contact_allergens IS NULL) OR ((jsonb_typeof(cross_contact_allergens) = 'array'::text) AND (NOT jsonb_path_exists(cross_contact_allergens, 'strict $[*]?(@.type() != "object")'::jsonpath)) AND (NOT jsonb_path_exists(cross_contact_allergens, '$[*]?((!(@."allergen" like_regex "^(gluten|crustaceans|eggs|fish|peanuts|soybeans|milk|nuts|celery|mustard|sesame|sulphites|lupin|molluscs)$") || !(@."unit" == "ppm" || @."unit" == "mg/kg")) || exists (@."max_mg_per_kg") && !(@."max_mg_per_kg" == null || @."max_mg_per_kg".type() == "number" && @."max_mg_per_kg" >= 0))'::jsonpath))))),
     CONSTRAINT ingredients_malt_equivalent_check CHECK (((malt_equivalent > (0)::numeric) AND (malt_equivalent <= 1.5))),
     CONSTRAINT ingredients_mdrank_code_2_check CHECK (((mdrank_code_2 IS NULL) OR ((mdrank_code_2 = btrim(mdrank_code_2)) AND (mdrank_code_2 <> ''::text) AND (mdrank_code IS NOT NULL) AND (mdrank_code_2 <> mdrank_code)))),
     CONSTRAINT ingredients_mdrank_code_check CHECK (((mdrank_code IS NULL) OR ((mdrank_code = btrim(mdrank_code)) AND (mdrank_code <> ''::text)))),
@@ -4180,7 +4240,7 @@ COMMENT ON COLUMN public.ingredients.mdrank_code_2 IS 'Second MDrank article cod
 -- Name: COLUMN ingredients.cross_contact_allergens; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.ingredients.cross_contact_allergens IS 'Possible cross-contamination allergens from the supplier specification. null = not assessed, [] = none possible, [{allergen, max_mg_per_kg (null = no limit given), basis: food|protein, note}]. See allergens.js.';
+COMMENT ON COLUMN public.ingredients.cross_contact_allergens IS 'Possible cross-contamination allergens from the supplier specification. null = not assessed, [] = none possible, [{allergen, max_mg_per_kg (null = no limit given), unit: ppm|mg/kg (as stated; same value), note}]. See allergens.js.';
 
 
 --
@@ -5347,6 +5407,44 @@ CREATE TABLE public.recipe_specs (
 
 
 --
+-- Name: recipe_vital_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.recipe_vital_checks (
+    id bigint NOT NULL,
+    recipe_id bigint NOT NULL,
+    recipe_group_id uuid NOT NULL,
+    inputs jsonb NOT NULL,
+    result jsonb NOT NULL,
+    reference text,
+    note text,
+    checked_by uuid DEFAULT auth.uid(),
+    checked_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE recipe_vital_checks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.recipe_vital_checks IS 'QA check of the VITAL cross-contamination calculation of a recipe version; valid for later versions with the same inputs.';
+
+
+--
+-- Name: recipe_vital_checks_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.recipe_vital_checks ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.recipe_vital_checks_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: recipe_water; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5490,6 +5588,82 @@ CREATE TABLE public.units (
     label text,
     sort_order integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: vital_reference_doses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vital_reference_doses (
+    allergen text NOT NULL,
+    reference_dose_mg numeric,
+    fixed_limit_mg_per_kg numeric,
+    source text,
+    note text,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT vital_reference_doses_allergen_check CHECK ((allergen = ANY (ARRAY['gluten'::text, 'crustaceans'::text, 'eggs'::text, 'fish'::text, 'peanuts'::text, 'soybeans'::text, 'milk'::text, 'nuts'::text, 'celery'::text, 'mustard'::text, 'sesame'::text, 'sulphites'::text, 'lupin'::text, 'molluscs'::text]))),
+    CONSTRAINT vital_reference_doses_check CHECK (((reference_dose_mg IS NULL) OR (fixed_limit_mg_per_kg IS NULL))),
+    CONSTRAINT vital_reference_doses_fixed_limit_mg_per_kg_check CHECK ((fixed_limit_mg_per_kg > (0)::numeric)),
+    CONSTRAINT vital_reference_doses_reference_dose_mg_check CHECK ((reference_dose_mg > (0)::numeric))
+);
+
+
+--
+-- Name: TABLE vital_reference_doses; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.vital_reference_doses IS 'VITAL reference dose per allergen (mg total protein, ED05) or a fixed limit in mg/kg (sulphites). null = not set yet.';
+
+
+--
+-- Name: vital_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vital_settings (
+    id smallint DEFAULT 1 NOT NULL,
+    consumption_size_kg numeric DEFAULT 0.33 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT vital_settings_consumption_size_kg_check CHECK ((consumption_size_kg > (0)::numeric)),
+    CONSTRAINT vital_settings_id_check CHECK ((id = 1))
+);
+
+
+--
+-- Name: TABLE vital_settings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.vital_settings IS 'VITAL: consumption size (kg beer per eating occasion), one value for all allergens.';
+
+
+--
+-- Name: vital_settings_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.vital_settings_history (
+    id bigint NOT NULL,
+    changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    changed_by uuid,
+    table_name text NOT NULL,
+    allergen text,
+    old_values jsonb,
+    new_values jsonb
+);
+
+
+--
+-- Name: vital_settings_history_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.vital_settings_history ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.vital_settings_history_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -6304,6 +6478,14 @@ ALTER TABLE ONLY public.recipe_specs
 
 
 --
+-- Name: recipe_vital_checks recipe_vital_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recipe_vital_checks
+    ADD CONSTRAINT recipe_vital_checks_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: recipe_water recipe_water_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6405,6 +6587,30 @@ ALTER TABLE ONLY public.units
 
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: vital_reference_doses vital_reference_doses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vital_reference_doses
+    ADD CONSTRAINT vital_reference_doses_pkey PRIMARY KEY (allergen);
+
+
+--
+-- Name: vital_settings_history vital_settings_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vital_settings_history
+    ADD CONSTRAINT vital_settings_history_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: vital_settings vital_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vital_settings
+    ADD CONSTRAINT vital_settings_pkey PRIMARY KEY (id);
 
 
 --
@@ -7159,6 +7365,20 @@ CREATE INDEX purchase_orders_order_number ON public.purchase_orders USING btree 
 
 
 --
+-- Name: recipe_vital_checks_group_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX recipe_vital_checks_group_idx ON public.recipe_vital_checks USING btree (recipe_group_id);
+
+
+--
+-- Name: recipe_vital_checks_recipe_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX recipe_vital_checks_recipe_idx ON public.recipe_vital_checks USING btree (recipe_id);
+
+
+--
 -- Name: stock_movements_batch_ingredient_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7757,6 +7977,13 @@ CREATE TRIGGER trg_recipe_reactivated_use_current_ingredients AFTER UPDATE OF st
 
 
 --
+-- Name: recipe_vital_checks trg_recipe_vital_checks_stamp; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_recipe_vital_checks_stamp BEFORE INSERT ON public.recipe_vital_checks FOR EACH ROW EXECUTE FUNCTION public.recipe_vital_checks_stamp();
+
+
+--
 -- Name: recipes trg_recipes_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -7782,6 +8009,34 @@ CREATE TRIGGER trg_stock_movements_guard AFTER INSERT OR UPDATE ON public.stock_
 --
 
 CREATE TRIGGER trg_tanks_updated_at BEFORE UPDATE ON public.tanks FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: vital_reference_doses trg_vital_reference_doses_log; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_vital_reference_doses_log AFTER UPDATE ON public.vital_reference_doses FOR EACH ROW EXECUTE FUNCTION public.vital_settings_log();
+
+
+--
+-- Name: vital_reference_doses trg_vital_reference_doses_stamp; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_vital_reference_doses_stamp BEFORE UPDATE ON public.vital_reference_doses FOR EACH ROW EXECUTE FUNCTION public.vital_settings_stamp();
+
+
+--
+-- Name: vital_settings trg_vital_settings_log; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_vital_settings_log AFTER UPDATE ON public.vital_settings FOR EACH ROW EXECUTE FUNCTION public.vital_settings_log();
+
+
+--
+-- Name: vital_settings trg_vital_settings_stamp; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_vital_settings_stamp BEFORE UPDATE ON public.vital_settings FOR EACH ROW EXECUTE FUNCTION public.vital_settings_stamp();
 
 
 --
@@ -8004,6 +8259,30 @@ ALTER TABLE ONLY public.batch_hbts
 
 ALTER TABLE ONLY public.batch_hbts
     ADD CONSTRAINT batch_hbts_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: batch_hbts batch_hbts_nagardo_checked_by_1_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_hbts
+    ADD CONSTRAINT batch_hbts_nagardo_checked_by_1_fkey FOREIGN KEY (nagardo_checked_by_1) REFERENCES public.users(id);
+
+
+--
+-- Name: batch_hbts batch_hbts_nagardo_checked_by_2_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_hbts
+    ADD CONSTRAINT batch_hbts_nagardo_checked_by_2_fkey FOREIGN KEY (nagardo_checked_by_2) REFERENCES public.users(id);
+
+
+--
+-- Name: batch_hbts batch_hbts_nagardo_weighed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_hbts
+    ADD CONSTRAINT batch_hbts_nagardo_weighed_by_fkey FOREIGN KEY (nagardo_weighed_by) REFERENCES public.users(id);
 
 
 --
@@ -9247,6 +9526,22 @@ ALTER TABLE ONLY public.recipe_specs
 
 
 --
+-- Name: recipe_vital_checks recipe_vital_checks_checked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recipe_vital_checks
+    ADD CONSTRAINT recipe_vital_checks_checked_by_fkey FOREIGN KEY (checked_by) REFERENCES public.users(id);
+
+
+--
+-- Name: recipe_vital_checks recipe_vital_checks_recipe_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recipe_vital_checks
+    ADD CONSTRAINT recipe_vital_checks_recipe_id_fkey FOREIGN KEY (recipe_id) REFERENCES public.recipes(id) ON DELETE CASCADE;
+
+
+--
 -- Name: recipe_water recipe_water_recipe_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9396,6 +9691,30 @@ ALTER TABLE ONLY public.users
 
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_role_id_fkey FOREIGN KEY (role_id) REFERENCES public.roles(id);
+
+
+--
+-- Name: vital_reference_doses vital_reference_doses_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vital_reference_doses
+    ADD CONSTRAINT vital_reference_doses_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: vital_settings_history vital_settings_history_changed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vital_settings_history
+    ADD CONSTRAINT vital_settings_history_changed_by_fkey FOREIGN KEY (changed_by) REFERENCES public.users(id);
+
+
+--
+-- Name: vital_settings vital_settings_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.vital_settings
+    ADD CONSTRAINT vital_settings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
 
 
 --
@@ -11392,6 +11711,33 @@ CREATE POLICY recipe_specs_update ON public.recipe_specs FOR UPDATE USING (( SEL
 
 
 --
+-- Name: recipe_vital_checks; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.recipe_vital_checks ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: recipe_vital_checks recipe_vital_checks_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY recipe_vital_checks_delete ON public.recipe_vital_checks FOR DELETE TO authenticated USING (( SELECT public.can_edit('qa_signoff'::text) AS can_edit));
+
+
+--
+-- Name: recipe_vital_checks recipe_vital_checks_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY recipe_vital_checks_insert ON public.recipe_vital_checks FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('qa_signoff'::text) AS can_edit));
+
+
+--
+-- Name: recipe_vital_checks recipe_vital_checks_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY recipe_vital_checks_select ON public.recipe_vital_checks FOR SELECT TO authenticated USING ((( SELECT public.can_view('recipes'::text) AS can_view) OR ( SELECT public.can_edit('qa_signoff'::text) AS can_edit)));
+
+
+--
 -- Name: recipe_water; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -11695,6 +12041,59 @@ CREATE POLICY users_select ON public.users FOR SELECT TO authenticated USING (tr
 --
 
 CREATE POLICY users_update_admin ON public.users FOR UPDATE TO authenticated USING (( SELECT public.is_admin() AS is_admin)) WITH CHECK (( SELECT public.is_admin() AS is_admin));
+
+
+--
+-- Name: vital_reference_doses; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.vital_reference_doses ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: vital_reference_doses vital_reference_doses_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY vital_reference_doses_select ON public.vital_reference_doses FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: vital_reference_doses vital_reference_doses_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY vital_reference_doses_update ON public.vital_reference_doses FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: vital_settings; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.vital_settings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: vital_settings_history; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.vital_settings_history ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: vital_settings_history vital_settings_history_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY vital_settings_history_select ON public.vital_settings_history FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: vital_settings vital_settings_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY vital_settings_select ON public.vital_settings FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: vital_settings vital_settings_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY vital_settings_update ON public.vital_settings FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
 
 
 --
@@ -12083,6 +12482,15 @@ GRANT ALL ON FUNCTION public.recipe_reactivated_use_current_ingredients() TO aut
 
 
 --
+-- Name: FUNCTION recipe_vital_checks_stamp(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.recipe_vital_checks_stamp() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.recipe_vital_checks_stamp() TO service_role;
+GRANT ALL ON FUNCTION public.recipe_vital_checks_stamp() TO authenticated;
+
+
+--
 -- Name: FUNCTION release_edit_lock(p_type text, p_key uuid); Type: ACL; Schema: public; Owner: -
 --
 
@@ -12325,6 +12733,24 @@ GRANT ALL ON FUNCTION public.untag_log_entry_with_lots(p_entry_tag_id bigint) TO
 REVOKE ALL ON FUNCTION public.untick_addition_with_lots(p_check_id bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.untick_addition_with_lots(p_check_id bigint) TO service_role;
 GRANT ALL ON FUNCTION public.untick_addition_with_lots(p_check_id bigint) TO authenticated;
+
+
+--
+-- Name: FUNCTION vital_settings_log(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.vital_settings_log() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.vital_settings_log() TO service_role;
+GRANT ALL ON FUNCTION public.vital_settings_log() TO authenticated;
+
+
+--
+-- Name: FUNCTION vital_settings_stamp(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.vital_settings_stamp() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.vital_settings_stamp() TO service_role;
+GRANT ALL ON FUNCTION public.vital_settings_stamp() TO authenticated;
 
 
 --
@@ -13434,6 +13860,23 @@ GRANT SELECT ON TABLE public.recipe_specs TO claude_reader;
 
 
 --
+-- Name: TABLE recipe_vital_checks; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE ON TABLE public.recipe_vital_checks TO authenticated;
+GRANT ALL ON TABLE public.recipe_vital_checks TO service_role;
+GRANT SELECT ON TABLE public.recipe_vital_checks TO claude_reader;
+
+
+--
+-- Name: SEQUENCE recipe_vital_checks_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.recipe_vital_checks_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.recipe_vital_checks_id_seq TO service_role;
+
+
+--
 -- Name: TABLE recipe_water; Type: ACL; Schema: public; Owner: -
 --
 
@@ -13516,6 +13959,41 @@ GRANT ALL ON SEQUENCE public.tanks_id_seq TO service_role;
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.units TO authenticated;
 GRANT ALL ON TABLE public.units TO service_role;
 GRANT SELECT ON TABLE public.units TO claude_reader;
+
+
+--
+-- Name: TABLE vital_reference_doses; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,UPDATE ON TABLE public.vital_reference_doses TO authenticated;
+GRANT ALL ON TABLE public.vital_reference_doses TO service_role;
+GRANT SELECT ON TABLE public.vital_reference_doses TO claude_reader;
+
+
+--
+-- Name: TABLE vital_settings; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,UPDATE ON TABLE public.vital_settings TO authenticated;
+GRANT ALL ON TABLE public.vital_settings TO service_role;
+GRANT SELECT ON TABLE public.vital_settings TO claude_reader;
+
+
+--
+-- Name: TABLE vital_settings_history; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.vital_settings_history TO authenticated;
+GRANT ALL ON TABLE public.vital_settings_history TO service_role;
+GRANT SELECT ON TABLE public.vital_settings_history TO claude_reader;
+
+
+--
+-- Name: SEQUENCE vital_settings_history_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.vital_settings_history_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.vital_settings_history_id_seq TO service_role;
 
 
 --
