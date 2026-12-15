@@ -54,6 +54,8 @@
   .error { color:#a33f2c; }
   .missing-note { background:#fff8e6; border:1px solid #e6cf8c; border-radius:6px; padding:16px 20px; margin-top:16px; }
   .missing-note a.edit-pill { margin-top:10px; display:inline-block; }
+  .vital-warning { background:#fbece8; border:1px solid #e3b3a6; color:#7a2a1a; border-radius:6px; padding:12px 16px; margin-top:14px; font-size:14px; }
+  .vital-warning a { color:#7a2a1a; font-weight:700; }
 </style>
 </head>
 <body>
@@ -62,6 +64,8 @@
 <script src="jopen-utils.js"></script>
 <script src="db-legacy-names.js"></script>
 <script src="nav.js"></script>
+<script src="allergens.js"></script>
+<script src="recipe-vital.js"></script>
 <script src="productsheet-xlsx-writer.js"></script>
 <script src="productsheet-shared.js"></script>
 <script src="productsheet-vullen.js"></script>
@@ -164,6 +168,20 @@ function paramRow(label, val, unit, tol) {
   return `<div class="param-row"><span>${label}</span><span>${escapeHtml(String(val))}${unit ? ' ' + unit : ''}${tol ? `<span class="tol">±${escapeHtml(String(tol))}</span>` : ''}</span></div>`;
 }
 
+// Cross-contamination (VITAL) outcome on the sheet: only the outcome; the
+// calculation and the QA check are in Analytics › Quality Assurance › Allergens.
+function vitalRowHtml(vital) {
+  if (!vital || vital.error || !vital.status) return '';
+  const outcome = {
+    above: `Above the VITAL action limit: may contain ${vital.mayContain.map(allergenLabel).join(', ')}`,
+    incomplete: 'Cannot be calculated completely',
+    below: 'Below the VITAL action limit: no "may contain" needed',
+    contained: 'Allergen declared anyway',
+  }[vital.status];
+  const qa = { checked: 'checked by QA', recheck: 'QA re-check needed', open: 'not checked by QA yet', not_needed: '' }[vital.qa ? vital.qa.state : ''] || '';
+  return `<div class="full-span"><div class="param-row"><span>Cross-contamination (VITAL)</span><span>${escapeHtml(outcome)}${qa ? ` · ${escapeHtml(qa)}` : ''} <a href="analytics.html#allergens" style="color:var(--hop-dark);">calculation</a></span></div></div>`;
+}
+
 function renderSheet(live, status, p, revisies) {
   const s = live.specs;
   const blok = live.ingredientenBlok;
@@ -194,6 +212,7 @@ function renderSheet(live, status, p, revisies) {
       ${paramRow('Turbidity', live.turbidity || '—')}
       ${paramRow('Recommended drinking temperature', live.recipe.aanbevolen_schenktemperatuur, '°C')}
       <div class="full-span"><div class="param-row"><span>Allergies</span><span>${escapeHtml(live.allergenenTekst || '—')}</span></div></div>
+      ${vitalRowHtml(live.vital)}
       ${live.recipe.smaakomschrijving ? `<div class="full-span"><div class="param-row"><span>Flavor description</span><span>${escapeHtml(live.recipe.smaakomschrijving)}</span></div></div>` : ''}
       ${(live.recipe.smaak_keywords && live.recipe.smaak_keywords.length) ? `<div class="full-span"><div class="param-row"><span>Flavor keywords</span><span>${escapeHtml(live.recipe.smaak_keywords.join(', '))}</span></div></div>` : ''}
     </div>`;
@@ -239,7 +258,10 @@ function renderSheet(live, status, p, revisies) {
         </tr>`).join('')}</tbody>
     </table>` : '<div class="empty">No revision history yet.</div>';
 
-  const inSync = status.in_sync;
+  // The VITAL outcome is not in the database hash: a changed allergen text
+  // ("May contain: …") also puts the sheet out of sync.
+  const inSync = status.in_sync && !psAllergenTextChanged(p.sync_snapshot, live);
+  const vitalWarning = vitalSheetWarning(live.vital);
 
   document.getElementById('container').innerHTML = `
     <h2 class="recipe-title">${escapeHtml(live.recipe.naam)}</h2>
@@ -250,6 +272,7 @@ function renderSheet(live, status, p, revisies) {
       ${magBewerken ? `<button type="button" class="edit-pill" id="download-btn">Download</button>` : ''}
       ${magBewerken ? `<a class="edit-pill" href="productsheet-invoer.html?recipe_group_id=${recipeGroupId}">Edit &rarr;</a>` : ''}
     </div>
+    ${vitalWarning ? `<div class="vital-warning">⚠ ${escapeHtml(vitalWarning)} <a href="analytics.html#allergens">Open the QA list &rarr;</a></div>` : ''}
 
     <div class="section-title">Ingredients</div>
     <table class="ing-table">
@@ -273,6 +296,7 @@ function renderSheet(live, status, p, revisies) {
 
   const updateBtn = document.getElementById('update-btn');
   if (updateBtn) updateBtn.addEventListener('click', async () => {
+    if (vitalWarning && !confirm(`${vitalWarning}\n\nUpdate the product sheet anyway?`)) return;
     updateBtn.disabled = true;
     updateBtn.textContent = 'Updating…';
     try {

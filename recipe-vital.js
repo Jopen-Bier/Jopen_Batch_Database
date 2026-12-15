@@ -275,6 +275,42 @@ function vitalFormat(n) {
 }
 
 // ---------------------------------------------------------------------------
+// Product sheet (step 3): only the outcome. Allergens above the action limit
+// are added to the allergen text as "May contain: …"; the page warns when the
+// QA check is missing or out of date, or the calculation is incomplete.
+// ---------------------------------------------------------------------------
+
+/** Allergen keys above the action limit, sorted. */
+function vitalMayContain(summary) {
+  return (summary || []).filter((s) => s.status === 'above').map((s) => s.allergen).sort();
+}
+
+/** Allergen text of the product sheet with "May contain: …" added. */
+function vitalAllergenText(baseText, mayContainKeys) {
+  const base = baseText || '';
+  if (!mayContainKeys || !mayContainKeys.length) return base;
+  const label = (k) => k.charAt(0).toUpperCase() + k.slice(1);   // same style as psBerekenAllergenen
+  const text = `May contain: ${mayContainKeys.map(label).join(', ')}`;
+  return base ? `${base}. ${text}` : text;
+}
+
+/**
+ * Warning for the product sheet, or null. vital = { status, qa, summary } or { error }.
+ * The QA check covers an incomplete calculation too (QA accepted it).
+ */
+function vitalSheetWarning(vital) {
+  if (!vital) return null;
+  if (vital.error) return `The cross-contamination (VITAL) could not be calculated: ${vital.error}`;
+  if (!vital.status || !vital.qa) return null;
+  if (vital.qa.state === 'checked' || vital.qa.state === 'not_needed') return null;
+  const what = vital.qa.state === 'recheck'
+    ? 'A raw material, amount, supplier maximum or brew volume changed since the QA check of the cross-contamination (VITAL).'
+    : 'QA has not checked the cross-contamination (VITAL) of this recipe yet.';
+  const incomplete = vital.status === 'incomplete' ? ' The calculation is not complete, so "may contain" may be missing.' : '';
+  return `${what}${incomplete}`;
+}
+
+// ---------------------------------------------------------------------------
 // Loading (browser): recipes, their lines with the allergen data of the
 // ingredients, base beers followed to the newest version of their group.
 // recipeIds = null: the newest version of every recipe group that is not
@@ -369,5 +405,6 @@ if (typeof module !== 'undefined' && module.exports) {
     VITAL_STATUS_ORDER, VITAL_STATUS_LABELS,
     vitalAmountBasis, vitalKgPerLitre, vitalCanonical, vitalAnalyse, vitalInputs, vitalSummary,
     vitalRecipeStatus, vitalCheckState, vitalResultSnapshot, vitalFormat, vitalAmountText, vitalEvaluate,
+    vitalMayContain, vitalAllergenText, vitalSheetWarning,
   };
 }

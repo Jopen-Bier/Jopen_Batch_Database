@@ -217,10 +217,38 @@ async function psLaadReceptData(recipeGroupId) {
   const s = fromDb('recipe_specs', specs) || {};
   const calcColor = psCalculatedColor(moutRegels || [], recipe.brouwsel_hl);
   const ingredientenBlok = psBerekenIngredientenBlok(regels, recipe.brouwsel_hl);
-  const allergenenTekst = psBerekenAllergenen(regels);
+  const vital = await psLaadVital(recipe.id, recipeGroupId);
+  const allergenenTekst = vital && vital.mayContain
+    ? vitalAllergenText(psBerekenAllergenen(regels), vital.mayContain)
+    : psBerekenAllergenen(regels);
   const turbidity = psTurbidityLabel(s.troebeling_lab);
 
-  return { recipe, specs: s, calcColor, ingredientenBlok, allergenenTekst, turbidity };
+  return { recipe, specs: s, calcColor, ingredientenBlok, allergenenTekst, turbidity, vital };
+}
+
+/**
+ * Cross-contamination (VITAL, recipe-vital.js) of the recipe on the sheet:
+ * { status, summary, qa, mayContain } or { error }. Allergens above the action
+ * limit go into the allergen text as "May contain: …" (only the outcome; the
+ * calculation is in Analytics › Quality Assurance › Allergens). null when
+ * recipe-vital.js is not loaded (productsheet-generator/test-fill.js).
+ */
+async function psLaadVital(recipeId, recipeGroupId) {
+  if (typeof vitalLoad !== 'function') return null;
+  try {
+    const data = await vitalLoad(supabaseClient, [recipeId]);
+    const ev = vitalEvaluate(data.recipes[0], data);
+    let qa = null;
+    if (ev.status) {
+      const { data: checks, error } = await supabaseClient.from('recipe_vital_checks')
+        .select('id, recipe_id, recipe_group_id, inputs, reference, checked_at').eq('recipe_group_id', recipeGroupId);
+      if (error) throw error;
+      qa = vitalCheckState(checks || [], recipeGroupId, ev.inputs, ev.status);
+    }
+    return { status: ev.status, summary: ev.summary, qa, mayContain: vitalMayContain(ev.summary) };
+  } catch (e) {
+    return { error: e.message || String(e) };
+  }
 }
 
 /**
