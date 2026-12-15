@@ -89,7 +89,7 @@
     // of their own are placed here; anything else lands under "Other".
     const RL_EXTRA_GROUPS = { batch_deletion: 'Batch reports', product_sheets: 'Databases', user_management: 'Configuration', role_management: 'Configuration' };
     function moduleGroup(key) {
-      const fromNav = JOPEN_MODULE_GROEPEN.find((g) => g.items.some((i) => i.moduleKey === key));
+      const fromNav = JOPEN_MODULE_GROEPEN.find((g) => g.items.some((i) => i.moduleKey === key || (i.moduleKeys || []).includes(key)));
       return fromNav ? fromNav.naam : (RL_EXTRA_GROUPS[key] || 'Other');
     }
     let rlTab = null;

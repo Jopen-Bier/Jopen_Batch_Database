@@ -247,7 +247,9 @@ window).
   plus **Other**: any number of files ("+ Add", several at once).
   Active batches: Filling and Filled tiles show "Documents n/3" (green at
   3/3) and "· +n other".
-- Databases › Packaging (`packaging.html`, module `packaging`): tab SKUs
+- Databases › Packaged goods (`packaging.html`): first tab Products & EAN
+  (module `products`, `products-tab.js`: product, client, best-before months,
+  EAN per SKU, default product per recipe); then (module `packaging`) tab SKUs
   (name, package, litres, active, bill of materials per SKU, Copy; no EAN /
   Mdrank no.: an SKU does not say which beer is in it) and tab Materials grouped by category (name, category, unit,
   Mdrank no., reorder level, active; drag to reorder within a category).
