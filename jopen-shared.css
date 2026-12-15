@@ -188,12 +188,13 @@ a { color: var(--jopen-red); }
   margin-bottom: 24px;
 }
 
-/* --- Dashboard-tegels (index.html) --- */
+/* --- Dashboard-tegels (index.html) ---
+   Dark hop green like the tabs (docs/ui-style.md); red stays for the menu bar. */
 
 .jopen-groep { margin-bottom: 28px; }
 
 .jopen-groep-titel {
-  background: var(--jopen-red);
+  background: var(--jopen-hop-dark);
   color: #ffffff;
   font-size: 0.85em;
   font-weight: bold;
@@ -230,7 +231,7 @@ a { color: var(--jopen-red); }
 }
 
 .jopen-tegel:hover {
-  border-color: var(--jopen-red);
+  border-color: var(--jopen-hop-dark);
 }
 
 .jopen-tegel-titel {
@@ -256,8 +257,8 @@ a { color: var(--jopen-red); }
 }
 
 .jopen-tegel-status.actief {
-  background: var(--jopen-red-tint);
-  color: var(--jopen-red-dark);
+  background: var(--jopen-hop-soft);
+  color: var(--jopen-hop-dark);
 }
 
 /* --- Simpel formulier (login.html e.a.) --- */
