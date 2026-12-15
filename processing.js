@@ -280,6 +280,11 @@ function nagardoStatus(hbt) {
   return 'open';
 }
 
+/** PGA / alginate status of an HBT: 'open' or 'done' (marked done: green; no sign-off). */
+function alginateStatus(hbt) {
+  return hbt && hbt.alginate_done_at ? 'done' : 'open';
+}
+
 /**
  * true when the checked calculation no longer matches the HBT: its end value
  * or the ratio changed after the two signatures (the check has to be redone).
@@ -292,7 +297,7 @@ function nagardoCheckStale(hbt, endHl, ppm) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    hbtCalcRatio, hbtNagardo, hbtAlginate, nagardoStatus, nagardoCheckStale,
+    hbtCalcRatio, hbtNagardo, hbtAlginate, nagardoStatus, nagardoCheckStale, alginateStatus,
     processingSummary,
     O2_HBT_MAX_PPB, durationMinutes, durationText, hbtEnd, hbtFilledOn, isTransportTank, hbtFormatChoices,
     co2Spec, co2Status, o2High, turbidityHigh, puOutOfSpec, maturation, cellarLoss,

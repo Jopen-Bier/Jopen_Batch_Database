@@ -354,7 +354,7 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .pr-calc { border: 1px solid #d8d2c4; background: #fff; color: var(--br-ink); border-radius: 20px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; min-height: 36px; white-space: nowrap; }
 .pr-calc:hover { border-color: var(--br-hop-dark); }
 .pr-calc.pr-calc-checked { background: #e9a23b; border-color: #e9a23b; color: #fff; font-weight: 700; }
-.pr-calc.pr-calc-weighed { background: var(--br-hop); border-color: var(--br-hop); color: #fff; font-weight: 700; }
+.pr-calc.pr-calc-weighed, .pr-calc.pr-calc-done { background: var(--br-hop); border-color: var(--br-hop); color: #fff; font-weight: 700; }
 .pr-calc.stale { background: #fff; border-color: var(--br-alert); color: var(--br-alert-text); }
 .pr-calc-body { display: flex; flex-direction: column; gap: 8px; }
 .pr-calc-step { border: 1px solid var(--br-line-soft); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
