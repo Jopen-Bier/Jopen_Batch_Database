@@ -3,6 +3,7 @@ const assert = require('assert');
 const {
   vitalAmountBasis, vitalKgPerLitre, vitalCanonical, vitalAnalyse, vitalInputs, vitalSummary,
   vitalRecipeStatus, vitalCheckState, vitalResultSnapshot, vitalFormat, vitalAmountText,
+  vitalMayContain, vitalAllergenText, vitalSheetWarning,
 } = require('../recipe-vital.js');
 
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} != ${b}`);
@@ -132,5 +133,20 @@ assert.deepStrictEqual(snap.allergens[0].materials, ['Jopen Blond (80 %) › Fla
 assert.strictEqual(vitalFormat(38.4), '38.4');
 assert.strictEqual(vitalFormat(0.27499), '0.275');
 assert.strictEqual(vitalFormat(null), '—');
+
+// Product sheet outcome
+const crispSummary = vitalSummary(vitalAnalyse(crisp, resolve), doses, 0.33);
+assert.deepStrictEqual(vitalMayContain(crispSummary), ['soybeans']);
+assert.deepStrictEqual(vitalMayContain(vitalSummary(vitalAnalyse(blond, resolve), doses, 0.33)), []);
+assert.strictEqual(vitalAllergenText('Gluten (Barley malt)', ['soybeans']), 'Gluten (Barley malt). May contain: Soybeans');
+assert.strictEqual(vitalAllergenText('', ['soybeans', 'milk']), 'May contain: Soybeans, Milk');
+assert.strictEqual(vitalAllergenText('Gluten (Barley malt)', []), 'Gluten (Barley malt)');
+assert.strictEqual(vitalSheetWarning(null), null);
+assert.strictEqual(vitalSheetWarning({ status: null, qa: null }), null);
+assert.strictEqual(vitalSheetWarning({ status: 'above', qa: { state: 'checked' } }), null);
+assert.match(vitalSheetWarning({ status: 'below', qa: { state: 'open' } }), /not checked/);
+assert.match(vitalSheetWarning({ status: 'above', qa: { state: 'recheck' } }), /changed since/);
+assert.match(vitalSheetWarning({ status: 'incomplete', qa: { state: 'open' } }), /not complete/);
+assert.match(vitalSheetWarning({ error: 'timeout' }), /could not be calculated: timeout/);
 
 console.log('recipe-vital: ok');

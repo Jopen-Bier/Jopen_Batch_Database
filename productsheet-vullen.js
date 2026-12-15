@@ -63,6 +63,12 @@ function psBouwSnapshot(live, hash) {
   };
 }
 
+/** True when the stored allergen text differs from the live one (e.g. a new "May contain"). */
+function psAllergenTextChanged(snapshot, live) {
+  if (!snapshot || !('allergens_text' in snapshot)) return false;
+  return String(snapshot.allergens_text ?? '') !== String(live.allergenenTekst ?? '');
+}
+
 /** Genereert leesbare changelog-tekst uit het verschil tussen twee snapshots. */
 function psDiffSnapshots(oud, nieuw) {
   if (!oud) return 'Eerste generatie vanuit levende receptdata.';
@@ -177,7 +183,10 @@ async function psUpdate(recipeGroupId, gebruiker) {
   bestaande = fromDb('product_sheets', bestaande);
 
   let productSheetRow = bestaande;
-  const wasNietInSync = !bestaande || !bestaande.sync_snapshot || bestaande.sync_snapshot.hash !== hash;
+  // The VITAL outcome ("May contain: …") is not in the database hash: a changed
+  // allergen text also needs a new version.
+  const wasNietInSync = !bestaande || !bestaande.sync_snapshot || bestaande.sync_snapshot.hash !== hash
+    || psAllergenTextChanged(bestaande.sync_snapshot, live);
 
   if (!bestaande) {
     // Zou hier eigenlijk al moeten bestaan (aangemaakt via "Create Product

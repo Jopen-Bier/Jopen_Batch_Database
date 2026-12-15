@@ -103,6 +103,10 @@
   .qa-subcount:empty { display: none; }
   .qa-subcount { font-size: 11px; background: #a33f2c; color: #fff; border-radius: 9px; padding: 0 6px; margin-left: 4px; }
   .qa-sub .st-kaart { max-width: 760px; }
+  /* Allergens: the two charts side by side, the VITAL list below */
+  .qa-kaarten-rij { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; align-items: start; }
+  .qa-kaarten-rij .st-kaart { max-width: none; }
+  @media (max-width: 1000px) { .qa-kaarten-rij { grid-template-columns: 1fr; } }
   .qa-search { flex: 1; min-width: 220px; max-width: 380px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
   .qa-intake-note { font-size: 12px; color: var(--muted); margin: -8px 0 12px; }
   .qa-week { background: #fff; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 14px; overflow-x: auto; }
@@ -201,19 +205,7 @@
 
       </div>
       <div class="qa-sub" id="qa-sub-allergens" style="display:none;">
-        <div class="vital-block" id="vital-block">
-          <div class="st-toolbar">
-            <input type="search" id="vital-search" class="qa-search" placeholder="Search recipe, allergen or raw material…" aria-label="Search recipes" />
-            <span id="vital-chips"></span>
-            <span class="st-totaal" id="vital-total">—</span>
-          </div>
-          <p class="qa-intake-note">Recipes (newest version, not archived) with a raw material that may contain an allergen through cross-contamination. In beer = kg raw material per litre × supplier maximum; action limit = reference dose ÷ consumption size (Settings › VITAL calculation). Above the limit: "may contain" on the product sheet. A check stays valid for later versions until a raw material, amount, supplier maximum or brew volume changes.</p>
-          <div class="qa-week">
-            <div class="qa-week-head"><span>Cross-contamination per recipe (VITAL)</span><span class="qa-week-open" id="vital-open"></span></div>
-            <div id="vital-list"><div class="st-leeg">Loading…</div></div>
-          </div>
-          <div class="st-fout" id="vital-error" style="display:none;"></div>
-        </div>
+        <div class="qa-kaarten-rij">
         <div class="st-kaart" id="kaart-allergenen">
           <div class="st-kaart-kop">
             <div>
@@ -243,6 +235,20 @@
           </div>
           <div class="st-lijst-kop"><span data-lijst-titel="crosscontact"></span><button type="button" data-reset="crosscontact" style="display:none;">Show all</button></div>
           <div class="st-lijst" data-lijst="crosscontact"></div>
+        </div>
+        </div>
+        <div class="vital-block" id="vital-block">
+          <div class="st-toolbar">
+            <input type="search" id="vital-search" class="qa-search" placeholder="Search recipe, allergen or raw material…" aria-label="Search recipes" />
+            <span id="vital-chips"></span>
+            <span class="st-totaal" id="vital-total">—</span>
+          </div>
+          <p class="qa-intake-note">Recipes (newest version, not archived) with a raw material that may contain an allergen through cross-contamination. In beer = kg raw material per litre × supplier maximum; action limit = reference dose ÷ consumption size (Settings › VITAL calculation). Above the limit: "may contain" on the product sheet. A check stays valid for later versions until a raw material, amount, supplier maximum or brew volume changes.</p>
+          <div class="qa-week">
+            <div class="qa-week-head"><span>Cross-contamination per recipe (VITAL)</span><span class="qa-week-open" id="vital-open"></span></div>
+            <div id="vital-list"><div class="st-leeg">Loading…</div></div>
+          </div>
+          <div class="st-fout" id="vital-error" style="display:none;"></div>
         </div>
       </div>
     </section>
