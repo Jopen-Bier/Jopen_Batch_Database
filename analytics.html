@@ -126,6 +126,20 @@
   .qa-state.rejected b { color: var(--rood); }
   .qa-muted { color: var(--muted); font-size: 12px; }
   .qa-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  /* Allergens › Cross-contamination per recipe (VITAL) */
+  .vital-block { margin-bottom: 18px; }
+  .vital-block .qa-week-head { justify-content: space-between; }
+  table.vital-list { min-width: 1040px; cursor: default; }
+  table.vital-list th { cursor: default; }
+  table.vital-list td { vertical-align: top; }
+  table.vital-list tr.recipe-start td { border-top: 2px solid #d9d3c2; }
+  .vital-calc { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .vital-status { font-weight: 700; white-space: nowrap; }
+  .vital-status.above { color: var(--rood); }
+  .vital-status.incomplete { color: #b26a00; }
+  .vital-status.below { color: var(--hop-dark); }
+  .vital-status.contained { color: var(--muted); }
+  .vital-reason { color: #b26a00; font-size: 11px; }
   .st-fout { background: #fdecea; border: 1px solid #e0a39b; color: #a33f2c; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; }
 </style>
 </head>
@@ -147,7 +161,7 @@
       <nav class="jopen-seg qa-subtabs" id="qa-subtabs" role="tablist">
         <button type="button" data-sub="intake" class="actief">Intake control <span class="qa-subcount" id="qa-intake-open"></span></button>
         <button type="button" data-sub="productsheets">Product sheets</button>
-        <button type="button" data-sub="allergens">Allergens</button>
+        <button type="button" data-sub="allergens">Allergens <span class="qa-subcount" id="qa-vital-open"></span></button>
       </nav>
 
       <!-- Intake control: book-ins with their CoA and the QA review -->
@@ -187,6 +201,19 @@
 
       </div>
       <div class="qa-sub" id="qa-sub-allergens" style="display:none;">
+        <div class="vital-block" id="vital-block">
+          <div class="st-toolbar">
+            <input type="search" id="vital-search" class="qa-search" placeholder="Search recipe, allergen or raw material…" aria-label="Search recipes" />
+            <span id="vital-chips"></span>
+            <span class="st-totaal" id="vital-total">—</span>
+          </div>
+          <p class="qa-intake-note">Recipes (newest version, not archived) with a raw material that may contain an allergen through cross-contamination. In beer = kg raw material per litre × supplier maximum; action limit = reference dose ÷ consumption size (Settings › VITAL calculation). Above the limit: "may contain" on the product sheet. A check stays valid for later versions until a raw material, amount, supplier maximum or brew volume changes.</p>
+          <div class="qa-week">
+            <div class="qa-week-head"><span>Cross-contamination per recipe (VITAL)</span><span class="qa-week-open" id="vital-open"></span></div>
+            <div id="vital-list"><div class="st-leeg">Loading…</div></div>
+          </div>
+          <div class="st-fout" id="vital-error" style="display:none;"></div>
+        </div>
         <div class="st-kaart" id="kaart-allergenen">
           <div class="st-kaart-kop">
             <div>
@@ -229,6 +256,7 @@
 <script src="nav.js"></script>
 <script src="product-sheets.js"></script>
 <script src="allergens.js"></script>
+<script src="recipe-vital.js"></script>
 <script src="lot-coa.js"></script>
 <script src="qa-intake.js"></script>
 <script>
@@ -778,6 +806,166 @@ async function initQaIntake(user) {
 }
 
 // ---------------------------------------------------------------------------
+// Allergens › Cross-contamination per recipe (VITAL), recipe-vital.js.
+// One block per recipe (newest version per group, not archived) with a raw
+// material that may contain an allergen; QA check per version in
+// recipe_vital_checks (right qa_signoff; the same inputs on a later version
+// stay checked).
+// ---------------------------------------------------------------------------
+const vital = { rows: [], checks: [], data: null, q: '', filter: '', canSignOff: false, loaded: false };
+const VITAL_FILTERS = [
+  ['', 'All'], ['todo', 'To check'], ['above', 'Above limit'], ['incomplete', 'Cannot calculate'], ['checked', 'Checked'],
+];
+const VITAL_QA_TODO = ['open', 'recheck'];
+
+async function loadVital() {
+  const data = await vitalLoad(supabaseClient, null);
+  const checks = await fetchAllRows(supabaseClient.from('recipe_vital_checks')
+    .select('id, recipe_id, recipe_group_id, inputs, result, reference, note, checked_at, checker:users!recipe_vital_checks_checked_by_fkey(name)')
+    .order('id'));
+  if (checks.error) throw checks.error;
+  vital.data = data;
+  vital.checks = checks.data;
+  vital.rows = data.recipes.map((r) => vitalEvaluate(r, data)).filter((e) => e.status)
+    .map((e) => ({ ...e, qa: vitalCheckState(vital.checks, e.recipe.groupId, e.inputs, e.status) }))
+    .sort((a, b) => VITAL_STATUS_ORDER.indexOf(a.status) - VITAL_STATUS_ORDER.indexOf(b.status) || a.recipe.name.localeCompare(b.recipe.name));
+  vital.loaded = true;
+}
+
+function vitalMatches(row) {
+  const f = vital.filter;
+  if (f === 'todo' && !VITAL_QA_TODO.includes(row.qa.state)) return false;
+  if (f === 'checked' && row.qa.state !== 'checked') return false;
+  if ((f === 'above' || f === 'incomplete') && row.status !== f) return false;
+  const q = vital.q.trim().toLowerCase();
+  if (!q) return true;
+  const text = [row.recipe.name, ...row.summary.flatMap((s) => [allergenLabel(s.allergen), ...s.contributions.map((c) => [...c.via, c.ingredientName].join(' '))])].join(' ').toLowerCase();
+  return text.includes(q);
+}
+
+function vitalVersionOf(recipeId) {
+  const r = vital.data && vital.data.recipeById.get(recipeId);
+  return r ? `v${r.version_major ?? 1}.${r.version_minor ?? 0}` : 'an older version';
+}
+
+function vitalMaterialHtml(c) {
+  const name = [...c.via, c.ingredientName].map(escapeHtml).join(' › ');
+  const max = c.max === null ? 'no max' : `max ${vitalFormat(c.max)} ${escapeHtml(c.maxUnit)}`;
+  const calc = c.problem
+    ? `<div class="vital-reason">${escapeHtml(c.problem)}</div>`
+    : `<div class="vital-calc">${escapeHtml(String(c.quantity))} ${escapeHtml(c.unit || '')} → ${vitalFormat(c.kgPerL * 1000)} g/l × ${vitalFormat(c.max)}${c.factor !== 1 ? ` × ${vitalFormat(c.factor * 100)} %` : ''} = ${vitalFormat(c.mgPerKg)} mg/kg${c.densityAssumed ? ' (density 1 assumed)' : ''}</div>`;
+  return `<div><b>${name}</b> <span class="qa-muted">· ${max}</span>${calc}</div>`;
+}
+
+function vitalQaHtml(row) {
+  const { state, check } = row.qa;
+  const who = check ? `${escapeHtml((check.checker && check.checker.name) || '—')} · ${dmyTime(check.checked_at)}` : '';
+  const signOff = vital.canSignOff ? `<button type="button" class="qa-btn ok" data-vital-sign="${row.recipe.id}">Mark as checked</button>` : '';
+  if (state === 'checked') {
+    const older = check.recipe_id !== row.recipe.id ? `<div class="qa-muted">on ${escapeHtml(vitalVersionOf(check.recipe_id))}, same inputs</div>` : '';
+    const undo = vital.canSignOff ? ` <button type="button" class="qa-btn" data-vital-undo="${check.id}" title="Remove this check">Undo</button>` : '';
+    return `<div class="qa-state approved"><b>✓ Checked</b> · ${who}${undo}<div class="qa-muted">Ref: ${escapeHtml(check.reference)}</div>${older}</div>`;
+  }
+  if (state === 'not_needed') return '<span class="qa-muted">Not needed: the recipe contains the allergen anyway</span>';
+  if (state === 'recheck') {
+    return `<div class="qa-state rejected"><b>Re-check</b><div class="qa-muted">Inputs changed since the check on ${escapeHtml(vitalVersionOf(check.recipe_id))} (${who})</div></div><div class="qa-actions">${signOff}</div>`;
+  }
+  return `<div class="qa-actions"><span class="qa-muted">Not checked</span>${signOff}</div>`;
+}
+
+function renderVital() {
+  const listEl = document.getElementById('vital-list');
+  if (!vital.loaded) return;
+  const todo = vital.rows.filter((r) => VITAL_QA_TODO.includes(r.qa.state)).length;
+  document.getElementById('qa-vital-open').textContent = todo ? String(todo) : '';
+  document.getElementById('vital-open').textContent = `${vital.rows.length} recipe${vital.rows.length === 1 ? '' : 's'}${todo ? ` · ${todo} to check` : ' · all checked'}`;
+  const count = (key) => vital.rows.filter((r) => (key === '' ? true : key === 'todo' ? VITAL_QA_TODO.includes(r.qa.state)
+    : key === 'checked' ? r.qa.state === 'checked' : r.status === key)).length;
+  document.getElementById('vital-chips').innerHTML = VITAL_FILTERS
+    .map(([key, label]) => `<button type="button" class="st-chip${vital.filter === key ? ' actief' : ''}" data-vital-filter="${key}">${escapeHtml(label)} · ${count(key)}</button>`).join(' ');
+  const shown = vital.rows.filter(vitalMatches);
+  document.getElementById('vital-total').textContent = `${shown.length} of ${vital.rows.length} recipes`;
+  if (!shown.length) {
+    listEl.innerHTML = `<div class="st-leeg">${vital.rows.length ? 'No recipes match the search or filter.' : 'No recipe uses a raw material with a possible cross-contamination.'}</div>`;
+    return;
+  }
+  const head = `<tr><th>Recipe</th><th>Allergen</th><th>Raw material and calculation</th><th style="text-align:right;">In beer</th>
+    <th style="text-align:right;">Action limit</th><th>Result</th><th>QA check</th></tr>`;
+  const body = shown.map((row) => row.summary.map((s, i) => {
+    const span = row.summary.length;
+    const recipeCell = i === 0 ? `<td rowspan="${span}"><b>${escapeHtml(row.recipe.name)}</b><div class="qa-muted">v${escapeHtml(row.recipe.version)}${row.recipe.status === 'draft' ? ' · draft' : ''}</div>
+      ${row.analysis.problems.length ? `<div class="vital-reason">${row.analysis.problems.map(escapeHtml).join('<br>')}</div>` : ''}</td>` : '';
+    const qaCell = i === 0 ? `<td rowspan="${span}">${vitalQaHtml(row)}</td>` : '';
+    const limit = s.limit === null ? '<span class="vital-reason">not set</span>' : `${vitalFormat(s.limit)} mg/kg`;
+    const reasons = s.status === 'incomplete' || s.status === 'above'
+      ? s.reasons.filter((t) => !s.contributions.some((c) => c.problem && t.endsWith(c.problem))).map((t) => `<div class="vital-reason">${escapeHtml(t)}</div>`).join('') : '';
+    return `<tr class="${i === 0 ? 'recipe-start' : ''}">${recipeCell}
+      <td>${escapeHtml(allergenLabel(s.allergen))}</td>
+      <td>${s.contributions.map(vitalMaterialHtml).join('')}</td>
+      <td class="n">${s.status === 'contained' ? '—' : vitalAmountText(s)}</td>
+      <td class="n">${s.status === 'contained' ? '—' : limit}</td>
+      <td><span class="vital-status ${s.status}">${escapeHtml(VITAL_STATUS_LABELS[s.status])}</span>${s.ratio !== null && s.status !== 'contained' ? `<div class="qa-muted">${Math.round(s.ratio * 100)} % of the limit</div>` : ''}${reasons}</td>
+      ${qaCell}</tr>`;
+  }).join('')).join('');
+  listEl.innerHTML = `<table class="qa-intake vital-list"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+
+function vitalError(text) {
+  const el = document.getElementById('vital-error');
+  el.textContent = text || '';
+  el.style.display = text ? '' : 'none';
+}
+
+async function vitalSignOff(recipeId) {
+  const row = vital.rows.find((r) => r.recipe.id === recipeId);
+  if (!row) return;
+  const reference = prompt(`Check of ${row.recipe.name} v${row.recipe.version}: reference (e.g. the QR1146 revision or the supplier specification)`);
+  if (reference === null) return;
+  if (!reference.trim()) return alert('Give a reference for the check.');
+  vitalError('');
+  const { error } = await supabaseClient.from('recipe_vital_checks').insert({
+    recipe_id: row.recipe.id,
+    recipe_group_id: row.recipe.groupId,
+    inputs: row.inputs,
+    result: vitalResultSnapshot(row.summary, vital.data.consumptionKg),
+    reference: reference.trim(),
+  });
+  if (error) return vitalError('Could not save the check: ' + error.message);
+  await refreshVital();
+}
+
+async function vitalUndo(checkId) {
+  if (!confirm('Remove this QA check?')) return;
+  vitalError('');
+  const { error } = await supabaseClient.from('recipe_vital_checks').delete().eq('id', checkId);
+  if (error) return vitalError('Could not remove the check: ' + error.message);
+  await refreshVital();
+}
+
+async function refreshVital() {
+  try {
+    await loadVital();
+  } catch (err) {
+    vitalError('Could not load the VITAL list: ' + (err.message || err));
+  }
+  renderVital();
+}
+
+async function initVital() {
+  vital.canSignOff = await magBewerkenModule('qa_signoff');
+  document.getElementById('vital-search').addEventListener('input', (e) => { vital.q = e.target.value; renderVital(); });
+  document.getElementById('vital-block').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-vital-filter]');
+    if (chip) { vital.filter = chip.dataset.vitalFilter; return renderVital(); }
+    const sign = e.target.closest('[data-vital-sign]');
+    if (sign) return vitalSignOff(Number(sign.dataset.vitalSign));
+    const undo = e.target.closest('[data-vital-undo]');
+    if (undo) return vitalUndo(Number(undo.dataset.vitalUndo));
+  });
+  await refreshVital();
+}
+
+// ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
 function renderTabs() {
@@ -824,6 +1012,7 @@ async function initAnalytics() {
   document.getElementById('st-inhoud').style.display = 'block';
   renderAlles();
   await initQaIntake(gebruiker);
+  await initVital();
 }
 
 document.addEventListener('DOMContentLoaded', initAnalytics);

@@ -303,6 +303,7 @@
   .ps-dot.groen { background:#4c6b4f; }
   .ps-dot.rood { background:#a33f2c; }
   .ps-dot.grijs { background:#c9c3b4; }
+  .ps-dot.oranje { background:#d08a1c; }
   .productsheet-badge { display:inline-flex; align-items:center; gap:8px; border:2px solid var(--line); border-radius:6px; padding:6px 14px; margin:4px 0 4px 10px; text-decoration:none; color:var(--ink); font-family:var(--mono); font-weight:700; font-size:13px; float:right; }
   .productsheet-badge:hover { background:#f4f2ea; }
 </style>
@@ -368,6 +369,8 @@
 <script src="db-legacy-names.js"></script>
 <script src="recipe-values.js"></script>
 <script src="nav.js"></script>
+<script src="allergens.js"></script>
+<script src="recipe-vital.js"></script>
 <script src="brew-calculations.js"></script>
 <script src="fermentation-log.js?v=20261030"></script>
 <script>
@@ -854,6 +857,34 @@ function kleurStopHexVoorSrm(srm) {
 function kleurStopLabelVoorSrm(srm) {
   const stop = KLEUR_STOPS.find(s => s.srm === Number(srm));
   return stop ? stop.label : 'Unrated';
+}
+
+// Cross-contamination (VITAL) flag of a recipe, from recipe-vital.js. Shown
+// only when a raw material may contain an allergen; links to the QA list
+// (Analytics › Quality Assurance › Allergens).
+async function fillVitalBadge(recipeId, groupId) {
+  const el = () => {
+    const b = document.getElementById('vital-badge');
+    return b && b.dataset.recipe === String(recipeId) ? b : null;
+  };
+  try {
+    const data = await vitalLoad(supabaseClient, [recipeId]);
+    const e = data.recipes[0] ? vitalEvaluate(data.recipes[0], data) : null;
+    if (!e || !e.status || !el()) return;
+    const { data: checks, error } = await supabaseClient.from('recipe_vital_checks')
+      .select('id, recipe_id, recipe_group_id, inputs, checked_at').eq('recipe_group_id', groupId);
+    const qa = vitalCheckState(error ? [] : checks, groupId, e.inputs, e.status).state;
+    const qaText = { checked: 'QA checked', recheck: 'QA re-check needed', open: 'QA check open', not_needed: '' }[qa];
+    const dot = e.status === 'above' ? 'rood' : e.status === 'incomplete' ? 'oranje' : 'groen';
+    const title = e.summary.map((s) => `${allergenLabel(s.allergen)}: ${VITAL_STATUS_LABELS[s.status]}${s.status === 'contained' ? '' : ` (${vitalAmountText(s)}; limit ${s.limit === null ? 'not set' : vitalFormat(s.limit) + ' mg/kg'})`}`).join('\n');
+    const label = e.status === 'above' ? 'May contain: ' + e.summary.filter((s) => s.status === 'above').map((s) => allergenLabel(s.allergen)).join(', ')
+      : e.status === 'incomplete' ? 'Cross-contamination: cannot calculate'
+      : e.status === 'below' ? 'Cross-contamination below VITAL limit' : 'Cross-contamination: allergen declared';
+    const b = el();
+    if (b) b.outerHTML = `<a class="productsheet-badge" id="vital-badge" href="analytics.html#allergens" title="${escapeHtml(title)}"><span class="ps-dot ${dot}"></span>${escapeHtml(label)}${qaText ? ` · ${escapeHtml(qaText)}` : ''}</a>`;
+  } catch (err) {
+    console.warn('VITAL flag:', err);
+  }
 }
 
 async function openDetail(id) {
@@ -1373,6 +1404,7 @@ async function openDetail(id) {
     ${paramColumnsHtml(generalRows) || '<div class="empty">None entered.</div>'}
     ${badgeRowsHtml(generalBadgeRows)}
     ${productSheetBadgeHtml(r.recipe_group_id, productSheetStatus)}
+    <span id="vital-badge" data-recipe="${r.id}"></span>
     <div style="clear:both;"></div>
     ${r.kleur ? `
       <div class="param-columns">
@@ -1473,6 +1505,8 @@ async function openDetail(id) {
 
     ${vorigeVersiesHtml}
   `;
+
+  fillVitalBadge(r.id, r.recipe_group_id);
 
   const deleteBtn = document.getElementById('delete-recipe-btn');
   if (deleteBtn) {
