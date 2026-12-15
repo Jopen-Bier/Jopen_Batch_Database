@@ -485,7 +485,7 @@
       <label class="ing-allergenen-geen"><input type="checkbox" id="ing-cc-geen-cb" /> No cross-contamination possible</label>
     </div>
     <div class="ing-allergenen-uitleg">Tick these to confirm the check. A column with nothing ticked stays "Not assessed".</div>
-    <div class="ing-allergenen-uitleg">Max: the limit from the specification, in the unit it uses. <b>mg/kg</b> = mg of the allergen itself per kg (mustard &lt; 50 mg/kg). <b>mg protein/kg</b> = mg of allergen protein per kg; gluten in ppm is protein. Leave Max empty when the supplier gives no number.</div>
+    <div class="ing-allergenen-uitleg">Max: the limit from the specification, with the unit it states (ppm or mg/kg, the same number). Leave Max empty when the supplier gives no number.</div>
     <table class="ing-allergenen-tabel">
       <thead><tr><th>Allergen</th><th class="c">Contains</th><th class="c">Cross-contamination possible</th></tr></thead>
       <tbody id="ing-allergenen-grid"></tbody>
@@ -702,8 +702,8 @@ function openAllergenenPicker(currentKeys, currentCross, onSave) {
   const grid = document.getElementById('ing-allergenen-grid');
   const errorEl = document.getElementById('ing-allergenen-fout');
   errorEl.textContent = '';
-  const basisOptions = (sel) => CROSS_CONTACT_BASES
-    .map(([k, label]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('');
+  const unitOptions = (sel) => CROSS_CONTACT_UNITS
+    .map((u) => `<option value="${u}" ${u === sel ? 'selected' : ''}>${escapeHtml(u)}</option>`).join('');
   grid.innerHTML = EU_ALLERGENEN.map(([key, label]) => {
     const e = cross.get(key);
     return `
@@ -715,7 +715,7 @@ function openAllergenenPicker(currentKeys, currentCross, onSave) {
     <tr class="ing-cc-details" data-details="${key}" style="${e ? '' : 'display:none;'}">
       <td colspan="3"><div class="ing-cc-velden">
         <label>Max <input type="text" inputmode="decimal" class="alg-max" value="${e && e.max_mg_per_kg != null ? e.max_mg_per_kg : ''}" placeholder="none given" /></label>
-        <select class="alg-basis" aria-label="Unit">${basisOptions(e ? e.basis : defaultCrossContactBasis(key))}</select>
+        <select class="alg-unit" aria-label="Unit">${unitOptions(e && e.unit ? e.unit : defaultCrossContactUnit(key))}</select>
         <input type="text" class="alg-note" placeholder="Note / source, e.g. product specification rev. 03" value="${escapeHtml(e && e.note ? e.note : '')}" />
       </div></td>
     </tr>`;
@@ -774,7 +774,7 @@ function openAllergenenPicker(currentKeys, currentCross, onSave) {
       return {
         allergen: tr.dataset.key,
         max_mg_per_kg: max === '' ? null : Number(max),
-        basis: d.querySelector('.alg-basis').value,
+        unit: d.querySelector('.alg-unit').value,
         note: note || null,
       };
     });
