@@ -70,6 +70,9 @@
     .settings-sectie p.uitleg { color: #555; font-size: 0.9em; margin-top: -8px; }
 
     table.cat-tabel { width: 100%; border-collapse: collapse; margin: 16px 0; }
+    .vital-tabel input[type=text] { width: 100%; box-sizing: border-box; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.92em; }
+    .vital-tabel input[type=text].vital-num { width: 80px; text-align: right; }
+    #vital-consumption { max-width: 120px; }
     table.cat-tabel th, table.cat-tabel td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #eee; font-size: 0.9em; }
     table.cat-tabel td.cat-check { text-align: center; }
     table.cat-tabel input[type="checkbox"] { transform: scale(1.2); cursor: pointer; }
@@ -95,7 +98,7 @@
 
   <main class="jopen-pagina settings-main">
     <h1>Settings</h1>
-    <p class="jopen-subtitel">Background configuration used by the rest of the app. Admins only.</p>
+    <p class="jopen-subtitel">Background configuration used by the rest of the app. Which sections you see and can change depends on your role (Role management).</p>
 
     <div id="geen-toegang" class="geen-toegang" style="display:none;">
       This screen is only visible to admins.
@@ -150,6 +153,14 @@
             </tbody>
           </table>
           <p id="eenheid-melding" class="jopen-form-melding"></p>
+        </div>
+
+        <!-- Section: VITAL calculation (Quality Assurance, module settings_qa) -->
+        <div class="settings-sectie" id="sectie-vital" data-titel="VITAL calculation">
+          <h2>VITAL calculation</h2>
+          <p class="uitleg">Values for the VITAL calculation of possible cross-contamination (allergen, may contain, reference dose). Action limit (mg/kg beer) = reference dose (mg allergen protein, ED05) ÷ consumption size (kg beer per occasion). Sulphites are not VITAL: they have a fixed legal limit (10 mg/kg as SO₂). Every change is logged (who and when).</p>
+          <div id="vital-content"><p class="jopen-subtitel">Loading…</p></div>
+          <p id="vital-message" class="jopen-form-melding"></p>
         </div>
 
         <!-- Sectie: Water -->
@@ -259,21 +270,30 @@
   <script src="db-legacy-names.js"></script>
   <script src="nav.js"></script>
   <script src="water-salts.js"></script>
+  <script src="allergens.js"></script>
   <script>
     // Adding a section: add an entry here (id must match the element id in
     // the HTML, without the 'sectie-' prefix), give it a group from
     // SETTINGS_GROUPS and its own laadFn that fills the section content.
     // The sidebar shows the groups in SETTINGS_GROUPS order, and the sections
     // within a group in the order below.
-    const SETTINGS_GROUPS = ['Ingredients', 'Recipes', 'Cellar & fermentation', 'General'];
+    const SETTINGS_GROUPS = ['Ingredients', 'Recipes', 'Cellar & fermentation', 'Quality Assurance', 'General'];
 
-    const SETTINGS_SECTIES = [
+    // Each group is shown to roles that may view its permission module (role
+    // matrix in Role management); a group not listed here uses 'settings'.
+    // A new group with its own access: add it here and add the module to
+    // permission_modules (+ role_permissions rows) in a migration.
+    const SETTINGS_GROUP_MODULES = { 'Quality Assurance': 'settings_qa' };
+    const groupModule = (group) => SETTINGS_GROUP_MODULES[group] || 'settings';
+
+    let SETTINGS_SECTIES = [
       { id: 'categorieen', group: 'Ingredients', titel: 'Ingredient categories', laadFn: laadCategorieenSectie },
       { id: 'declaraties', group: 'Ingredients', titel: 'Ingredient declarations', laadFn: laadDeclaratiesSectie },
       { id: 'documenttypen', group: 'Ingredients', titel: 'Document types', laadFn: laadDocumenttypenSectie },
       { id: 'water', group: 'Recipes', titel: 'Water', laadFn: laadWaterSectie },
       { id: 'cellar-plan', group: 'Cellar & fermentation', titel: 'Cellar plan', laadFn: loadCellarPlanSection },
       { id: 'action-tags', group: 'Cellar & fermentation', titel: 'Cellar action tags', laadFn: loadActionTagsSection },
+      { id: 'vital', group: 'Quality Assurance', titel: 'VITAL calculation', laadFn: loadVitalSection },
       { id: 'eenheden', group: 'General', titel: 'Units', laadFn: laadEenhedenSectie },
       // Breweries and Suppliers: only a link to suppliers.html now (nothing to load).
       { id: 'breweries', group: 'General', titel: 'Breweries', laadFn: () => {} },
@@ -298,7 +318,8 @@
 
     function bouwSidebar() {
       const sidebar = document.getElementById('settings-sidebar');
-      sidebar.innerHTML = SETTINGS_GROUPS.map(group =>
+      const groups = SETTINGS_GROUPS.filter(group => sectionsInGroup(group).length);
+      sidebar.innerHTML = groups.map(group =>
         `<div class="settings-group-heading" data-group="${escapeHtml(group)}">${escapeHtml(group)}</div>` +
         sectionsInGroup(group).map(s =>
           `<button type="button" data-id="${s.id}" data-group="${escapeHtml(group)}">${escapeHtml(s.titel)}</button>`
@@ -309,7 +330,7 @@
       });
 
       const select = document.getElementById('settings-select');
-      select.innerHTML = SETTINGS_GROUPS.map(group =>
+      select.innerHTML = groups.map(group =>
         `<optgroup label="${escapeHtml(group)}">` +
         sectionsInGroup(group).map(s => `<option value="${s.id}">${escapeHtml(s.titel)}</option>`).join('') +
         '</optgroup>'
@@ -340,8 +361,11 @@
 
     async function initSettingsPagina() {
       const gebruiker = await getCurrentUser();
-      const magKijken = gebruiker && await magBekijkenModule('settings');
-      if (!magKijken) {
+      // Only the groups whose module the role may view (admin: all).
+      const viewable = {};
+      for (const group of SETTINGS_GROUPS) viewable[group] = !!gebruiker && await magBekijkenModule(groupModule(group));
+      SETTINGS_SECTIES = SETTINGS_SECTIES.filter(s => viewable[s.group]);
+      if (!SETTINGS_SECTIES.length) {
         document.getElementById('geen-toegang').style.display = 'block';
         return;
       }
@@ -1234,6 +1258,113 @@
       melding.textContent = 'Declaration added.'; melding.className = 'jopen-form-melding ok';
       laadDeclaratiesSectie();
     });
+
+    // ----------------------------------------------------------------
+    // Section: VITAL calculation (vital_settings, vital_reference_doses;
+    // edit right: module settings_qa). Calculation: vitalActionLimit() in allergens.js.
+    // ----------------------------------------------------------------
+    const vitalNumber = (text) => {
+      const t = String(text ?? '').trim().replace(',', '.');
+      if (t === '') return null;
+      const n = Number(t);
+      return Number.isFinite(n) && n > 0 ? n : NaN;
+    };
+    const vitalShow = (n, digits = 2) => (n == null ? '' : String(Math.round(n * 10 ** digits) / 10 ** digits).replace('.', ','));
+
+    async function loadVitalSection() {
+      const container = document.getElementById('vital-content');
+      const [{ data: settings, error: e1 }, { data: doses, error: e2 }, canEdit, { data: hist }] = await Promise.all([
+        supabaseClient.from('vital_settings').select('consumption_size_kg').eq('id', 1).maybeSingle(),
+        supabaseClient.from('vital_reference_doses').select('allergen, reference_dose_mg, fixed_limit_mg_per_kg, source, note'),
+        magBewerkenModule('settings_qa'),
+        supabaseClient.from('vital_settings_history')
+          .select('changed_at, table_name, allergen, old_values, new_values, changed_by_user:users!vital_settings_history_changed_by_fkey(name)')
+          .order('changed_at', { ascending: false }).limit(15),
+      ]);
+      if (e1 || e2 || !settings) {
+        const err = e1 || e2;
+        container.innerHTML = `<p class="jopen-form-melding fout">Could not load the VITAL settings${err ? ': ' + escapeHtml(err.message) : '.'}</p>`;
+        return;
+      }
+      const dis = canEdit ? '' : 'disabled';
+      const byAllergen = Object.fromEntries((doses || []).map(d => [d.allergen, d]));
+      const kg = Number(settings.consumption_size_kg);
+      const rows = ALLERGEN_LIST.map(([key, label]) => {
+        const d = byAllergen[key] || {};
+        const fixed = key === 'sulphites';
+        const limit = vitalActionLimit(d, kg);
+        return `<tr data-allergen="${key}">
+          <td>${escapeHtml(label)}</td>
+          <td>${fixed
+            ? `<span title="Fixed legal limit">fixed</span> <input type="text" inputmode="decimal" class="vital-num" data-field="fixed_limit_mg_per_kg" value="${vitalShow(d.fixed_limit_mg_per_kg, 4)}" ${dis} /> mg/kg`
+            : `<input type="text" inputmode="decimal" class="vital-num" data-field="reference_dose_mg" value="${vitalShow(d.reference_dose_mg, 4)}" ${dis} /> mg`}</td>
+          <td class="vital-limit" style="text-align:right;">${limit == null ? '<span style="color:#a33f2c;">not set</span>' : vitalShow(limit, 1) + ' mg/kg'}</td>
+          <td><input type="text" data-field="source" value="${escapeHtml(d.source || '')}" placeholder="e.g. VITAL 4.0" ${dis} /></td>
+          <td><input type="text" data-field="note" value="${escapeHtml(d.note || '')}" ${dis} /></td>
+        </tr>`;
+      }).join('');
+      const label = (h) => h.table_name === 'vital_settings' ? 'Consumption size' : allergenLabel(h.allergen);
+      const val = (v, h) => {
+        if (!v) return '—';
+        if (h.table_name === 'vital_settings') return `${vitalShow(v.consumption_size_kg, 3)} kg`;
+        const dose = v.fixed_limit_mg_per_kg != null ? `fixed ${vitalShow(Number(v.fixed_limit_mg_per_kg), 4)} mg/kg`
+          : (v.reference_dose_mg != null ? `${vitalShow(Number(v.reference_dose_mg), 4)} mg` : 'not set');
+        return dose + (v.source ? ` · ${escapeHtml(v.source)}` : '');
+      };
+      const histRows = (hist || []).map(h => `<tr><td>${new Date(h.changed_at).toLocaleString('en-GB')}</td>
+        <td>${escapeHtml(h.changed_by_user?.name || '—')}</td><td>${escapeHtml(label(h))}</td>
+        <td>${val(h.old_values, h)}</td><td>${val(h.new_values, h)}</td></tr>`).join('');
+      container.innerHTML = `
+        <div class="water-raster">
+          <label>Consumption size (kg beer per occasion)
+            <input type="text" inputmode="decimal" id="vital-consumption" value="${vitalShow(kg, 3)}" ${dis} /></label>
+        </div>
+        <p style="font-size:0.82em; color:#6b6b6b; margin:4px 0 0;">One value for all allergens: the most beer one person drinks in one go (0,33 = a 33 cl bottle; beer ≈ 1 kg per litre).</p>
+        <table class="cat-tabel vital-tabel">
+          <thead><tr><th>Allergen</th><th>Reference dose (mg protein)</th><th style="text-align:right;">Action limit</th><th>Source</th><th>Note</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        ${canEdit ? '<button type="button" class="water-opslaan-btn" id="vital-save-btn">Save VITAL settings</button>' : ''}
+        <h3 class="water-sub">History</h3>
+        <table class="cat-tabel water-hist"><thead><tr><th>When</th><th>By</th><th>What</th><th>Was</th><th>Now</th></tr></thead>
+          <tbody>${histRows || '<tr><td colspan="5">—</td></tr>'}</tbody></table>`;
+      const btn = document.getElementById('vital-save-btn');
+      if (btn) btn.addEventListener('click', () => saveVitalSettings(settings, byAllergen));
+    }
+
+    async function saveVitalSettings(settings, byAllergen) {
+      const message = document.getElementById('vital-message');
+      const fail = (text) => { message.textContent = text; message.className = 'jopen-form-melding fout'; };
+      const kg = vitalNumber(document.getElementById('vital-consumption').value);
+      if (kg == null || Number.isNaN(kg)) return fail('Consumption size must be a number above 0.');
+      const updates = [];
+      for (const tr of document.querySelectorAll('#vital-content tr[data-allergen]')) {
+        const allergen = tr.dataset.allergen;
+        const old = byAllergen[allergen] || {};
+        const row = {};
+        for (const el of tr.querySelectorAll('[data-field]')) {
+          const f = el.dataset.field;
+          if (f === 'source' || f === 'note') { row[f] = el.value.trim() || null; continue; }
+          const n = vitalNumber(el.value);
+          if (Number.isNaN(n)) return fail(`${allergenLabel(allergen)}: the value must be a number above 0, or empty.`);
+          row[f] = n;
+        }
+        const changed = Object.keys(row).some(f => (row[f] ?? null) !== (old[f] == null ? null : (f === 'source' || f === 'note' ? old[f] : Number(old[f]))));
+        if (changed) updates.push({ allergen, row });
+      }
+      const kgChanged = kg !== Number(settings.consumption_size_kg);
+      if (!kgChanged && !updates.length) { message.textContent = 'Nothing changed.'; message.className = 'jopen-form-melding'; return; }
+      if (kgChanged) {
+        const { error } = await supabaseClient.from('vital_settings').update({ consumption_size_kg: kg }).eq('id', 1);
+        if (error) return fail('Save failed: ' + error.message);
+      }
+      for (const u of updates) {
+        const { error } = await supabaseClient.from('vital_reference_doses').update(u.row).eq('allergen', u.allergen);
+        if (error) return fail(`Save failed at ${allergenLabel(u.allergen)}: ${error.message}`);
+      }
+      message.textContent = 'Saved.'; message.className = 'jopen-form-melding ok';
+      loadVitalSection();
+    }
 
     // ----------------------------------------------------------------
     // Section: Water (water_settings, one row id = 1)

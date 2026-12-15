@@ -104,9 +104,22 @@ function crossContactError(entries, containsKeys) {
   return null;
 }
 
+/**
+ * VITAL action limit in mg per kg beer for one allergen (settings:
+ * vital_reference_doses + vital_settings.consumption_size_kg).
+ * Reference dose (mg protein) / consumption size (kg); a fixed limit
+ * (sulphites, legal 10 mg/kg) is used as it is. null when not set.
+ */
+function vitalActionLimit(dose, consumptionKg) {
+  if (!dose) return null;
+  if (dose.fixed_limit_mg_per_kg != null) return Number(dose.fixed_limit_mg_per_kg);
+  if (dose.reference_dose_mg == null || !(Number(consumptionKg) > 0)) return null;
+  return Number(dose.reference_dose_mg) / Number(consumptionKg);
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     ALLERGEN_LIST, ALLERGEN_LABELS, CROSS_CONTACT_UNITS,
-    allergenLabel, defaultCrossContactUnit, crossContactStatus, crossContactText, crossContactError,
+    allergenLabel, defaultCrossContactUnit, crossContactStatus, crossContactText, crossContactError, vitalActionLimit,
   };
 }

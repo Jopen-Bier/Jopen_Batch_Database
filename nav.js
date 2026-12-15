@@ -64,7 +64,8 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Recipe analytics', href: 'recipe-analytics.html', moduleKey: 'analytics' },
   ]},
   { naam: 'Configuration', items: [
-      { naam: 'Settings', href: 'settings.html', moduleKey: 'settings' },
+      // Settings: each group has its own module (settings.html SETTINGS_GROUP_MODULES)
+      { naam: 'Settings', href: 'settings.html', moduleKey: 'settings', moduleKeys: ['settings', 'settings_qa'] },
   ]},
 ];
 

@@ -1,6 +1,6 @@
 // node tests/allergens.test.js
 const assert = require('assert');
-const { ALLERGEN_LIST, defaultCrossContactUnit, crossContactStatus, crossContactText, crossContactError } = require('../allergens.js');
+const { ALLERGEN_LIST, defaultCrossContactUnit, crossContactStatus, crossContactText, crossContactError, vitalActionLimit } = require('../allergens.js');
 
 assert.strictEqual(ALLERGEN_LIST.length, 14);
 assert.strictEqual(defaultCrossContactUnit('gluten'), 'ppm');
@@ -41,5 +41,13 @@ assert.match(crossContactError([
   { allergen: 'mustard', max_mg_per_kg: 50, unit: 'mg/kg' },
   { allergen: 'mustard', max_mg_per_kg: 10, unit: 'mg/kg' },
 ], []), /twice/);
+
+// VITAL action limit: QR1146 soy, 10 mg / 0.33 kg = 30.3 mg/kg
+assert.strictEqual(Math.round(vitalActionLimit({ reference_dose_mg: 10 }, 0.33) * 10) / 10, 30.3);
+assert.strictEqual(vitalActionLimit({ reference_dose_mg: 2 }, 0.5), 4);
+assert.strictEqual(vitalActionLimit({ fixed_limit_mg_per_kg: 10 }, 0.33), 10);   // sulphites
+assert.strictEqual(vitalActionLimit({ reference_dose_mg: null }, 0.33), null);
+assert.strictEqual(vitalActionLimit({ reference_dose_mg: 10 }, 0), null);
+assert.strictEqual(vitalActionLimit(null, 0.33), null);
 
 console.log('allergens: ok');
