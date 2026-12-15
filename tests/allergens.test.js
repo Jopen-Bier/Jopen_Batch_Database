@@ -1,8 +1,10 @@
 // node tests/allergens.test.js
 const assert = require('assert');
-const { ALLERGEN_LIST, crossContactStatus, crossContactText, crossContactError } = require('../allergens.js');
+const { ALLERGEN_LIST, defaultCrossContactBasis, crossContactStatus, crossContactText, crossContactError } = require('../allergens.js');
 
 assert.strictEqual(ALLERGEN_LIST.length, 14);
+assert.strictEqual(defaultCrossContactBasis('gluten'), 'protein');
+assert.strictEqual(defaultCrossContactBasis('mustard'), 'food');
 
 // Status: null = not assessed, [] = checked none, limit missing, with limits
 assert.strictEqual(crossContactStatus(null), 'unknown');
