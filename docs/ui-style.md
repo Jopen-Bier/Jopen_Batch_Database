@@ -26,7 +26,8 @@ same level nested.
 - Keep the open tab in the URL hash (`packaging.html#products`) so a link or
   a reload opens the same tab.
 - Hide a tab the role cannot see with `hidden`; do not grey it out.
-- Group headings in a side menu: `<div class="jopen-side-group">`.
+- Group headings in a side menu: `<div class="jopen-side-group">`, a beige band
+  (`--jopen-side-band`) darker than the hover colour, with dark green text.
 - Only layout belongs in the page (margin, width, sticky position). Colours,
   borders and backgrounds come from `jopen-shared.css`.
 - On a phone the tab row scrolls sideways; a side menu becomes a dropdown or

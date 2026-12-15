@@ -314,7 +314,7 @@ a { color: var(--jopen-red); }
    and alerts. The active item may be marked with .active, .actief, .on,
    aria-selected="true" or aria-pressed="true" (pages differ in their JS).
    ========================================================================== */
-:root { --jopen-hop-dark: #33473a; --jopen-hop-soft: #ece8dc; --jopen-muted: #6b6355; }
+:root { --jopen-hop-dark: #33473a; --jopen-hop-soft: #ece8dc; --jopen-muted: #6b6355; --jopen-side-band: #ddd5c3; }
 
 /* Level 1 · page tabs (folder tabs): parts of a page with their own content.
    <nav class="jopen-tabs" role="tablist"><button role="tab" class="active">SKUs<span class="jopen-tab-count">(24)</span></button>…</nav> */
@@ -365,8 +365,11 @@ a { color: var(--jopen-red); }
 .jopen-side button.active, .jopen-side button.actief, .jopen-side button.on, .jopen-side button[aria-current="true"] {
   background: var(--jopen-hop-dark); color: #fff; font-weight: 600;
 }
+/* Group heading: a beige band, darker than the hover colour so it never
+   reads as a hovered item. */
 .jopen-side-group {
-  font-size: 0.72em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
-  color: var(--jopen-muted); margin: 12px 12px 4px;
+  font-size: 0.75em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  background: var(--jopen-side-band); color: var(--jopen-hop-dark);
+  border-radius: 6px; padding: 6px 12px; margin: 12px 0 4px;
 }
-.jopen-side-group:first-child { margin-top: 4px; }
+.jopen-side-group:first-child { margin-top: 0; }
