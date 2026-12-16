@@ -85,6 +85,11 @@ ignoring case; no longer generated from the name (21-10).
   (`batches_order_picking_guard`) needs at least one positive pick per line.
 - Database (`stock_movements_guard`): the line belongs to the batch, the lot is
   the same ingredient group, and a lot never goes below zero.
+- "As needed" lines (no amount in the recipe, e.g. zinc sulfate;
+  `isAsNeededLine`): pick a lot and type what was used; any amount counts as
+  complete (`as_needed`), and an unpicked one does not hold up "Order picking
+  complete" (the database guard already skips lines without an amount).
+  Amount 0 means not used: a pick there must be returned.
 - Accounting sign-off lists every book-out except Normal additions from order
   picking and yeast (`needsSignOff`).
 

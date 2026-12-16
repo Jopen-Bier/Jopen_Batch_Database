@@ -6,7 +6,8 @@
 // (consumption, source 'order_picking', linked to the batch line); quantities
 // are in the lot unit, a negative one returns stock to the lot. A line is
 // complete when its lots add up to exactly the batch amount; "Order picking
-// complete" needs every line complete. After completion a change is a
+// complete" needs every line complete. A line without an amount in the recipe
+// ("as needed", e.g. zinc sulfate) takes any amount and does not hold it up. After completion a change is a
 // correction (accounting sign-off). Book-out reasons are shared with Book out
 // material.
 //
@@ -115,11 +116,22 @@ function pickedTotal(picks, lotsById, needUnit, convert) {
 }
 
 /**
- * State of a line: 'no_amount' (no batch amount to pick), 'open' (nothing
- * picked), 'short', 'over', 'ok', or 'unit' (a picked lot is in a unit that
- * does not convert). need = { q, unit } or null; picked = number or null.
+ * "As needed" line: no amount in the recipe (quantity empty, e.g. zinc
+ * sulfate), not removed. Any amount may be picked; picking is optional.
+ * Amount 0 means "not used" and is not as needed.
  */
-function lineState(need, picked, pickCount) {
+function isAsNeededLine(row) {
+  return !!row && !row.is_removed && (row.quantity === null || row.quantity === undefined || row.quantity === '');
+}
+
+/**
+ * State of a line: 'no_amount' (no batch amount to pick), 'open' (nothing
+ * picked), 'short', 'over', 'ok', 'unit' (a picked lot is in a unit that
+ * does not convert) or 'as_needed' (as-needed line with lots picked: complete).
+ * need = { q, unit } or null; picked = number or null.
+ */
+function lineState(need, picked, pickCount, asNeeded = false) {
+  if (asNeeded && !(need && need.q > 0)) return pickCount ? 'as_needed' : 'no_amount';
   if (!need || !(need.q > 0)) return pickCount ? 'over' : 'no_amount';
   if (!pickCount) return 'open';
   if (picked === null) return 'unit';
@@ -128,9 +140,9 @@ function lineState(need, picked, pickCount) {
   return picked > need.q ? 'over' : 'short';
 }
 
-/** Lines that stop "Order picking complete": every state but 'ok' and 'no_amount' with nothing picked. */
+/** Lines that stop "Order picking complete": every state but 'ok', 'as_needed' and 'no_amount'. */
 function openLines(lines) {
-  return lines.filter((l) => l.state !== 'ok' && l.state !== 'no_amount');
+  return lines.filter((l) => l.state !== 'ok' && l.state !== 'as_needed' && l.state !== 'no_amount');
 }
 
 /**
@@ -172,6 +184,6 @@ function pickDelta(current, target) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     PICKING_TYPES, PICKING_GROUPS, BOOK_OUT_REASONS, reasonLabel, needsSignOff, returnedAdditionIds, pickReason,
-    isPickingLine, picksByLot, pickedTotal, lineState, openLines, lotChoices, suggestedPick, pickDelta,
+    isPickingLine, isAsNeededLine, picksByLot, pickedTotal, lineState, openLines, lotChoices, suggestedPick, pickDelta,
   };
 }

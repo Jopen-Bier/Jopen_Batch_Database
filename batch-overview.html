@@ -754,7 +754,8 @@
       const picks = picksByLot(page.movements, r.id);
       const need = r.is_removed ? { q: 0, unit: null } : summaryAmount(r, amountCtx(), ingredientName(r));
       const picked = need && need.unit ? pickedTotal(picks, lots, need.unit, convertStockQuantity) : (picks.length ? null : 0);
-      return { row: r, need, picks, picked, state: lineState(need, picked, picks.length) };
+      const asNeeded = isAsNeededLine(r);
+      return { row: r, need, picks, picked, asNeeded, state: lineState(need, picked, picks.length, asNeeded) };
     }
 
     // Lines to pick, in the order of the picking groups; a removed line stays while it still has picks.
@@ -779,7 +780,8 @@
         case 'over': return need && need.q > 0 ? `${amt(l.picked)} / ${formatAmount(need)} · ${amt(l.picked - need.q)} too much`
           : l.row.is_removed ? 'Line removed · return the picked lots' : 'No batch amount · return the picked lots';
         case 'unit': return 'A lot unit does not match the batch amount';
-        case 'no_amount': return 'No batch amount';
+        case 'as_needed': return `✓ ${l.picks.map((p) => lotQty(p.quantity, (lotsById().get(p.lotId) || {}).unit)).join(' + ')} picked · as needed`;
+        case 'no_amount': return l.asNeeded ? 'As needed · choose a lot if used' : 'No batch amount';
         default: return 'Not picked';
       }
     }
@@ -787,8 +789,8 @@
     function lotButton(r) {
       const l = pickingLine(r);
       const codes = pickedLotCodes(r);
-      const text = !l.picks.length ? (l.state === 'no_amount' ? 'No batch amount' : 'Choose lot')
-        : l.state === 'ok' ? codes : `${codes} · ${stateText(l)}`;
+      const text = !l.picks.length ? (l.state === 'no_amount' ? (l.asNeeded ? 'As needed' : 'No batch amount') : 'Choose lot')
+        : l.state === 'ok' || l.state === 'as_needed' ? codes : `${codes} · ${stateText(l)}`;
       return `<button type="button" class="pk-lotbtn ${l.state}" data-pick-line="${r.id}" title="${escapeHtml(stateText(l))}">${escapeHtml(text)}</button>`;
     }
 
@@ -848,11 +850,11 @@
         .filter((b) => !line.picks.some((p) => p.lotId === b.lot_id) && !pending.includes(b.lot_id));
       const rows = line.picks.map((p) => pickRow(line, p, lots, false)).concat(pending.map((id) => pickRow(line, { lotId: id, quantity: 0 }, lots, true))).join('');
       const add = page.canPick ? `<div class="pk-add-row"><select class="br-in" data-add-lot="${line.row.id}" aria-label="Add a lot for ${escapeHtml(ingredientName(line.row))}">
-          <option value="">${choices.length ? '+ Lot…' : 'No lot in stock for this ingredient'}</option>
+          <option value="">${choices.length ? '+ Lot…' : line.picks.length || pending.length ? 'No other lot in stock' : 'No lot in stock for this ingredient'}</option>
           ${choices.map((b) => `<option value="${b.lot_id}">${escapeHtml(b.lot_code || '(no code)')} · ${escapeHtml(lotQty(b.remaining, b.unit))} left · BB ${escapeHtml(dmy(b.best_before_date))}</option>`).join('')}</select></div>` : '';
       return `<div class="pk-line ${line.state}" data-line="${line.row.id}">
         <div class="pk-head"><b>${escapeHtml(ingredientName(line.row))}</b><span class="br-note">${escapeHtml(ROLE_OF[line.row.addition_type] || '')}${line.row.timing && line.row.addition_type !== 'malt' ? ' · ' + escapeHtml(line.row.addition_type === 'dry_hop' ? dryHopTimingLabel(line.row.timing) : String(line.row.timing)) : ''}</span>
-          <span class="pk-need">Batch amount <b>${line.need ? escapeHtml(formatAmount(line.need)) : '—'}</b></span><span class="pk-chip ${line.state}">${escapeHtml(stateText(line))}</span></div>
+          <span class="pk-need">Batch amount <b>${line.need ? escapeHtml(formatAmount(line.need)) : line.asNeeded ? 'as needed · type what you used' : '—'}</b></span><span class="pk-chip ${line.state}">${escapeHtml(stateText(line))}</span></div>
         ${rows ? `<table class="pk-lots"><tbody>${rows}</tbody></table>` : ''}
         ${add}</div>`;
     }
@@ -973,7 +975,7 @@
       const row = page.rows.find((r) => r.id === id);
       if (!row || !isStockLine(row) || !orderPicked() || !page.canPick) return;
       const line = pickingLine(row);
-      if (line.state === 'ok' || line.state === 'no_amount') return;
+      if (line.state === 'ok' || line.state === 'as_needed' || line.state === 'no_amount') return;
       openPicking(id, `The batch amount of ${ingredientName(row)} changed after order picking: ${stateText(line)}. Book the difference on a lot (extra issue or return to the same lot); it goes to accounting as a correction.`);
     }
 
