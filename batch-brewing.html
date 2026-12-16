@@ -157,7 +157,7 @@
         const codes = yeastLotCodes();
         if (codes) {
           const ok = await confirmDialog({ title: 'Clear the pitch date?', okLabel: 'Clear',
-            text: `The yeast lots booked out (${codes}) go back to stock; accounting sees the return as a correction.` });
+            text: `The yeast lots booked out (${codes}) go back to stock.` });
           if (!ok) { el.value = b.yeast_pitched_on || ''; return; }
         }
       }
@@ -166,6 +166,7 @@
       if (date) {
         done = await openAdditionLotsDialog({
           title: 'Yeast pitched · which lot did you use?', okLabel: 'Book out and save date',
+          intro: 'Which lot did you use? The amount is the calculated one; change it to what was really pitched. It is booked out of stock right away (no accounting sign-off).',
           lines: yeastLotLines().map((r) => ({ id: r.id, name: page.names[r.ingredient_id] || r.note || 'Yeast', ingredientId: r.ingredient_id,
             need: /\/hl$/.test(r.unit || '') && !b.first_day_brew_count ? null : batchAmount('yeast', r.unit, r.quantity, ctx) })),
           save: async (lots) => {

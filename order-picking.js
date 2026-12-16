@@ -37,9 +37,20 @@ function reasonLabel(code) {
   return (BOOK_OUT_REASONS.find((r) => r.code === code) || {}).label || code || '—';
 }
 
-/** Normal additions from order picking skip accounting sign-off; everything else needs it. */
+/**
+ * Whether a book-out goes to accounting for sign-off. Skipped for:
+ *   - normal additions from order picking;
+ *   - yeast (source 'addition' on a yeast line, incl. its returns): Mdrank
+ *     books it with the other raw materials after brewing (Jaap, 16-12).
+ * The yeast rule needs the line type: embed batch_ingredients(addition_type).
+ * Everything else needs sign-off.
+ */
 function needsSignOff(movement) {
-  return !(movement && movement.source === 'order_picking' && movement.reason === 'normal');
+  if (!movement) return true;
+  if (movement.source === 'order_picking' && movement.reason === 'normal') return false;
+  const line = movement.batch_ingredients;
+  if (movement.source === 'addition' && line && line.addition_type === 'yeast') return false;
+  return true;
 }
 
 /**

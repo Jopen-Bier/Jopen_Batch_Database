@@ -763,10 +763,11 @@
     async function bookAdditionLot(lineId) {
       const r = page.rows.find((x) => x.id === lineId);
       const booked = additionLotsOf(page.movements, r.id).length;
+      const signOff = r.addition_type === 'yeast' ? 'No accounting sign-off.' : 'It goes to accounting for sign-off.';
       const saved = await openAdditionLotsDialog({
         title: `${ingredientName(r)} · book a lot`, okLabel: 'Book out',
-        intro: booked ? `Already booked: ${additionLotCodes(r)}. This books an extra lot on top (to return stock, untick the addition or use Book out material › Correction). It goes to accounting for sign-off.`
-          : 'Normally the lot is chosen when the addition is ticked. Use this when there is no tick for it. It goes to accounting for sign-off.',
+        intro: booked ? `Already booked: ${additionLotCodes(r)}. This books an extra lot on top (to return stock, untick the addition or use Book out material › Correction). ${signOff}`
+          : `Normally the lot is chosen when the addition is ticked. Use this when there is no tick for it. ${signOff}`,
         lines: [{ id: r.id, name: ingredientName(r), ingredientId: r.ingredient_id, need: booked ? null : summaryAmount(r, amountCtx(), ingredientName(r)) }],
         save: async (lots) => {
           const { error } = await supabaseClient.rpc('book_addition_lots', { p_batch_id: page.ctx.batch.id, p_lots: lots });

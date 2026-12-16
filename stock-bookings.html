@@ -166,7 +166,7 @@
           .select('id, created_at, received_date, lot_code, quantity_received, unit, supplier, order_number, status, ingredients(name), users!lots_created_by_fkey(name)')
           .order('created_at', { ascending: false }).order('id', { ascending: false })),
         fetchAllRows(supabaseClient.from('stock_movements')
-          .select('id, created_at, quantity, source, reason, note, booked_in_accounting, batch_id, batches(batch_number, name), lots(lot_code, unit, ingredients(name)), users!stock_movements_created_by_fkey(name)')
+          .select('id, created_at, quantity, source, reason, note, booked_in_accounting, batch_id, batches(batch_number, name), batch_ingredients(addition_type), lots(lot_code, unit, ingredients(name)), users!stock_movements_created_by_fkey(name)')
           .eq('movement_type', 'consumption')
           .order('created_at', { ascending: false }).order('id', { ascending: false })),
       ]);
