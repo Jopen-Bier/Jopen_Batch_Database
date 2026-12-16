@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261211" />
+  <link rel="stylesheet" href="batch-report.css?v=20261216" />
 </head>
 <body class="br-page">
 
@@ -56,6 +56,9 @@
   <script src="stock-units.js"></script>
   <script src="order-picking.js"></script>
   <script src="addition-lots.js"></script>
+  <script src="fermentation-log.js?v=20261030"></script>
+  <script src="processing.js?v=20261215b"></script>
+  <script src="dosed-amounts.js?v=20261216"></script>
   <script src="batch-report-shell.js"></script>
   <script>
     // ingredient_categories ids → the cards whose search lists them
@@ -168,6 +171,40 @@
       });
       Object.keys(lots).forEach((g) => { page.lotsByGroup[g] = lots[g].join(' + '); });
       if (page.ctx.batch.lots_from_stock) await loadStock();
+      await loadDosed();
+    }
+
+    /**
+     * What was actually dosed of each cellar addition (Jaap, 16-12; dosed-amounts.js):
+     * Nagardo / PGA from their calculators per HBT, processing additions from the
+     * ticks per HBT, fermentation / lagering additions from the ticked-off plan
+     * step; a changed amount (batch_ingredient_dosings) wins. page.dosedByLine: id → { q, unit }.
+     */
+    async function loadDosed() {
+      page.dosedByLine = new Map();
+      const lines = page.rows.filter((r) => r.addition_type === 'cellar_addition' && !r.is_removed);
+      if (!lines.length) return;
+      const batchId = page.ctx.batch.id;
+      const byBatch = (table, cols = '*') => supabaseClient.from(table).select(cols).eq('batch_id', batchId);
+      const [hbts, readings, checks, steps, entries, entryTags, dosings] = await Promise.all([
+        byBatch('batch_hbts'), byBatch('hbt_readings', 'id, batch_hbt_id, sort_order, level_hl'),
+        byBatch('batch_dosing_checks').not('batch_hbt_id', 'is', null),
+        byBatch('batch_cellar_steps', 'id, sort_order, tag_id, recipe_ingredient_ids'), byBatch('fermentation_log_entries', 'id, measured_at'),
+        byBatch('fermentation_log_entry_tags', 'id, entry_id, tag_id, batch_cellar_step_id'), byBatch('batch_ingredient_dosings'),
+      ]);
+      if ([hbts, readings, checks, steps, entries, entryTags].some((r) => r.error)) return;   // the plan only, as before
+      const levelOf = (hbtId) => { const end = hbtEnd(readings.data.filter((x) => x.batch_hbt_id === hbtId)); return end ? Number(end.level_hl) : null; };
+      const tickTags = stepTickTags(planProgress(steps.data, entries.data, entryTags.data).stepOfTag);
+      const ctx = amountCtx();
+      lines.forEach((r) => {
+        const step = stepOfLine(steps.data, r);
+        const dosed = dosedAmount(r, {
+          kind: calculatorKind(ingredientName(r)), planned: batchAmount(r.addition_type, r.unit, r.quantity, ctx),
+          hbts: hbts.data, checks: checks.data, levelOf, overrides: dosings.error ? [] : dosings.data,
+          stepTagId: step ? tickTags.get(step.id) || null : null,
+        });
+        if (dosed) page.dosedByLine.set(r.id, dosed);
+      });
     }
 
     // Picks of this batch and the lots of its ingredients (lot_balances: received − booked out).
@@ -564,6 +601,14 @@
         : escapeHtml(formatAmount(batchAmount(type, r.unit, r.quantity, ctx))));
       // zinc sulphate, then extra additions per batch, last: as on Brewing
       const rows = type === 'brewhouse_addition' ? brewingAdditionOrder(visibleRows([type]), ingredientName) : visibleRows([type]);
+      // Cellar additions: what was actually dosed next to the plan (amber when it differs)
+      const dosedCol = type === 'cellar_addition';
+      const dosedCell = (r, amount) => {
+        const dosed = page.dosedByLine && page.dosedByLine.get(r.id);
+        if (!dosed) return '<td class="n small" style="width:130px;">—</td>';
+        const differs = dosedDiffers(dosed, amount);
+        return `<td class="n${differs ? ' br-dosed-diff' : ''}" style="width:130px;" title="${differs ? 'Dosed differs from plan' : 'Dosed as planned'}"><b>${escapeHtml(formatAmount(dosed))}</b>${differs ? '<div class="br-note">differs from plan</div>' : ''}</td>`;
+      };
       const body = rows.map((r) => {
         const amount = perBrew ? brewAmount(type, r.unit, r.quantity, ctx) : batchAmount(type, r.unit, r.quantity, ctx);
         return `<tr>
@@ -573,15 +618,16 @@
           <td class="n" style="width:140px;">${yeastByRatio(r) ? '<span class="br-note">Calculated on brew day</span>'
             : perBrew && isBatchTotal(r) ? '<span class="br-note">batch total →</span>'
               : escapeHtml(formatAmount(amount))}${perBrew ? '' : zincGramsNote(r)}</td>
+          ${dosedCol ? dosedCell(r, amount) : ''}
           ${perBrew ? `<td class="n" style="width:120px;"><b>${batchCell(r)}</b>${zincGramsNote(r)}</td>` : ''}
           ${perBrew ? `<td class="small" style="width:90px;">${r.all_in_first_brew ? 'Yes' : 'No'}</td>` : ''}
           <td style="width:160px;">${r.is_added ? textInput(r, 'timing', r.timing, 'Timing', 'e.g. Boil') : escapeHtml(r.timing || '—')}</td>
           <td style="width:200px;">${lotCell(r)}</td>
           <td style="width:34px;">${deleteCell(r)}</td></tr>`;
       }).join('');
-      const cols = perBrew ? 9 : 7;
-      const table = `<table class="br-ing" style="min-width:${perBrew ? 1080 : 820}px;">
-        <thead><tr><th>Ingredient</th><th class="r">Amount</th><th>Unit</th><th class="r">${escapeHtml(amountHeader)}</th>${perBrew ? '<th class="r">Batch</th><th>All in brew 1?</th>' : ''}<th>Timing</th><th>Lot number</th><th></th></tr></thead>
+      const cols = (perBrew ? 9 : 7) + (dosedCol ? 1 : 0);
+      const table = `<table class="br-ing" style="min-width:${perBrew ? 1080 : dosedCol ? 950 : 820}px;">
+        <thead><tr><th>Ingredient</th><th class="r">Amount</th><th>Unit</th><th class="r">${escapeHtml(amountHeader)}</th>${dosedCol ? '<th class="r" title="What was actually dosed: from the calculators and ticks on Processing and the Fermentation log">Dosed</th>' : ''}${perBrew ? '<th class="r">Batch</th><th>All in brew 1?</th>' : ''}<th>Timing</th><th>Lot number</th><th></th></tr></thead>
         <tbody>${body}${draftRow([type], cols)}${rows.length || page.draft ? '' : `<tr><td colspan="${cols}" class="small">None in the recipe.</td></tr>`}</tbody></table>`;
       return cardHtml(title, table, [{ type, label: buttonLabel }]);
     }

@@ -50,6 +50,7 @@ recipe-values.js           recipe value lists (codes -> labels, colours, report 
 edit-lock.js               edit lock: one person edits a recipe / ingredient at a time (table edit_locks; has a test)
 report-comments.js         recipe comments -> Brew Sheet comment rows of the Excel batch report (has a test)
 pallet-labels.js           printable pallet labels from the Filling page (has a test)
+dosed-amounts.js           what was actually dosed of a cellar addition, for the Overview (has a test)
 batch-stages.js            batch stages + list logic of the batch-report pages (has a test)
 batch-ingredients.js       ingredient snapshot per batch: batch amounts, deviations (has a test)
 batch-brews.js             brew log rows and calculations (evaporation, GLT volume/extract; has a test)
