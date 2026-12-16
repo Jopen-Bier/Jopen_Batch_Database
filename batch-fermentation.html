@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css" />
+  <link rel="stylesheet" href="batch-report.css?v=20261216" />
 </head>
 <body class="br-page">
 
@@ -45,15 +45,16 @@
   <script src="addition-lots.js"></script>
   <script src="batch-brews.js?v=20261103"></script>
   <script src="fermentation-log.js?v=20261030"></script>
+  <script src="dosed-amounts.js?v=20261216"></script>
   <script src="splits.js"></script>
   <script src="batch-report-shell.js"></script>
-  <script src="batch-report-cards.js"></script>
+  <script src="batch-report-cards.js?v=20261216"></script>
   <script>
     const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h9M5.5 4V2.5h3V4M3.5 4l.6 8h5.8l.6-8"></path></svg>';
 
     const page = {
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
-      steps: [], entries: [], entryTags: [], tags: [], transfers: [], incoming: [], brews: [], tanks: [], tankMoves: [],
+      steps: [], entries: [], entryTags: [], tags: [], dosings: [], transfers: [], incoming: [], brews: [], tanks: [], tankMoves: [],
       users: [], initialsOf: () => '', ferm: {}, specs: {}, ingredients: [], names: {}, movements: [],
 
     };
@@ -84,7 +85,7 @@
       ]);
       const recipeId = page.ctx.batch.recipe_id;
       const one = (table) => supabaseClient.from(table).select('*').eq('recipe_id', recipeId).maybeSingle();
-      const [steps, entries, entryTags, tags, transfers, brews, tanks, users, ferm, specs, ingredients, tankMoves, incomingRes] = await Promise.all([
+      const [steps, entries, entryTags, tags, transfers, brews, tanks, users, ferm, specs, ingredients, tankMoves, incomingRes, dosings] = await Promise.all([
         supabaseClient.from('batch_cellar_steps').select('*').eq('batch_id', batchId).order('sort_order').order('id'),
         supabaseClient.from('fermentation_log_entries').select('*').eq('batch_id', batchId).order('measured_at').order('id'),
         supabaseClient.from('fermentation_log_entry_tags').select('id, entry_id, tag_id, batch_id, batch_cellar_step_id, created_by').eq('batch_id', batchId).order('id'),
@@ -97,8 +98,10 @@
         supabaseClient.from('batch_ingredients').select('id, recipe_ingredient_id, ingredient_id, addition_type, unit, quantity, note, is_removed').eq('batch_id', batchId),
         supabaseClient.from('batch_tank_moves').select('*').eq('batch_id', batchId).order('id'),
         supabaseClient.from('batch_transfers').select(INCOMING_SELECT).eq('to_batch_id', batchId).order('transferred_at').order('id'),
+        supabaseClient.from('batch_ingredient_dosings').select('*').eq('batch_id', batchId),   // changed dosed amounts (dosed-amounts.js)
       ]);
       for (const res of [steps, entries, entryTags, tags, transfers, brews, tanks, ingredients, tankMoves, incomingRes]) if (res.error) throw res.error;
+      page.dosings = dosings.error ? [] : dosings.data;
       page.tankMoves = tankMoves.data;
       page.steps = steps.data;
       page.entries = entries.data;
@@ -546,6 +549,15 @@
       return amountContext(page.ctx.batch, page.ctx.recipe, page.ctx.stageRow);
     }
 
+    // Ticked-off addition step: the dosed amount per cellar addition, changeable (Jaap, 16-12).
+    const plannedOf = (r) => batchAmount(r.addition_type, r.unit, r.quantity, amountCtx());
+    function dosedLines(step, tagId) {
+      const lines = (step.recipe_ingredient_ids || []).map((rid) => page.ingredients.find((r) => r.recipe_ingredient_id === rid))
+        .filter((r) => r && !r.is_removed && r.addition_type === 'cellar_addition' && !calculatorKind(page.names[r.ingredient_id] || r.note));
+      return lines.map((r) => `<div class="fl-dosed"><span class="br-note">${escapeHtml(page.names[r.ingredient_id] || r.note || '')} dosed</span>
+        ${dosedFieldHtml(r, { logEntryTagId: tagId }, plannedOf(r), page.dosings, page.canEdit)}</div>`).join('');
+    }
+
     function linkedLines(step) {
       return (step.recipe_ingredient_ids || []).map((rid) => page.ingredients.find((r) => r.recipe_ingredient_id === rid)).filter(Boolean)
         .map((r) => {
@@ -556,6 +568,7 @@
 
     function renderPlan() {
       const progress = planProgress(page.steps, page.entries, page.entryTags);
+      const tickTags = stepTickTags(progress.stepOfTag);
       const calc = cellarCalculatorsFor(page.ingredients, page.names);
       const rows = progress.rows.map(({ step, doneBy, isNext }, i) => {
         const prev = i ? progress.rows[i - 1].step : null;
@@ -568,7 +581,7 @@
           <td class="small">${what || '—'}</td>
           <td class="small">${escapeHtml(stepWhen(step, prev, timeZero()))}</td>
           <td><span class="br-chip">${escapeHtml(tagById(step.tag_id).label)}</span></td>
-          <td class="fl-done">${done}</td></tr>`;
+          <td class="fl-done">${done}${doneBy && tickTags.get(step.id) ? dosedLines(step, tickTags.get(step.id)) : ''}</td></tr>`;
       }).join('');
       document.getElementById('fl-plan').innerHTML = `
         <div class="br-head" style="align-items:center;">
@@ -729,6 +742,12 @@
     function bindEvents() {
       const main = document.querySelector('main');
       main.addEventListener('change', (e) => {
+        const dosed = e.target.closest('input[data-dosed-tag]');
+        if (dosed) {
+          const line = page.ingredients.find((r) => r.id === Number(dosed.dataset.dosedLine));
+          return saveDosedAmount({ list: page.dosings, batchId: page.ctx.batch.id, line, ref: { logEntryTagId: Number(dosed.dataset.dosedTag) }, value: dosed.value,
+            calculated: plannedOf(line), userId: page.user.id, saveStatus: page.save }).then(() => renderSoon());
+        }
         const el = e.target;
         if (el.id === 'fl-glt') return saveBatch({ glt_tank_id: el.value ? Number(el.value) : null });
         if (el.id === 'fl-lt') return saveBatch({ lt_tank_id: el.value ? Number(el.value) : null });

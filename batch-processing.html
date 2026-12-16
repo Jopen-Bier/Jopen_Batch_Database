@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261215b" />
+  <link rel="stylesheet" href="batch-report.css?v=20261216" />
 </head>
 <body class="br-page">
 
@@ -54,17 +54,18 @@
   <script src="batch-brews.js?v=20261103"></script>
   <script src="fermentation-log.js?v=20261030"></script>
   <script src="processing.js?v=20261215b"></script>
+  <script src="dosed-amounts.js?v=20261216"></script>
   <script src="splits.js"></script>
   <script src="dosing-checks.js"></script>
   <script src="batch-report-shell.js"></script>
-  <script src="batch-report-cards.js"></script>
+  <script src="batch-report-cards.js?v=20261216"></script>
   <script>
     const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h9M5.5 4V2.5h3V4M3.5 4l.6 8h5.8l.6-8"></path></svg>';
     const UNDO_TEXT = 'You can undo this right after deleting. The deletion is recorded in the audit trail.';
 
     const page = {
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
-      sessions: [], comments: [], hbts: [], readings: [], transfers: [], incoming: [], brews: [], tanks: [],
+      sessions: [], comments: [], hbts: [], dosings: [], readings: [], transfers: [], incoming: [], brews: [], tanks: [],
       users: [], initialsOf: () => '', ferm: {}, packaging: {}, specs: {}, processSteps: {}, ingredients: [], names: {}, timings: [],
       activeSessionId: null, commentDraft: false, movements: [],
     };
@@ -93,7 +94,7 @@
       const recipeId = page.ctx.batch.recipe_id;
       const one = (table) => supabaseClient.from(table).select('*').eq('recipe_id', recipeId).maybeSingle();
       const byBatch = (table) => supabaseClient.from(table).select('*').eq('batch_id', batchId);
-      const [sessions, comments, hbts, readings, transfers, brews, tanks, users, ferm, packaging, processSteps, ingredients, timings, fills, incoming, dosingChecks, specs] = await Promise.all([
+      const [sessions, comments, hbts, readings, transfers, brews, tanks, users, ferm, packaging, processSteps, ingredients, timings, fills, incoming, dosingChecks, specs, dosings] = await Promise.all([
         byBatch('processing_sessions').order('session_number'),
         byBatch('processing_comments').order('comment_time', { nullsFirst: false }).order('id'),
         byBatch('batch_hbts').order('sort_order').order('id'),
@@ -109,8 +110,10 @@
         supabaseClient.from('batch_transfers').select(INCOMING_SELECT).eq('to_batch_id', batchId).order('transferred_at').order('id'),
         supabaseClient.from('batch_dosing_checks').select('*').eq('batch_id', batchId).not('batch_hbt_id', 'is', null),
         one('recipe_specs'),   // CO2 specs bottle / can / keg (Recipe › Specifications)
+        byBatch('batch_ingredient_dosings'),   // changed dosed amounts (dosed-amounts.js)
       ]);
       page.fills = fills.error ? [] : fills.data;
+      page.dosings = dosings.error ? [] : dosings.data;
       for (const res of [sessions, comments, hbts, readings, transfers, brews, tanks, ingredients, dosingChecks]) if (res.error) throw res.error;
       page.dosingChecks = dosingChecks.data;
       Object.assign(page, {
@@ -523,6 +526,11 @@
     }
 
     // Cellar additions with a timing that shows on Processing (Settings › Cellar plan).
+    // Calculated dose of a line for one HBT: ratio × its end level, else the batch amount.
+    function dosedCalculated(r, h) {
+      return plannedForHbt(r, hbtLevel(h)) || batchAmount(r.addition_type, r.unit, r.quantity, amountContext(page.ctx.batch, page.ctx.recipe, page.ctx.stageRow));
+    }
+
     function processingAdditionLines() {
       const processingCodes = new Set(page.timings.filter((t) => t.shows_on === 'processing').map((t) => t.code));
       return page.ingredients.filter((r) => r.addition_type === 'cellar_addition' && processingCodes.has(r.timing));
@@ -570,7 +578,10 @@
         return `<tr><td><b>${escapeHtml(page.names[r.ingredient_id] || r.note || '(no ingredient)')}</b>${r.note && page.names[r.ingredient_id] ? ` <span class="br-note">${escapeHtml(r.note)}</span>` : ''}</td>
           <td class="small">${escapeHtml(label(r.timing))}</td>
           <td class="c">${escapeHtml(String(r.quantity ?? ''))} ${escapeHtml(r.unit || '')}${amount ? ` <span class="br-note">· batch ${escapeHtml(formatAmount(amount))}</span>` : ''}</td>
-          ${hbts.map((h) => dosing.cellHtml(r, 'hbt', h.id, [perHbt(r, h), lotCodesOfCheck(dosingCheck(page.dosingChecks, r.id, 'hbt', h.id))].filter(Boolean).join(' · '))).join('')}</tr>`;
+          ${hbts.map((h) => dosing.cellHtml(r, 'hbt', h.id, [perHbt(r, h), lotCodesOfCheck(dosingCheck(page.dosingChecks, r.id, 'hbt', h.id))].filter(Boolean).join(' · '),
+            // ticked: the dosed amount, changeable (Nagardo / PGA come from their calculators)
+            calculatorKind(lineName(r)) ? null : (check) => dosedFieldHtml(r, { dosingCheckId: check.id }, dosedCalculated(r, h), page.dosings, page.canEdit)
+              + (lotCodesOfCheck(check) ? `<div class="bd-amount">${escapeHtml(lotCodesOfCheck(check))}</div>` : ''))).join('')}</tr>`;
       }).join('');
       el.innerHTML = `
         <div class="br-head" style="align-items:baseline;"><div class="br-label">Additions processing · per HBT</div>
@@ -911,6 +922,14 @@
     function bindEvents() {
       const main = document.querySelector('main');
       main.addEventListener('change', (e) => {
+        const dosed = e.target.closest('input[data-dosed-check]');
+        if (dosed) {
+          const check = page.dosingChecks.find((c) => c.id === Number(dosed.dataset.dosedCheck));
+          const line = page.ingredients.find((r) => r.id === Number(dosed.dataset.dosedLine));
+          const h = page.hbts.find((x) => x.id === check.batch_hbt_id);
+          return saveDosedAmount({ list: page.dosings, batchId: page.ctx.batch.id, line, ref: { dosingCheckId: check.id }, value: dosed.value,
+            calculated: dosedCalculated(line, h), userId: page.user.id, saveStatus: page.save }).then(() => renderSoon());
+        }
         const el = e.target;
         if (transfersCard.handleChange(el)) return;
         if (dosing.handleChange(el)) return;

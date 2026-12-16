@@ -301,6 +301,28 @@ against the sheet), card `recipe-brewhouse-design.js`.
 - Nano Flavor: recipe is dealcoholised (concept, mockup only).
 - "Save to log" adds a log entry with tag Addition and the calculated text.
 
+## Dosed amounts of cellar additions (Jaap, 16-12; `dosed-amounts.js`)
+- The Overview's batch amount is the plan (ratio × brews × brew volume, e.g.
+  3 × 40 hl). Because of losses the real dose differs a little, so the
+  Additions Cellar card has a **Dosed** column next to it; amber with
+  "differs from plan" when it differs by more than 0.5 %. The ratio on the
+  line stays (the calculators read it).
+- Where the dose comes from:
+  - Nagardo: Σ of the checked calculations per HBT (`batch_hbts.nagardo_*`,
+    end volume × ppm).
+  - PGA / alginate: Σ of the calculations marked done per HBT
+    (`batch_hbts.alginate_*`, estimate × l/hl).
+  - Additions at processing, ticked per HBT: per tick the changed amount,
+    else ratio × the HBT's end level (a batch total counts once).
+  - Additions at fermentation / lagering: once the plan step linked to the
+    line is ticked off by its tag, the changed amount, else the plan.
+- A ticked addition counts at its calculated amount. Only when the operator
+  changes the amount (field under the tick on Processing, or in the Done
+  column of the cellar plan in the Fermentation log) a row is stored in
+  `batch_ingredient_dosings` (per tick or per log entry tag; removing the
+  tick removes it; setting it back to the calculated amount deletes it).
+- Nothing ticked or calculated yet: the column shows "—".
+
 ## Processing / HBT
 - Duration = end_time − start_time (an end before the start runs past
   midnight).

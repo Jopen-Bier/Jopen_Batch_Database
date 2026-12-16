@@ -348,6 +348,13 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .pr-release:hover:not(:disabled) { border-color: var(--br-hop-dark); color: var(--br-hop-dark); }
 .pr-release.on { background: var(--br-hop); border-color: var(--br-hop); color: #fff; font-weight: 700; }
 .pr-release:disabled { cursor: default; }
+/* Dosed amounts (Jaap, 16-12): the field under a tick / in the plan, and the Overview column */
+.bd-dosed { display: flex; gap: 4px; align-items: center; justify-content: center; margin-top: 4px; font-size: 11px; color: var(--br-muted); }
+.bd-dosed .br-in { width: 70px; padding: 2px 4px; text-align: right; }
+.bd-dosed.changed .br-in { background: #fdecdf; border-color: var(--br-warn-line); }
+.fl-dosed { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.fl-dosed .bd-dosed { margin-top: 0; justify-content: flex-start; }
+.br-ing td.br-dosed-diff { background: var(--br-warn-bg); }
 .pr-hbt-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .pr-calc-group { display: inline-flex; gap: 8px; align-items: center; margin-left: auto; flex-wrap: wrap; }
 /* HBT calculators: grey = open, orange = checked by two people, green = weighed with the lab (Jaap, 15-12) */

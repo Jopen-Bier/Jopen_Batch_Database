@@ -37,12 +37,14 @@ async function insertBatchRow({ table, values, list, saveStatus, userId, stampUp
  * untick through untickWithLots(check) (resolves true when done): the lot is chosen with the tick.
  */
 function createDosingChecks(ctx, renderSoon) {
-  function cellHtml(line, kind, targetId, note) {
+  // extra(check): optional html under the box for a ticked cell (e.g. the dosed amount field)
+  function cellHtml(line, kind, targetId, note, extra) {
     const c = ctx();
     const check = dosingCheck(c.checks, line.id, kind, targetId);
     const title = check ? `Added · ${dosingTitle(check, c.initialsOf)}` : 'Not added yet';
+    const below = check && extra ? extra(check) : '';
     return `<td class="bd-check"><input type="checkbox" data-dosing-line="${line.id}" data-dosing-kind="${kind}" data-dosing-target="${targetId}"
-      aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}"${check ? ' checked' : ''}${c.canEdit ? '' : ' disabled'}>${note ? `<div class="bd-amount">${escapeHtml(note)}</div>` : ''}</td>`;
+      aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}"${check ? ' checked' : ''}${c.canEdit ? '' : ' disabled'}>${below || (note ? `<div class="bd-amount">${escapeHtml(note)}</div>` : '')}</td>`;
   }
 
   async function save(el) {
@@ -80,6 +82,54 @@ function createDosingChecks(ctx, renderSoon) {
   }
 
   return { cellHtml, handleChange };
+}
+
+/**
+ * Dosed amount field of a ticked addition (Jaap, 16-12; dosed-amounts.js):
+ * shows the changed amount, else the calculated one. ref = { dosingCheckId }
+ * or { logEntryTagId }. Saved with saveDosedAmount on change.
+ */
+function dosedFieldHtml(line, ref, calculated, overrides, canEdit) {
+  const changed = dosingOverride(overrides, line.id, ref);
+  const shown = changed !== null ? changed : (calculated ? calculated.q : null);
+  const unit = calculated ? calculated.unit : '';
+  const attr = ref.dosingCheckId ? `data-dosed-check="${ref.dosingCheckId}"` : `data-dosed-tag="${ref.logEntryTagId}"`;
+  const val = shown === null ? '' : String(Math.round(shown * 100) / 100);
+  return `<div class="bd-dosed${changed !== null ? ' changed' : ''}" title="${changed !== null ? 'Dosed amount, changed' : 'Dosed = calculated amount; change it when it was different'}">
+    <input class="br-in" ${attr} data-dosed-line="${line.id}" inputmode="decimal" value="${escapeHtml(val)}" aria-label="Dosed amount (${escapeHtml(unit)})"${canEdit ? '' : ' disabled'}>
+    <span>${escapeHtml(unit)}</span></div>`;
+}
+
+/**
+ * Saves a changed dosed amount (batch_ingredient_dosings): equal to the
+ * calculated amount or empty → the stored change is removed. Resolves true when saved.
+ */
+async function saveDosedAmount({ list, batchId, line, ref, value, calculated, userId, saveStatus }) {
+  const q = parseNumberInput(value);
+  if (q === undefined || (q !== null && q < 0)) return false;
+  const existing = list.find((o) => o.batch_ingredient_id === line.id
+    && (ref.dosingCheckId ? o.dosing_check_id === ref.dosingCheckId : o.log_entry_tag_id === ref.logEntryTagId));
+  const same = q === null || (calculated && Math.abs(q - calculated.q) < 1e-9);
+  saveStatus.saving();
+  if (same) {
+    if (!existing) { saveStatus.saved(); return true; }
+    const { error } = await supabaseClient.from('batch_ingredient_dosings').delete().eq('id', existing.id).select('id').single();
+    if (error) { saveStatus.failed(error.message); return false; }
+    list.splice(list.indexOf(existing), 1);
+  } else if (existing) {
+    const { error } = await supabaseClient.from('batch_ingredient_dosings').update({ quantity: q, updated_by: userId }).eq('id', existing.id).select('id').single();
+    if (error) { saveStatus.failed(error.message); return false; }
+    existing.quantity = q;
+  } else {
+    const { data, error } = await supabaseClient.from('batch_ingredient_dosings').insert({
+      batch_id: batchId, batch_ingredient_id: line.id, dosing_check_id: ref.dosingCheckId || null, log_entry_tag_id: ref.logEntryTagId || null,
+      quantity: q, unit: calculated ? calculated.unit : '', created_by: userId, updated_by: userId,
+    }).select('*').single();
+    if (error) { saveStatus.failed(error.message); return false; }
+    list.push(data);
+  }
+  saveStatus.saved();
+  return true;
 }
 
 /**
