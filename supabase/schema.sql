@@ -2648,6 +2648,11 @@ CREATE TABLE public.batch_hbts (
     nagardo_checked_at timestamp with time zone,
     nagardo_weighed_by uuid,
     nagardo_weighed_at timestamp with time zone,
+    alginate_volume_hl numeric,
+    alginate_rate numeric,
+    alginate_done_by uuid,
+    alginate_done_at timestamp with time zone,
+    CONSTRAINT batch_hbts_alginate_done_check CHECK (((alginate_done_at IS NULL) OR ((alginate_done_by IS NOT NULL) AND (alginate_volume_hl > (0)::numeric) AND (alginate_rate > (0)::numeric)))),
     CONSTRAINT batch_hbts_intended_formats_check CHECK ((intended_formats <@ ARRAY['bottle'::text, 'can'::text, 'keg'::text, 'tank'::text])),
     CONSTRAINT batch_hbts_nagardo_check CHECK ((((nagardo_checked_at IS NULL) OR ((nagardo_checked_by_1 IS NOT NULL) AND (nagardo_checked_by_2 IS NOT NULL) AND (nagardo_checked_by_1 <> nagardo_checked_by_2) AND (nagardo_volume_l IS NOT NULL) AND (nagardo_ppm IS NOT NULL))) AND ((nagardo_weighed_at IS NULL) OR ((nagardo_checked_at IS NOT NULL) AND (nagardo_weighed_by IS NOT NULL))))),
     CONSTRAINT batch_hbts_released_check CHECK (((released_at IS NULL) = (released_by IS NULL)))
@@ -2660,6 +2665,41 @@ CREATE TABLE public.batch_hbts (
 
 ALTER TABLE public.batch_hbts ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME public.batch_hbts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: batch_ingredient_dosings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.batch_ingredient_dosings (
+    id bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    batch_ingredient_id bigint NOT NULL,
+    dosing_check_id bigint,
+    log_entry_tag_id bigint,
+    quantity numeric NOT NULL,
+    unit text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT batch_ingredient_dosings_one_source CHECK (((dosing_check_id IS NULL) <> (log_entry_tag_id IS NULL))),
+    CONSTRAINT batch_ingredient_dosings_quantity_check CHECK ((quantity >= (0)::numeric))
+);
+
+
+--
+-- Name: batch_ingredient_dosings_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.batch_ingredient_dosings ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.batch_ingredient_dosings_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -5854,6 +5894,14 @@ ALTER TABLE ONLY public.batch_hbts
 
 
 --
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_ingredient_dosings
+    ADD CONSTRAINT batch_ingredient_dosings_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: batch_ingredients batch_ingredients_id_batch_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6644,6 +6692,20 @@ CREATE UNIQUE INDEX batch_documents_type_key ON public.batch_documents USING btr
 
 
 --
+-- Name: batch_ingredient_dosings_check_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX batch_ingredient_dosings_check_key ON public.batch_ingredient_dosings USING btree (batch_ingredient_id, dosing_check_id) WHERE (dosing_check_id IS NOT NULL);
+
+
+--
+-- Name: batch_ingredient_dosings_tag_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX batch_ingredient_dosings_tag_key ON public.batch_ingredient_dosings USING btree (batch_ingredient_id, log_entry_tag_id) WHERE (log_entry_tag_id IS NOT NULL);
+
+
+--
 -- Name: brew_planning_splits_brew_planning_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6746,6 +6808,13 @@ CREATE INDEX idx_batch_hbts_batch_tank ON public.batch_hbts USING btree (batch_i
 --
 
 CREATE INDEX idx_batch_hbts_tank_id ON public.batch_hbts USING btree (tank_id);
+
+
+--
+-- Name: idx_batch_ingredient_dosings_batch; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_batch_ingredient_dosings_batch ON public.batch_ingredient_dosings USING btree (batch_id);
 
 
 --
@@ -7599,6 +7668,20 @@ CREATE TRIGGER trg_batch_hbts_updated_at BEFORE UPDATE ON public.batch_hbts FOR 
 
 
 --
+-- Name: batch_ingredient_dosings trg_batch_ingredient_dosings_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_ingredient_dosings_audit AFTER INSERT OR DELETE OR UPDATE ON public.batch_ingredient_dosings FOR EACH ROW EXECUTE FUNCTION public.log_batch_change();
+
+
+--
+-- Name: batch_ingredient_dosings trg_batch_ingredient_dosings_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_ingredient_dosings_updated_at BEFORE UPDATE ON public.batch_ingredient_dosings FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
 -- Name: batch_ingredients trg_batch_ingredients_audit; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -8246,6 +8329,14 @@ ALTER TABLE ONLY public.batch_dosing_checks
 
 
 --
+-- Name: batch_hbts batch_hbts_alginate_done_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_hbts
+    ADD CONSTRAINT batch_hbts_alginate_done_by_fkey FOREIGN KEY (alginate_done_by) REFERENCES public.users(id);
+
+
+--
 -- Name: batch_hbts batch_hbts_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8307,6 +8398,54 @@ ALTER TABLE ONLY public.batch_hbts
 
 ALTER TABLE ONLY public.batch_hbts
     ADD CONSTRAINT batch_hbts_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_ingredient_dosings
+    ADD CONSTRAINT batch_ingredient_dosings_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.batches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_batch_ingredient_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_ingredient_dosings
+    ADD CONSTRAINT batch_ingredient_dosings_batch_ingredient_id_fkey FOREIGN KEY (batch_ingredient_id) REFERENCES public.batch_ingredients(id) ON DELETE CASCADE;
+
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_ingredient_dosings
+    ADD CONSTRAINT batch_ingredient_dosings_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_dosing_check_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_ingredient_dosings
+    ADD CONSTRAINT batch_ingredient_dosings_dosing_check_id_fkey FOREIGN KEY (dosing_check_id) REFERENCES public.batch_dosing_checks(id) ON DELETE CASCADE;
+
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_log_entry_tag_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_ingredient_dosings
+    ADD CONSTRAINT batch_ingredient_dosings_log_entry_tag_id_fkey FOREIGN KEY (log_entry_tag_id) REFERENCES public.fermentation_log_entry_tags(id) ON DELETE CASCADE;
+
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_ingredient_dosings
+    ADD CONSTRAINT batch_ingredient_dosings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
 
 
 --
@@ -9967,6 +10106,40 @@ CREATE POLICY batch_hbts_select ON public.batch_hbts FOR SELECT TO authenticated
 --
 
 CREATE POLICY batch_hbts_update ON public.batch_hbts FOR UPDATE TO authenticated USING (( SELECT public.can_edit('batches'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('batches'::text) AS can_edit));
+
+
+--
+-- Name: batch_ingredient_dosings; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.batch_ingredient_dosings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_ingredient_dosings_delete ON public.batch_ingredient_dosings FOR DELETE TO authenticated USING (( SELECT public.can_edit('batches'::text) AS can_edit));
+
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_ingredient_dosings_insert ON public.batch_ingredient_dosings FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('batches'::text) AS can_edit));
+
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_ingredient_dosings_select ON public.batch_ingredient_dosings FOR SELECT TO authenticated USING (( SELECT public.can_view('batches'::text) AS can_view));
+
+
+--
+-- Name: batch_ingredient_dosings batch_ingredient_dosings_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_ingredient_dosings_update ON public.batch_ingredient_dosings FOR UPDATE TO authenticated USING (( SELECT public.can_edit('batches'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('batches'::text) AS can_edit));
 
 
 --
@@ -12946,6 +13119,23 @@ GRANT SELECT ON TABLE public.batch_hbts TO claude_reader;
 
 GRANT SELECT,USAGE ON SEQUENCE public.batch_hbts_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.batch_hbts_id_seq TO service_role;
+
+
+--
+-- Name: TABLE batch_ingredient_dosings; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.batch_ingredient_dosings TO authenticated;
+GRANT ALL ON TABLE public.batch_ingredient_dosings TO service_role;
+GRANT SELECT ON TABLE public.batch_ingredient_dosings TO claude_reader;
+
+
+--
+-- Name: SEQUENCE batch_ingredient_dosings_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.batch_ingredient_dosings_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.batch_ingredient_dosings_id_seq TO service_role;
 
 
 --
