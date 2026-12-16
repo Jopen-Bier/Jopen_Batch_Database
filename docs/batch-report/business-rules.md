@@ -319,8 +319,10 @@ against the sheet), card `recipe-brewhouse-design.js`.
   Processing.
   - **PGA / alginate** goes in while filling: the operator enters the
     volume (hl), an estimate from the planning. Pre-solution l = l/hl × hl,
-    alginate g = pre-solution × 20, hot water l = pre-solution. "Save as
-    comment" adds a processing comment with the HBT name.
+    alginate g = pre-solution × 20, hot water l = pre-solution. **Done**
+    stores the volume, ratio, who and when (`batch_hbts.alginate_*`) and the
+    button turns **green** (no sign-off; Jaap, 15-12). "Start again" clears
+    it (audit trail).
   - **Nagardo** is dosed once the HBT is full: volume = the HBT's end value
     (hl × 100 l). Weight g = l × ppm / 1000, water l = weight / 10 (1 %).
     1. Two people check the calculation: "Sign" fills in the logged-in user,

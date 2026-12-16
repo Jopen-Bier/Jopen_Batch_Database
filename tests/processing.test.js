@@ -145,6 +145,9 @@ assert.strictEqual(p.hbtFilledOn({ id: 7 }, rd, sess), null);
   assert.strictEqual(p.nagardoCheckStale(checked, 112, 13.5), true);     // end value changed after the check
   assert.strictEqual(p.nagardoCheckStale(checked, 110.3, 14), true);     // ratio changed on the Overview
   assert.strictEqual(p.nagardoCheckStale({}, 112, 13.5), false);
+  // PGA / alginate: open until marked done (green), no sign-off
+  assert.strictEqual(p.alginateStatus({}), 'open');
+  assert.strictEqual(p.alginateStatus({ alginate_done_at: 'x' }), 'done');
 }
 
 console.log('processing: all tests passed');
