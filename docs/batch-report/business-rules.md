@@ -51,6 +51,12 @@ like Transfer and the tank becomes the batch's LT. From then on the tank
 lists of the Fermentation log follow the site of the LT (`currentSite`), and
 a Jopenkerk batch shows its LT next to the CKT ("after transport").
 
+**Processing GLT** (Jaap, 16-12): the beer goes from one cellar tank to
+another over the processing street (centrifuge, pasteuriser). The tag
+"Processing GLT" (code `processing_glt`) asks the tank it went to (same
+site) and O2 / CO2; no volume. Saved as a `batch_tank_moves` row like
+Transfer; the tank becomes the LT.
+
 ## Initials
 Typed by hand on the Users page (required on the invite form), unique
 ignoring case; no longer generated from the name (21-10).
