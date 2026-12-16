@@ -54,7 +54,8 @@ a Jopenkerk batch shows its LT next to the CKT ("after transport").
 **Processing GLT** (Jaap, 16-12): the beer goes from one cellar tank to
 another over the processing street (centrifuge, pasteuriser). The tag
 "Processing GLT" (code `processing_glt`) asks the tank it went to (same
-site) and O2 / CO2; no volume. Saved as a `batch_tank_moves` row like
+site), O2 / CO2, turbidity (EBC) and PU (`batch_tank_moves.turbidity_ebc`,
+`.pu`); no volume. Saved as a `batch_tank_moves` row like
 Transfer; the tank becomes the LT.
 
 ## Initials

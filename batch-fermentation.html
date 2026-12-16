@@ -301,7 +301,8 @@
       const added = await addTag(entryId, tagId);
       if (!added) return;
       const row = await insertRow('batch_tank_moves', { batch_id: b.id, entry_tag_id: added.id, from_tank_id: fromId, to_tank_id: move.toTankId,
-        volume_hl: move.volumeHl, o2_ppb: move.o2Ppb, co2_gl: move.co2Gl }, page.tankMoves);
+        volume_hl: move.volumeHl, o2_ppb: move.o2Ppb, co2_gl: move.co2Gl,
+        ...(mode === 'processing_glt' ? { turbidity_ebc: move.turbidityEbc, pu: move.pu } : {}) }, page.tankMoves);
       if (row && move.toTankId !== b.lt_tank_id) await saveBatch({ lt_tank_id: move.toTankId });
       renderSoon();
     }
@@ -329,6 +330,10 @@
             <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-o2">O2 (ppb)</label><input id="fl-move-o2" class="br-input" inputmode="decimal"></div>
             <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-co2">CO2 (g/l)</label><input id="fl-move-co2" class="br-input" inputmode="decimal"></div>
           </div>
+          ${mode === 'processing_glt' ? `<div style="display:flex; gap:10px;">
+            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-turb">Turbidity (EBC)</label><input id="fl-move-turb" class="br-input" inputmode="decimal"></div>
+            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-pu">PU</label><input id="fl-move-pu" class="br-input" inputmode="decimal"></div>
+          </div>` : ''}
           <div class="br-note" id="fl-move-msg"></div>
           <div class="br-dialog-buttons"><button type="button" class="br-ghost" data-move="cancel">Cancel</button>
             <button type="button" class="br-primary" data-move="ok">${transport ? 'Save transport' : mode === 'processing_glt' ? 'Save' : 'Save transfer'}</button></div></div>`;
@@ -340,10 +345,11 @@
           if (!btn) { if (e.target === overlay) close(null); return; }
           if (btn.dataset.move === 'cancel') return close(null);
           const toTankId = Number(overlay.querySelector('#fl-move-tank').value) || null;
-          const move = { toTankId, volumeHl: value('#fl-move-hl'), o2Ppb: value('#fl-move-o2'), co2Gl: value('#fl-move-co2') };
-          const bad = ['#fl-move-hl', '#fl-move-o2', '#fl-move-co2'].some((id) => overlay.querySelector(id) && overlay.querySelector(id).value.trim() !== '' && value(id) === null);
+          const move = { toTankId, volumeHl: value('#fl-move-hl'), o2Ppb: value('#fl-move-o2'), co2Gl: value('#fl-move-co2'),
+            turbidityEbc: value('#fl-move-turb'), pu: value('#fl-move-pu') };
+          const bad = ['#fl-move-hl', '#fl-move-o2', '#fl-move-co2', '#fl-move-turb', '#fl-move-pu'].some((id) => overlay.querySelector(id) && overlay.querySelector(id).value.trim() !== '' && value(id) === null);
           if (!toTankId || bad) {
-            overlay.querySelector('#fl-move-msg').textContent = !toTankId ? 'Choose the tank the beer goes to.' : withVolume ? 'Volume, O2 and CO2 must be numbers.' : 'O2 and CO2 must be numbers.';
+            overlay.querySelector('#fl-move-msg').textContent = !toTankId ? 'Choose the tank the beer goes to.' : 'The values must be numbers.';
             return;
           }
           close(move);
@@ -658,7 +664,8 @@
         if (move) {
           const to = page.tanks.find((x) => x.id === move.to_tank_id);
           return [`${MOVE_TITLES[tagById(t.tag_id).code] || 'Transfer'} → ${to ? to.code : '?'}`, move.volume_hl != null ? `${fmt(move.volume_hl, 1)} hl` : null,
-            move.o2_ppb != null ? `O2 ${fmt(move.o2_ppb)}` : null, move.co2_gl != null ? `CO2 ${fmt(move.co2_gl, 2)}` : null].filter(Boolean).join(' · ');
+            move.o2_ppb != null ? `O2 ${fmt(move.o2_ppb)}` : null, move.co2_gl != null ? `CO2 ${fmt(move.co2_gl, 2)}` : null,
+            move.turbidity_ebc != null ? `${fmt(move.turbidity_ebc, 1)} EBC` : null, move.pu != null ? `${fmt(move.pu, 1)} PU` : null].filter(Boolean).join(' · ');
         }
         const step = stepOfTag.get(t.id);
         const label = tagById(t.tag_id).label;
