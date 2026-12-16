@@ -58,6 +58,15 @@ assert.strictEqual(p.lineState(need, 61000, 1), 'over');
 assert.strictEqual(p.lineState(need, 0, 0), 'open');
 assert.strictEqual(p.lineState(need, null, 1), 'unit');
 assert.strictEqual(p.lineState(null, 0, 0), 'no_amount');
+// as needed (no amount in the recipe, e.g. zinc sulfate): any amount, optional
+assert.strictEqual(p.isAsNeededLine({ addition_type: 'brewhouse_addition', quantity: null }), true);
+assert.strictEqual(p.isAsNeededLine({ addition_type: 'brewhouse_addition', quantity: 0 }), false);       // 0 = not used
+assert.strictEqual(p.isAsNeededLine({ addition_type: 'brewhouse_addition', quantity: null, is_removed: true }), false);
+assert.strictEqual(p.lineState(null, null, 0, true), 'no_amount');
+assert.strictEqual(p.lineState(null, null, 1, true), 'as_needed');
+assert.strictEqual(p.lineState(null, 0, 1, false), 'over');                                              // not as needed: return it
+assert.strictEqual(p.lineState({ q: 480, unit: 'ml' }, 480, 1, true), 'ok');                              // an amount wins
+assert.deepStrictEqual(p.openLines([{ state: 'as_needed' }, { state: 'no_amount' }, { state: 'over' }]).map((l) => l.state), ['over']);
 assert.strictEqual(p.lineState({ q: 0, unit: 'g' }, 5, 1), 'over');
 const lines = [{ state: 'ok' }, { state: 'no_amount' }, { state: 'short', name: 'Magnum' }, { state: 'open', name: 'Cara' }];
 assert.deepStrictEqual(p.openLines(lines).map((l) => l.name), ['Magnum', 'Cara']);
