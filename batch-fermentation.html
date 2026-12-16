@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261216" />
+  <link rel="stylesheet" href="batch-report.css?v=20261216b" />
 </head>
 <body class="br-page">
 
@@ -309,13 +309,34 @@
 
     // { toTankId, volumeHl, o2Ppb, co2Gl } or null when cancelled.
     const MOVE_TITLES = { transfer: 'Transfer', transport: 'Transport TT60', processing_glt: 'Processing GLT' };
-    function tankMoveDialog(fromId, mode = 'transfer') {
+    // Correct a saved tank move (click on its chip): tank and values. When the tank changes and it
+    // was the batch's LT, the LT follows.
+    async function editTankMove(move) {
+      if (!move) return;
+      const tag = page.entryTags.find((t) => t.id === move.entry_tag_id);
+      const mode = tag && MOVE_TITLES[tagById(tag.tag_id).code] ? tagById(tag.tag_id).code : 'transfer';
+      const changed = await tankMoveDialog(move.from_tank_id, mode, move);
+      if (!changed) return renderSoon();
+      const oldTo = move.to_tank_id;
+      const patch = { to_tank_id: changed.toTankId, o2_ppb: changed.o2Ppb, co2_gl: changed.co2Gl };
+      if (mode === 'transfer') patch.volume_hl = changed.volumeHl;
+      if (mode === 'processing_glt') Object.assign(patch, { turbidity_ebc: changed.turbidityEbc, pu: changed.pu });
+      const ok = await saveRowPatch({ table: 'batch_tank_moves', row: move, patch, saveStatus: page.save, renderSoon, userId: page.user.id });
+      if (ok && changed.toTankId !== oldTo && page.ctx.batch.lt_tank_id === oldTo) await saveBatch({ lt_tank_id: changed.toTankId });
+      renderSoon();
+    }
+
+    // initial: a saved tank move to correct (clicking its chip in the log), else a new one.
+    function tankMoveDialog(fromId, mode = 'transfer', initial = null) {
       const transport = mode === 'transport';
       const withVolume = mode === 'transfer';
       const from = page.tanks.find((t) => t.id === fromId);
-      // Transport: to the other site (Jopenkerk → Waarderpolder)
+      // Transport: to the other site (Jopenkerk → Waarderpolder); a correction stays at the saved tank's site
       const site = currentSite();
-      const toSite = transport ? (page.tanks.map((t) => t.location).find((l) => l && l !== site) || site) : site;
+      const savedTank = initial && page.tanks.find((t) => t.id === initial.to_tank_id);
+      const toSite = savedTank ? savedTank.location
+        : transport ? (page.tanks.map((t) => t.location).find((l) => l && l !== site) || site) : site;
+      const v = (field) => (initial && initial[field] !== null && initial[field] !== undefined ? escapeHtml(String(initial[field])) : '');
       return new Promise((resolve) => {
         const overlay = document.createElement('div');
         overlay.className = 'br-dialog-overlay';
@@ -324,19 +345,19 @@
           ${transport ? `<div class="br-note">By the TT60 truck to the ${toSite === 'wp' ? 'Waarderpolder' : toSite === 'jk' ? 'Jopenkerk' : 'other site'}: the beer lagers on and is processed there.</div>` : ''}
           ${mode === 'processing_glt' ? '<div class="br-note">Over the processing street (centrifuge, pasteuriser) into another cellar tank.</div>' : ''}
           <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-tank">${transport ? 'Arrives in tank (becomes the LT)' : 'Tank (becomes the LT)'}</label>
-            <select id="fl-move-tank" class="br-input">${tankOptions(['lt', 'glt'], null, fromId, toSite)}</select></div>
+            <select id="fl-move-tank" class="br-input">${tankOptions(['lt', 'glt'], initial ? initial.to_tank_id : null, fromId, toSite)}</select></div>
           <div style="display:flex; gap:10px;">
-            ${withVolume ? '<div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-hl">Volume (hl)</label><input id="fl-move-hl" class="br-input" inputmode="decimal"></div>' : ''}
-            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-o2">O2 (ppb)</label><input id="fl-move-o2" class="br-input" inputmode="decimal"></div>
-            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-co2">CO2 (g/l)</label><input id="fl-move-co2" class="br-input" inputmode="decimal"></div>
+            ${withVolume ? '<div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-hl">Volume (hl)</label><input id="fl-move-hl" class="br-input" inputmode="decimal" value="' + v('volume_hl') + '"></div>' : ''}
+            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-o2">O2 (ppb)</label><input id="fl-move-o2" class="br-input" inputmode="decimal" value="${v('o2_ppb')}"></div>
+            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-co2">CO2 (g/l)</label><input id="fl-move-co2" class="br-input" inputmode="decimal" value="${v('co2_gl')}"></div>
           </div>
           ${mode === 'processing_glt' ? `<div style="display:flex; gap:10px;">
-            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-turb">Turbidity (EBC)</label><input id="fl-move-turb" class="br-input" inputmode="decimal"></div>
-            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-pu">PU</label><input id="fl-move-pu" class="br-input" inputmode="decimal"></div>
+            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-turb">Turbidity (EBC)</label><input id="fl-move-turb" class="br-input" inputmode="decimal" value="${v('turbidity_ebc')}"></div>
+            <div class="br-field" style="padding-top:0;"><label class="br-label" for="fl-move-pu">PU</label><input id="fl-move-pu" class="br-input" inputmode="decimal" value="${v('pu')}"></div>
           </div>` : ''}
           <div class="br-note" id="fl-move-msg"></div>
           <div class="br-dialog-buttons"><button type="button" class="br-ghost" data-move="cancel">Cancel</button>
-            <button type="button" class="br-primary" data-move="ok">${transport ? 'Save transport' : mode === 'processing_glt' ? 'Save' : 'Save transfer'}</button></div></div>`;
+            <button type="button" class="br-primary" data-move="ok">${initial || mode === 'processing_glt' ? 'Save' : transport ? 'Save transport' : 'Save transfer'}</button></div></div>`;
         const close = (value) => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(value); };
         const onKey = (e) => { if (e.key === 'Escape') close(null); };
         const value = (id) => { const el = overlay.querySelector(id); const t = el ? el.value.trim() : ''; return t === '' ? null : toNumber(t); };
@@ -663,13 +684,22 @@
         const move = page.tankMoves.find((m) => m.entry_tag_id === t.id);
         if (move) {
           const to = page.tanks.find((x) => x.id === move.to_tank_id);
-          return [`${MOVE_TITLES[tagById(t.tag_id).code] || 'Transfer'} → ${to ? to.code : '?'}`, move.volume_hl != null ? `${fmt(move.volume_hl, 1)} hl` : null,
-            move.o2_ppb != null ? `O2 ${fmt(move.o2_ppb)}` : null, move.co2_gl != null ? `CO2 ${fmt(move.co2_gl, 2)}` : null,
-            move.turbidity_ebc != null ? `${fmt(move.turbidity_ebc, 1)} EBC` : null, move.pu != null ? `${fmt(move.pu, 1)} PU` : null].filter(Boolean).join(' · ');
+          return `${MOVE_TITLES[tagById(t.tag_id).code] || 'Transfer'} → ${to ? to.code : '?'}`;
         }
         const step = stepOfTag.get(t.id);
         const label = tagById(t.tag_id).label;
         return step && step.title.startsWith(label + ' · ') ? step.title : label;
+      };
+      // Tank moves: short chip, the measured values as a grey line under it (Jaap, 16-12)
+      const moveOf = (t) => page.tankMoves.find((m) => m.entry_tag_id === t.id);
+      const moveDetails = (m) => [m.volume_hl != null ? `${fmt(m.volume_hl, 1)} hl` : null, m.o2_ppb != null ? `O2 ${fmt(m.o2_ppb)}` : null,
+        m.co2_gl != null ? `CO2 ${fmt(m.co2_gl, 2)}` : null, m.turbidity_ebc != null ? `${fmt(m.turbidity_ebc, 1)} EBC` : null,
+        m.pu != null ? `${fmt(m.pu, 1)} PU` : null].filter(Boolean).join(' · ');
+      const chipText = (t) => {
+        const move = moveOf(t);
+        return move && page.canEdit
+          ? `<button type="button" class="fl-chip-edit" data-edit-move="${move.id}" title="Open to see or correct">${escapeHtml(chipLabel(t))}</button>`
+          : escapeHtml(chipLabel(t));
       };
       const body = expanded.map((l) => {
         if (l.kind === 'gap') {
@@ -679,8 +709,13 @@
             <td colspan="4">${page.canEdit ? `<button class="fl-fillbtn" type="button" data-gap-date="${l.date}">+ measurement ${l.count ? 'on ' + dmyOf(l.date).slice(0, 5) : 'this day'}</button>` : ''}</td></tr>`;
         }
         const e = l.entry;
-        const chips = page.entryTags.filter((t) => t.entry_id === e.id).map((t) => `<span class="br-chip"${stepOfTag.get(t.id) ? ` title="Ticks off: ${escapeHtml(stepOfTag.get(t.id).title)}"` : ''}>${escapeHtml(chipLabel(t))}${tagLots(t.id).length ? ` <span class="fl-chip-lot">· ${escapeHtml(tagLots(t.id).map((p) => lotCode(p.lotId)).join(' + '))}</span>` : ''}${page.canEdit
-          ? `<button type="button" data-remove-tag="${t.id}" aria-label="Remove tag ${escapeHtml(tagById(t.tag_id).label)}">×</button>` : ''}</span>`).join('');
+        const chips = page.entryTags.filter((t) => t.entry_id === e.id).map((t) => {
+          const chip = `<span class="br-chip"${stepOfTag.get(t.id) ? ` title="Ticks off: ${escapeHtml(stepOfTag.get(t.id).title)}"` : ''}>${chipText(t)}${tagLots(t.id).length ? ` <span class="fl-chip-lot">· ${escapeHtml(tagLots(t.id).map((p) => lotCode(p.lotId)).join(' + '))}</span>` : ''}${page.canEdit
+            ? `<button type="button" data-remove-tag="${t.id}" aria-label="Remove tag ${escapeHtml(tagById(t.tag_id).label)}">×</button>` : ''}</span>`;
+          const move = moveOf(t);
+          const details = move ? moveDetails(move) : '';
+          return details ? `<span class="fl-chip-wrap">${chip}<span class="fl-move-details">${escapeHtml(details)}</span></span>` : chip;
+        }).join('');
         return `<tr>
           <td class="n"><b>${dayText(l.days)}</b></td>
           <td><input class="br-in l" type="date" data-entry="${e.id}" data-field="date" value="${escapeHtml(localDate(e.measured_at))}" aria-label="Date"${isT0(e) ? ' disabled title="Moves with Time 0"' : dis()}></td>
@@ -815,6 +850,8 @@
         }
         const gap = e.target.closest('button[data-gap-date]');
         if (gap) return addEntry({ measured_at: new Date(`${gap.dataset.gapDate}T08:00`).toISOString() });
+        const editMove = e.target.closest('button[data-edit-move]');
+        if (editMove) return editTankMove(page.tankMoves.find((m) => m.id === Number(editMove.dataset.editMove)));
         const rm = e.target.closest('button[data-remove-tag]');
         if (rm) return removeTag(page.entryTags.find((t) => t.id === Number(rm.dataset.removeTag)));
         const del = e.target.closest('button[data-delete-entry]');

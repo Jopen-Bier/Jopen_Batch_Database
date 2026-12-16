@@ -284,6 +284,11 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .br-chip { display: inline-flex; align-items: center; gap: 4px; background: #eef0e6; color: var(--br-hop-dark); border-radius: 10px; padding: 2px 4px 2px 9px; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .br-chip button { border: 0; background: transparent; color: var(--br-muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 4px; border-radius: 8px; }
 .br-chip button:hover { background: var(--br-alert-tint); color: var(--br-alert-text); }
+/* Tank moves in the log (Jaap, 16-12): short chip, clickable to correct, values in grey under it */
+.fl-chip-wrap { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; vertical-align: top; }
+.fl-move-details { font-size: 11px; color: var(--br-muted); white-space: nowrap; padding-left: 9px; }
+.br-chip .fl-chip-edit { font: inherit; font-weight: 700; color: inherit; padding: 0; border-radius: 0; text-decoration: underline dotted; text-underline-offset: 2px; }
+.br-chip .fl-chip-edit:hover { background: transparent; color: var(--br-ink); }
 .br-linkbtn { border: 0; background: none; padding: 0; font: inherit; color: var(--br-hop); text-decoration: underline; cursor: pointer; }
 .br-linkbtn:disabled { color: var(--br-faint); cursor: default; text-decoration: none; }
 .br-note.error { color: var(--br-alert-text); font-weight: 700; }
