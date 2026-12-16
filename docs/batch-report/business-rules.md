@@ -41,6 +41,10 @@ Processing warns when "+ Add HBT" picks a tank whose fill is not finished.
 The tag "Transfer" asks the tank the beer goes to (it becomes the batch's
 LT), volume, O2 and CO2: `batch_tank_moves`, linked to the log entry's tag.
 A split to another batch stays the Split / transfer popup (`batch_transfers`).
+In the log a tank move shows as a short chip ("Processing GLT → LT58"), with
+its measured values in grey under it; clicking the chip opens the popup with
+the saved values to correct them (the LT follows a changed tank when it was
+the LT; Jaap, 16-12).
 
 **Transport TT60** (Jaap, 16-12): beer brewed in the Jopenkerk goes by the
 TT60 truck to the Waarderpolder, where it always lagers on and is processed.
