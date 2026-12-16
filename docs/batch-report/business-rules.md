@@ -86,7 +86,7 @@ ignoring case; no longer generated from the name (21-10).
 - Database (`stock_movements_guard`): the line belongs to the batch, the lot is
   the same ingredient group, and a lot never goes below zero.
 - Accounting sign-off lists every book-out except Normal additions from order
-  picking (`needsSignOff`).
+  picking and yeast (`needsSignOff`).
 
 ## Lots of yeast and cellar additions (`addition-lots.js`, batches with `lots_from_stock`)
 - Lines: yeast and cellar additions (`needsAdditionLot`), also "as needed" ones
@@ -108,7 +108,9 @@ ignoring case; no longer generated from the name (21-10).
   (`untick_addition_with_lots`, `untag_log_entry_with_lots`; reason
   Correction). Deleting a tick, tag, log entry or HBT with lots any other way
   fails (`addition_lots_delete_guard`).
-- Source `addition`, reason Normal addition: needs accounting sign-off.
+- Source `addition`: needs accounting sign-off, except on a yeast line (also
+  its return): yeast is booked in Mdrank with the other raw materials after
+  brewing, like order picking.
 - "Cellar adds completed" (Processing): every cellar addition and yeast line
   with an amount has lots (`requiresAdditionLot`, page check and
   `batches_cellar_additions_guard`); "as needed" lines do not hold it up.

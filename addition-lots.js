@@ -8,7 +8,8 @@
 //     ticks off a plan step linked to the addition (tag_log_entry_with_lots);
 //   - processing: the tick per HBT on Processing (tick_addition_with_lots).
 // The amount is prefilled with the calculated amount and can be changed; the
-// book-outs (source 'addition') go to accounting for sign-off. Removing the
+// book-outs (source 'addition') go to accounting for sign-off, except yeast
+// (booked in Mdrank with the other raw materials, see needsSignOff). Removing the
 // tick returns the lots (the untick / untag functions).
 //
 // Pure helpers (tested in tests/addition-lots.test.js) and, in the browser,

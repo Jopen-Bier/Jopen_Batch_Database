@@ -9,6 +9,11 @@ assert.strictEqual(p.reasonLabel('spoilage'), 'Spoilage');
 assert.strictEqual(p.needsSignOff({ source: 'order_picking', reason: 'normal' }), false);
 assert.strictEqual(p.needsSignOff({ source: 'order_picking', reason: 'correction' }), true);
 assert.strictEqual(p.needsSignOff({ source: 'manual', reason: 'normal' }), true);   // Book out material: always
+// yeast goes to Mdrank with the other raw materials: no sign-off, also not for its return
+assert.strictEqual(p.needsSignOff({ source: 'addition', reason: 'normal', batch_ingredients: { addition_type: 'yeast' } }), false);
+assert.strictEqual(p.needsSignOff({ source: 'addition', reason: 'correction', batch_ingredients: { addition_type: 'yeast' } }), false);
+assert.strictEqual(p.needsSignOff({ source: 'addition', reason: 'normal', batch_ingredients: { addition_type: 'cellar_addition' } }), true);
+assert.strictEqual(p.needsSignOff({ source: 'manual', reason: 'normal', batch_ingredients: { addition_type: 'yeast' } }), true); // by hand: still signed off
 // fully returned additions drop off the accounting list
 const add = (id, q, extra) => Object.assign({ id, source: 'addition', batch_id: 1, batch_ingredient_id: 5, lot_id: 9, quantity: q }, extra);
 assert.deepStrictEqual([...p.returnedAdditionIds([add(1, 5000), add(2, -5000, { reason: 'correction' })])], [1, 2]);

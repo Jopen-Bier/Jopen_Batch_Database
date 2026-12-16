@@ -563,7 +563,7 @@
       const { data, error } = await supabaseClient
         .from('stock_movements')
         .select(`id, aangemaakt_op:created_at, notitie:note, hoeveelheid:quantity, reason, source,
-          batch_id, lot_id, batch_ingredient_id, dosing_check_id, log_entry_tag_id, booked_in_accounting,
+          batch_id, lot_id, batch_ingredient_id, dosing_check_id, log_entry_tag_id, booked_in_accounting, batch_ingredients(addition_type),
           ingevoerde_hoeveelheid:entered_quantity, ingevoerde_eenheid:entered_unit, geboekt_in_boekhouding:booked_in_accounting, geboekt_op:booked_at,
           batches(batchnummer:batch_number, naam:name), grondstof_lots:lots(lotcode:lot_code, eenheid:unit, ingredients(id, naam:name)),
           users!stock_movements_created_by_fkey(name),
@@ -575,7 +575,7 @@
         inhoud.innerHTML = `<div style="color:#a33f2c;">Could not load: ${escapeHtml(error.message)}</div>`;
         return;
       }
-      // Normal additions from order picking need no sign-off (Jaap, 14-12): not listed here.
+      // Normal additions from order picking and yeast need no sign-off (Jaap, 14-12 / 16-12): not listed here.
       // Neither are additions that were fully returned before sign-off (booking + return = 0).
       const returned = returnedAdditionIds(data || []);
       vrBoekMutaties = (data || []).filter((m) => needsSignOff(m) && !returned.has(m.id));
