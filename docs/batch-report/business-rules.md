@@ -42,6 +42,15 @@ The tag "Transfer" asks the tank the beer goes to (it becomes the batch's
 LT), volume, O2 and CO2: `batch_tank_moves`, linked to the log entry's tag.
 A split to another batch stays the Split / transfer popup (`batch_transfers`).
 
+**Transport TT60** (Jaap, 16-12): beer brewed in the Jopenkerk goes by the
+TT60 truck to the Waarderpolder, where it always lagers on and is processed.
+The tag "Transport TT60" (code `transport`) asks the tank it arrives in, at
+the other site, and O2 and CO2 on arrival; no volume (no flow meter; one
+trip, the batch is at most 60 hl). It is saved as a `batch_tank_moves` row
+like Transfer and the tank becomes the batch's LT. From then on the tank
+lists of the Fermentation log follow the site of the LT (`currentSite`), and
+a Jopenkerk batch shows its LT next to the CKT ("after transport").
+
 ## Initials
 Typed by hand on the Users page (required on the invite form), unique
 ignoring case; no longer generated from the name (21-10).
