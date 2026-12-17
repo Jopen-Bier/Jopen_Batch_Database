@@ -3249,6 +3249,8 @@ CREATE TABLE public.batch_tank_moves (
     created_by uuid DEFAULT auth.uid(),
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by uuid,
+    turbidity_ebc numeric,
+    pu numeric,
     CONSTRAINT batch_tank_moves_co2_gl_check CHECK ((co2_gl >= (0)::numeric)),
     CONSTRAINT batch_tank_moves_o2_ppb_check CHECK ((o2_ppb >= (0)::numeric)),
     CONSTRAINT batch_tank_moves_volume_hl_check CHECK ((volume_hl > (0)::numeric))
