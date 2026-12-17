@@ -32,7 +32,11 @@ Working on the digital batch report? Start at `docs/batch-report/README.md`.
   `brew_planning_history_detailed`, `contacts`; security phase 4). New tables get
   `claude_reader` SELECT by default: revoke it for any new table or view with
   people data. Tokens come from `claude_connector.issue_token()` and expire.
-  Deploy the function from the repo file with verify_jwt = false.
+  Deploy the function from the repo (`index.ts` + `documents.mjs`) with
+  verify_jwt = false. Its `read_document` tool downloads files with the
+  service-role key, but only rows `claude_reader` can SELECT in
+  `ingredient_documents` / `batch_documents`; a new documents table or bucket
+  goes into `DOCUMENT_SOURCES` only if it holds no people data.
 - Two-factor authentication (security phase 5, `docs/security/mfa.md`):
   `current_role_id()` and `is_admin()` include `mfa_satisfied()`; required
   per role via `roles.mfa_required` (always on for admin). New permission

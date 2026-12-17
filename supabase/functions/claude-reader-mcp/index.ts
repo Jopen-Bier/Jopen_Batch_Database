@@ -17,9 +17,24 @@
 //   claude_connector.issue_token(). Revocation takes effect within 15 seconds.
 // - Token cache, request body size and request rate per token are bounded.
 // - A failed query-log write is reported in the function log.
+//
+// read_document (17-12-2026): reads one file from Storage (ingredient or batch
+// documents). The row is looked up as claude_reader, so only files listed in
+// ingredient_documents / batch_documents are reachable; the download itself
+// uses the service-role key (Storage has no claude_reader access) and only
+// for the two buckets in documents.mjs. PDFs come back as text per page,
+// images as an image; scanned PDFs without a text layer say so.
 // Source of truth is this file in the repo; deploy it from here.
 
 import postgres from "npm:postgres@3.4.5";
+import { extractText, getDocumentProxy } from "npm:unpdf@3.1.0";
+import {
+  DOCUMENT_SOURCES, MAX_CHARS, MAX_DOCUMENT_BYTES, MAX_IMAGE_BYTES, DEFAULT_MAX_CHARS,
+  documentKind, formatPdfPages, isScanned, parseReadDocumentArgs, storageObjectUrl,
+} from "./documents.mjs";
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
+const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
 const READER_DB_URL = Deno.env.get("READER_DB_URL");
 if (!READER_DB_URL) {
@@ -47,6 +62,7 @@ const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-0
 
 const INSTRUCTIONS = `Read-only access to the Jopen Batch Database (Jopen brewery, Haarlem): recipes, ingredients, batches, brew planning, inventory and process data in Postgres schema "public". Writing is impossible; never suggest that a change was made in the database. People data (users, audit logs) is not available through this connector.
 Workflow: list_tables -> describe_table for the tables you need -> query with a single SELECT.
+Documents (product sheets, certificates, CoAs, batch reports): find the row in ingredient_documents (ingredient_id, document_type_id -> document_types, status 'active'/'archived') or batch_documents (batch_id, document_type), then read_document with source 'ingredient' or 'batch' and that id. Long PDFs come in parts: call again with first_page = next_page.
 Recipes are versioned: recipes.status 'active' = current version, 'archived' = old versions (same recipe_group_id), 'draft' = not yet released. Unless asked otherwise, report active recipes only. Most recipe_* tables are 1:1 or 1:n on recipe_id.
 recipe_ingredients.addition_type is one of malt, boil_hop, dry_hop, yeast, brewhouse_addition, cellar_addition; ingredient names are in ingredients.name.
 Hop timing: recipe_ingredients.timing for boil_hop is minutes before end of boil, stored as text (numeric values, occasionally text like 'mash' or 'First runnings'). Boil time of a recipe = the highest numeric timing among its boil_hop rows (there is no separate boil time column). Whirlpool hop = boil_hop rows with timing '0'; whirlpool hop amount = sum of their quantity (mind the unit column). Cast timing safely, e.g. case when timing ~ '^\\\\d+$' then timing::int end.
@@ -80,6 +96,22 @@ const TOOLS = [
         max_rows: { type: "integer", minimum: 1, maximum: MAX_ROWS, description: `Row cap, default ${DEFAULT_ROWS}` },
       },
       required: ["sql"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "read_document",
+    description: "Read one uploaded file: a row of ingredient_documents (source 'ingredient') or batch_documents (source 'batch'). PDFs are returned as text per page (scanned PDFs without text are reported as such), images as an image. Long PDFs: pass first_page = next_page from the previous call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: { type: "string", enum: Object.keys(DOCUMENT_SOURCES), description: "'ingredient' = ingredient_documents, 'batch' = batch_documents" },
+        id: { type: "integer", minimum: 1, description: "The id column of that table" },
+        first_page: { type: "integer", minimum: 1, description: "PDF page to start at, default 1" },
+        max_chars: { type: "integer", minimum: 1000, maximum: MAX_CHARS, description: `Text cap, default ${DEFAULT_MAX_CHARS}` },
+      },
+      required: ["source", "id"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true },
@@ -149,7 +181,60 @@ async function readOnly<T>(fn: (tx: any) => Promise<T>): Promise<T> {
   }) as T;
 }
 
-type ToolResult = { text: string; rowCount?: number };
+// content replaces the default single text block (used for images).
+type ToolResult = { text: string; rowCount?: number; content?: unknown[] };
+
+function toBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+// deno-lint-ignore no-explicit-any
+async function readDocument(args: any): Promise<ToolResult> {
+  const { source, id, firstPage, maxChars } = parseReadDocumentArgs(args);
+  const { table, bucket } = DOCUMENT_SOURCES[source as keyof typeof DOCUMENT_SOURCES];
+  // As claude_reader: only rows that role may read are reachable.
+  const rows: { file_name: string | null; storage_path: string; size_bytes: number | null }[] = await readOnly((tx) => tx`
+    select file_name, storage_path, size_bytes from ${tx(table)} where id = ${id}`);
+  if (!rows.length) throw new Error(`No ${table} row with id ${id}`);
+  const doc = rows[0];
+  const kind = documentKind(doc.file_name ?? doc.storage_path);
+  if (!kind) throw new Error(`Cannot read this file type: ${doc.file_name}`);
+  if (Number(doc.size_bytes) > MAX_DOCUMENT_BYTES) throw new Error(`File too large (${doc.size_bytes} bytes)`);
+  if (!SUPABASE_URL || !SERVICE_ROLE_KEY) throw new Error("Document access is not configured on the server");
+
+  const res = await fetch(storageObjectUrl(SUPABASE_URL, bucket, doc.storage_path), {
+    headers: { Authorization: `Bearer ${SERVICE_ROLE_KEY}`, apikey: SERVICE_ROLE_KEY },
+  });
+  if (!res.ok) throw new Error(`File not found in storage (${res.status})`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new Error(`File too large (${bytes.byteLength} bytes)`);
+  const header = `File: ${doc.file_name} (${table} id ${id})`;
+
+  if (kind !== "pdf") {
+    if (bytes.byteLength > MAX_IMAGE_BYTES) throw new Error(`Image too large (${bytes.byteLength} bytes)`);
+    return {
+      text: header, rowCount: 1,
+      content: [{ type: "text", text: header }, { type: "image", data: toBase64(bytes), mimeType: kind }],
+    };
+  }
+
+  const pdf = await getDocumentProxy(bytes);
+  const { text: pages } = await extractText(pdf, { mergePages: false });
+  if (isScanned(pages)) {
+    return {
+      text: `${header}\nPages: ${pages.length}\nThis PDF is a scan or photo without a text layer, so its text cannot be read through this connector. Ask a person to check the file in the app.`,
+      rowCount: 0,
+    };
+  }
+  const part = formatPdfPages(pages, firstPage, maxChars);
+  const more = part.nextPage ? `\n\n[More pages: call read_document again with first_page = ${part.nextPage}]` : "";
+  return {
+    text: `${header}\nPages: ${firstPage}-${part.lastPage} of ${pages.length}\n\n${part.text}${more}`,
+    rowCount: part.lastPage - firstPage + 1,
+  };
+}
 
 // deno-lint-ignore no-explicit-any
 async function runTool(name: string, args: any): Promise<ToolResult> {
@@ -206,6 +291,8 @@ async function runTool(name: string, args: any): Promise<ToolResult> {
     };
   }
 
+  if (name === "read_document") return await readDocument(args);
+
   throw new Error(`Unknown tool: ${name}`);
 }
 
@@ -217,7 +304,7 @@ async function callTool(name: string, args: unknown, tokenId: number) {
   try {
     const r = await runTool(name, args);
     rowCount = r.rowCount ?? null;
-    result = { content: [{ type: "text", text: r.text }] };
+    result = { content: r.content ?? [{ type: "text", text: r.text }] };
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
     result = { content: [{ type: "text", text: `Error: ${error}` }], isError: true };
@@ -245,7 +332,7 @@ async function handle(msg: any, tokenId: number) {
           result: {
             protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0],
             capabilities: { tools: { listChanged: false } },
-            serverInfo: { name: "jopen-batch-db-reader", version: "1.1.0" },
+            serverInfo: { name: "jopen-batch-db-reader", version: "1.2.0" },
             instructions: INSTRUCTIONS,
           },
         });
