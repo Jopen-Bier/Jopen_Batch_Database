@@ -391,3 +391,38 @@ same ingredient on two lines with different lots, the nth workbook line now
 goes to the nth app row (before, both rows got the same lot). "Amber 50" and
 "Pealed Roasted Barley" are matched to the app names. About 40 workbook lots
 stay unmatched: the ingredient is not on the app recipe of that batch.
+
+## Fourth and last round: switch to the app (24-12-2026)
+The last upload before Excel stops (5 zips: 113 workbooks, 264 PDFs) was
+sorted into `batch-reports-2026` by md5: 67 workbooks changed, 3 new
+(26412, 26413, 26414), 48 new PDFs (45 not in the app yet); the rest were
+already there. The zip mangled one file name (26373 "Mañana"): the existing
+name was kept.
+
+- The app data was exported through the read-only connector
+  (`claude-reader-mcp`, a token valid 2 hours, revoked afterwards); people
+  columns were mapped to initials from `users`.
+- Same tools: `reader.py` -> `compare.py` -> `gap.py` -> `gap_sql.py`, dry run
+  then run on production by Claude. The first dry run stopped on its guard:
+  26411 got a log entry in the app in the meantime; re-exported, the gap was
+  unchanged.
+- Written (fill only, nothing overwritten): 33 batches, 65 log entries
+  (mostly purges and tastings kept only in Excel), 10 empty log fields,
+  14 processing sessions' empty fields, 3 filling sessions' empty fields,
+  3 processing comments, 5 batch fields. No stage changed.
+- Held back, for review: all packaging bookings the gap found (the app
+  already holds them under a more specific code: printed cans, Bavarian
+  bottles, third-party crown corks), anything on 26359 / 26364 / 26375
+  filling (sessions numbered differently in the app), the new HBT fill of
+  26364, 26387 workbook session 1 (= app session 2), log rows tagged
+  transfer (the transfer is already in the app), template yeast values of
+  split batches, 26413's GLT (that is the source tank).
+- The 289 field differences (workbook and app both filled, different) were
+  not changed: the app is the record from now on. List in the review CSV.
+
+Decisions (Jaap, 24-12): sessions or HBT fills in another order than the
+workbook are fine as long as all volumes are there (26359: the workbook's two
+can sessions are app session 1, totals match; 26364, 26375, 26387 complete).
+26412 and 26413 are splits: brew count set to 0 (it was 0.825 and 1), their
+volume comes from the transfer. The packaging codes and the 26390 IBC note are
+left as they are.
