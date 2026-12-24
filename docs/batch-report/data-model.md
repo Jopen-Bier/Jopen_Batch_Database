@@ -436,7 +436,8 @@ batch_id) to `batch_hbts`, set null when the HBT is deleted.
 ### `filling_measurements` (new)
 `id`, `batch_id`, `filling_session_id` (cascade), `measured_time time`,
 `tpo_ppb`, `hso_ppb`, `do_ppb`, `headspace_volume`, `pressure_bar`,
-`temp_c`, `co2_gl` (bottle/can, 20 °C), `keg_co2_gl`, `keg_o2_ppb`.
+`temp_c`, `co2_gl` (bottle/can, 20 °C), `keg_co2_gl`, `keg_o2_ppb`,
+`comment` (24-12, `20261224100000_filling_measurement_comment`).
 Foreign key (filling_session_id, batch_id) → filling_sessions (cascade).
 
 ---

@@ -397,6 +397,10 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .fi-sign-by .br-in { width: 130px; }
 .fi-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); column-gap: 18px; }
 .fi-finished { background: #eef0e6; border-radius: 6px; padding: 6px 8px; border-bottom: 0; }
+/* Measurements: equal, narrow value columns; the comment takes the rest of the width */
+.fi-measurements { table-layout: fixed; }
+.fi-measurements th { vertical-align: bottom; }
+.fi-measurements th.r { width: 92px; white-space: normal; }
 .br-ing td.fi-cpk { font-weight: 700; }
 .br-ing td.fi-cpk.ok { color: var(--br-hop-dark); }
 .br-ing td.fi-cpk.warn { color: #96601f; }

@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css" />
+  <link rel="stylesheet" href="batch-report.css?v=20261224" />
 </head>
 <body class="br-page">
 
@@ -47,7 +47,7 @@
     const UNDO_TEXT = 'You can undo this right after deleting. The deletion is recorded in the audit trail.';
     const PACK_FIELDS = [
       ['tpo_ppb', 'TPO ppb'], ['hso_ppb', 'HSO ppb'], ['do_ppb', 'DO ppb'], ['headspace_volume', 'HS vol.'],
-      ['pressure_bar', 'Pressure'], ['temp_c', 'Temp. (°C)'], ['co2_gl', 'CO2 g/l (20 °C)'],
+      ['pressure_bar', 'Pressure'], ['temp_c', 'Temp. (°C)'], ['co2_gl', 'CO2 g/l (20\u00a0°C)'],
     ];
     const KEG_FIELDS = [['keg_co2_gl', 'CO2 keg g/l'], ['keg_o2_ppb', 'Oxygen keg ppb']];
     // Each check is signed off by the operator(s), chosen from a list (wishlist #28);
@@ -335,10 +335,11 @@
       const rows = measurementsOf(s).map((m) => `<tr>
         <td><input class="br-in l" ${TIME_INPUT_ATTRS.replace('placeholder="hh:mm"', 'placeholder="00:00"')} data-measurement="${m.id}" data-field="measured_time" value="${val((m.measured_time || '').slice(0, 5))}" aria-label="Time"${dis()}></td>
         ${fields.map(([f, label]) => `<td><input class="br-in${outOfSpec(m[f], lim[f]) ? ' bad' : ''}" data-measurement="${m.id}" data-field="${f}" value="${val(m[f])}" inputmode="decimal" aria-label="${label}"${dis()}></td>`).join('')}
+        <td><input class="br-in l" data-measurement="${m.id}" data-field="comment" value="${val(m.comment)}" title="${val(m.comment)}" aria-label="Comment"${dis()}></td>
         <td>${page.canDelete ? `<button class="br-del" type="button" data-delete-measurement="${m.id}" aria-label="Delete measurement">${TRASH_ICON}</button>` : ''}</td></tr>`).join('');
-      return `<div class="br-table-wrap"><table class="br-ing" style="min-width:${keg ? 420 : 860}px;">
-        <thead><tr><th style="width:100px;">Time</th>${fields.map(([, label]) => `<th class="r">${escapeHtml(label)}</th>`).join('')}<th style="width:34px;"></th></tr></thead>
-        <tbody>${rows || `<tr><td colspan="${fields.length + 2}" class="small">No measurements yet.</td></tr>`}</tbody></table></div>
+      return `<div class="br-table-wrap"><table class="br-ing fi-measurements" style="min-width:${keg ? 500 : 950}px;">
+        <thead><tr><th style="width:70px;">Time</th>${fields.map(([, label]) => `<th class="r">${escapeHtml(label)}</th>`).join('')}<th>Comment</th><th style="width:34px;"></th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="${fields.length + 3}" class="small">No measurements yet.</td></tr>`}</tbody></table></div>
         ${page.canEdit ? `<div><button class="br-ghost" type="button" data-add-measurement="${s.id}">+ Measurement</button></div>` : ''}`;
     }
 
@@ -460,6 +461,7 @@
         if (el.dataset.measurement) {
           const m = page.measurements.find((x) => x.id === Number(el.dataset.measurement));
           if (f === 'measured_time') return saveRow('filling_measurements', m, { measured_time: el.value || null });
+          if (f === 'comment') return saveRow('filling_measurements', m, { comment: el.value.trim() || null });
           const v = parseNumberInput(el.value);
           if (v === undefined) { el.classList.add('bad'); el.title = 'Not a number'; return; }
           el.classList.remove('bad');
