@@ -456,10 +456,14 @@
       return `<input class="br-in l" data-id="${r.id}" data-field="${field}" value="${escapeHtml(value || '')}"
         placeholder="${escapeHtml(placeholder || '')}" aria-label="${escapeHtml(label)}"${page.canEdit ? '' : ' disabled'}>`;
     }
+    // The unit is chosen on the batch for an added line, and for a recipe line
+    // with no amount or no unit in the recipe (dose decided in the cellar, e.g.
+    // by pH titration; Jaap, 28-12).
+    const unitEditable = (r) => r.is_added || r.recipe_quantity === null || !String(r.unit || '').trim();
     function unitSelect(r) {
       const units = RATE_UNITS.includes(r.unit) || !r.unit ? RATE_UNITS : [r.unit, ...RATE_UNITS];
       return `<select class="br-in" data-id="${r.id}" data-field="unit" aria-label="Unit"${page.canEdit ? '' : ' disabled'}>
-        ${units.map((u) => `<option value="${escapeHtml(u)}"${u === r.unit ? ' selected' : ''}>${escapeHtml(u)}</option>`).join('')}</select>`;
+        ${r.unit ? '' : '<option value="" selected>unit</option>'}${units.map((u) => `<option value="${escapeHtml(u)}"${u === r.unit ? ' selected' : ''}>${escapeHtml(u)}</option>`).join('')}</select>`;
     }
     function dryHopTimingSelect(r) {
       const options = ['warm', 'cold_16', 'cold_8', 'cold_2', 'cold_0'];
@@ -614,7 +618,7 @@
         return `<tr>
           <td>${nameCell(r)}</td>
           <td style="width:90px;">${numberInput(r, 'quantity', r.quantity, quantityDiffers(r), 'Amount')}</td>
-          <td class="small" style="width:90px;">${r.is_added ? unitSelect(r) : escapeHtml(r.unit || '—')}</td>
+          <td class="small" style="width:90px;">${unitEditable(r) ? unitSelect(r) : escapeHtml(r.unit || '—')}</td>
           <td class="n" style="width:140px;">${yeastByRatio(r) ? '<span class="br-note">Calculated on brew day</span>'
             : perBrew && isBatchTotal(r) ? '<span class="br-note">batch total →</span>'
               : escapeHtml(formatAmount(amount))}${perBrew ? '' : zincGramsNote(r)}</td>
@@ -1025,7 +1029,7 @@
         } else if (field === 'deviation_reason' || field === 'timing' || field === 'lot_number') {
           saveRow(id, { [field]: el.value.trim() || null });
         } else if (field === 'unit') {
-          saveRow(id, { unit: el.value });
+          saveRow(id, { unit: el.value || null });
         }
       });
       // Picking from the ingredient list fires "input" right away; typing does not add.
