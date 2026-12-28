@@ -37,7 +37,7 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="beer-color.js"></script>
-  <script src="tasting.js?v=20261228a"></script>
+  <script src="tasting.js?v=20261228b"></script>
   <script>
     // Test managers: tests (new, results), taste profiles, aroma list, programs.
     // Views are in the hash: #tests, #new, #edit-3, #test-3, #profiles,
@@ -219,7 +219,7 @@
       const el = document.getElementById('ta-filled');
       if (!el) return;
       if (error) { el.innerHTML = errorHtml(error); return; }
-      form.rows = data.sort((a, b) => Number(b.is_core) - Number(a.is_core) || a.beer_name.localeCompare(b.beer_name)
+      form.rows = data.sort((a, b) => a.beer_name.localeCompare(b.beer_name)
         || tastingBatchCode(a).localeCompare(tastingBatchCode(b)) || a.package_format.localeCompare(b.package_format));
       if (form.isFresh && !form.search) {
         form.isFresh = false;
@@ -239,13 +239,14 @@
       const elsewhere = [...form.picked].filter(([key]) => !shown.has(key));
       const line = (r, key) => {
         const p = form.picked.get(key);
-        const notes = [r.is_core ? 'core beer' : '', p && p.test_type === 'true_to_brand' && !r.has_target ? 'no complete taste profile' : '', r.test_names ? `already in ${r.test_names.join(', ')}` : ''].filter(Boolean);
-        return `<div class="ta-sample"><label class="ta-check"><input type="checkbox" data-pick="${esc(key)}"${p ? ' checked' : ''}><span class="ta-grow"><b>${esc(r.beer_name)}</b><br><span class="ta-small">${esc(sampleLine(r))}</span>${notes.length ? `<br><span class="ta-small">${esc(notes.join(' · '))}</span>` : ''}</span></label>
+        const notes = [p && p.test_type === 'true_to_brand' && !r.has_target ? 'Nothing to compare with yet: a Description test may be needed first' : '', r.test_names ? `already in ${r.test_names.join(', ')}` : ''].filter(Boolean);
+        return `<div class="ta-sample"><label class="ta-check"><input type="checkbox" data-pick="${esc(key)}"${p ? ' checked' : ''}><span class="ta-grow"><b>${esc(r.beer_name)}</b><br><span class="ta-small">${esc(sampleLine(r))}</span>${r.has_target ? '' : '<br><span class="ta-pill warn">No complete taste description</span>'}${notes.length ? `<br><span class="ta-small">${esc(notes.join(' · '))}</span>` : ''}</span></label>
           ${p ? `<select class="ta-input" data-type="${esc(key)}" aria-label="Test for ${esc(r.beer_name)}">${options(TASTING_TYPES, p.test_type)}</select>` : ''}</div>`;
       };
       const rows = form.rows.filter((r) => !inTest.has([r.batch_number, r.tank_code || '', r.package_format].join('|')));
       const all = rows.length && rows.every((r) => form.picked.has(filledSampleKey(r)));
-      el.innerHTML = `${rows.length ? `<button type="button" class="ta-link" data-act="${all ? 'pick-none' : 'pick-all'}">${all ? 'Untick all' : `Tick all ${rows.length}`}</button>${rows.map((r) => line(r, filledSampleKey(r))).join('')}`
+      const without = new Set(rows.filter((r) => !r.has_target).map((r) => r.recipe_group_id)).size;
+      el.innerHTML = `${without ? `<p class="ta-small">${without} ${without === 1 ? 'beer has' : 'beers have'} no complete taste description yet.</p>` : ''}${rows.length ? `<button type="button" class="ta-link" data-act="${all ? 'pick-none' : 'pick-all'}">${all ? 'Untick all' : `Tick all ${rows.length}`}</button>${rows.map((r) => line(r, filledSampleKey(r))).join('')}`
         : `<p class="ta-sub">${form.search ? 'No bottles or cans found for this batch number.' : 'No bottles or cans were filled in this week.'}</p>`}
         ${elsewhere.length ? `<h3 style="margin-top:14px">Also chosen</h3>${elsewhere.map(([key, s]) => (s.recipe_id && !s.batch_id
           ? `<div class="ta-row between"><span>${esc(s.name)} · sample ${esc(s.sample_code)}</span><button type="button" class="ta-btn alt small" data-unpick="${esc(key)}">Remove</button></div>` : line(s, key))).join('')}` : ''}`;
@@ -334,17 +335,17 @@
       if (error) { draw(errorHtml(error)); return; }
       await addImages(recipeList);
       if (no !== renderNo) return;
-      draw(`<div><h1>Taste profiles</h1><p class="ta-sub">All active recipes. The texts are what tasters compare the beer with in a True to Brand test.</p></div>
+      draw(`<div><h1>Taste profiles</h1><p class="ta-sub">All active recipes. The texts are what tasters compare the beer with in a True to Brand test. A beer without all four texts is flagged when you make a test.</p></div>
         <input class="ta-input" type="search" id="ta-profile-search" placeholder="Search recipe" aria-label="Search recipe" value="${esc(profileSearch)}"><div class="ta-list" id="ta-profiles"></div>`);
       drawProfiles();
     }
     function drawProfiles() {
       const q = profileSearch.trim().toLowerCase();
       const rows = recipeList.filter((r) => !q || `${r.beer_name} ${r.recipe_name} ${r.beer_style || ''}`.toLowerCase().includes(q))
-        .sort((a, b) => Number(b.is_core) - Number(a.is_core) || a.beer_name.localeCompare(b.beer_name));
+        .sort((a, b) => a.beer_name.localeCompare(b.beer_name));
       document.getElementById('ta-profiles').innerHTML = rows.map((r) => {
         const n = targetCount(r);
-        return `<button type="button" data-go="#profile-${r.recipe_id}">${picture(r)}<span class="ta-grow"><b>${esc(r.beer_name)}</b><br><span class="ta-small">${esc([r.beer_style, r.is_core ? 'core beer' : ''].filter(Boolean).join(' · '))}</span></span><span class="ta-pill${n === 4 ? ' ok' : n ? ' warn' : ''}">${n === 4 ? 'Complete' : n ? `${n} of 4` : 'Empty'}</span></button>`;
+        return `<button type="button" data-go="#profile-${r.recipe_id}">${picture(r)}<span class="ta-grow"><b>${esc(r.beer_name)}</b><br><span class="ta-small">${esc(r.beer_style || '')}</span></span><span class="ta-pill${n === 4 ? ' ok' : n ? ' warn' : ''}">${n === 4 ? 'Complete' : n ? `${n} of 4` : 'Empty'}</span></button>`;
       }).join('') || '<p class="ta-sub" style="padding:14px">No recipe found.</p>';
     }
 
@@ -365,8 +366,7 @@
         ${fromTest ? '<p class="ta-ok">Filled in from the Description test. Check and adjust the texts, then save.</p>' : ''}
         <div class="ta-card"><div class="ta-row"><span id="ta-picture">${picture(row)}</span><div class="grow ta-row wrap"><button type="button" class="ta-btn alt small" data-act="choose-image">Choose picture</button>
           <button type="button" class="ta-btn alt small" data-act="remove-image" id="ta-remove-image"${row.image_path ? '' : ' hidden'}>Remove</button><input type="file" id="ta-image" accept="image/*" hidden></div></div>
-          <label class="ta-field">Name for tasters<input class="ta-input" type="text" id="ta-display" maxlength="120" placeholder="${esc(row.beer_name)}" value="${esc(row.display_name || '')}"></label>
-          <label class="ta-check"><input type="checkbox" id="ta-core"${row.is_core ? ' checked' : ''}><span><b>Core beer</b><br><span class="ta-small">Ticked by default in a new True to Brand test.</span></span></label></div>
+          <label class="ta-field">Name for tasters<input class="ta-input" type="text" id="ta-display" maxlength="120" placeholder="${esc(row.beer_name)}" value="${esc(row.display_name || '')}"></label></div>
         ${PROFILE_FIELDS.map((f) => `<label class="ta-field">${f.name}<textarea class="ta-input" id="ta-p-${f.code}" maxlength="2000">${esc(profile[f.code] || '')}</textarea></label>`).join('')}
         ${row.flavor_description ? `<details class="ta-card"><summary>Flavor description in the recipe</summary><p style="white-space:pre-line">${esc(row.flavor_description)}</p></details>` : ''}
         <label class="ta-field">Copy the texts from another recipe<select class="ta-input" id="ta-copy"><option value="">Choose a recipe</option>${recipeList.filter((r) => r.recipe_id !== recipeId && targetCount(r)).map((r) => `<option value="${r.recipe_id}">${esc(r.beer_name)}</option>`).join('')}</select></label>`,
@@ -401,7 +401,7 @@
         const up = await storage.upload(path, profile.newImage, { contentType: 'image/jpeg' });
         if (up.error) { button.disabled = false; setState(`Picture not saved: ${tastingErrorText(up.error)}`, true); return; }
       }
-      const row = { recipe_group_id: profile.recipe_group_id, display_name: document.getElementById('ta-display').value.trim() || null, is_core: document.getElementById('ta-core').checked, image_path: path, updated_by: user.id };
+      const row = { recipe_group_id: profile.recipe_group_id, display_name: document.getElementById('ta-display').value.trim() || null, image_path: path, updated_by: user.id };
       PROFILE_FIELDS.forEach((f) => { row[f.code] = document.getElementById(`ta-p-${f.code}`).value.trim() || null; });
       const { error } = await db.from('taste_profiles').upsert(row, { onConflict: 'recipe_group_id' });
       if (error) {

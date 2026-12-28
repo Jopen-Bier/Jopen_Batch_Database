@@ -24,9 +24,9 @@ assert.strictEqual(t.sampleTitle({ number: 2, sample_code: '5' }), 'Sample 5');
 assert.strictEqual(t.sampleLine({ number: 2 }), 'Blind sample');
 assert.deepStrictEqual(['Triple To The Tropics', 'Playground', '', '// Één Twee'].map(t.beerInitials), ['TT', 'PL', '?', 'ÉT']);
 
-// Proposal: core beers with a target, one HBT per batch and package
-const row = (batch_id, tank_id, package_format, is_core = true, has_target = true) => ({ batch_id, tank_id, package_format, is_core, has_target });
-const rows = [row(1, 15, 'can'), row(1, 17, 'can'), row(1, 15, 'bottle'), row(2, 11, 'can', false), row(3, 12, 'can', true, false)];
+// Proposal: beers with a complete taste description, one HBT per batch and package
+const row = (batch_id, tank_id, package_format, has_target = true) => ({ batch_id, tank_id, package_format, has_target });
+const rows = [row(1, 15, 'can'), row(1, 17, 'can'), row(1, 15, 'bottle'), row(2, 11, 'can', false)];
 assert.deepStrictEqual(t.proposedSampleKeys(rows, 'true_to_brand'), ['1|15|can', '1|15|bottle']);
 assert.deepStrictEqual(t.proposedSampleKeys(rows, 'hedonic'), []);
 

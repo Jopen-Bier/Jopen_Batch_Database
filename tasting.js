@@ -62,15 +62,15 @@ function beerInitials(name) {
 }
 
 /**
- * Samples ticked for a new test: for True to Brand the core beers with a
- * target, one HBT per batch and package (the rest is optional); else none.
+ * Samples ticked for a new test: for True to Brand the beers with a complete
+ * taste description, one HBT per batch and package (the rest is optional); else none.
  */
 function proposedSampleKeys(rows, testType) {
   if (testType !== 'true_to_brand') return [];
   const seen = new Set();
   return rows.filter((r) => {
     const beer = r.batch_id + '|' + r.package_format;
-    if (!r.is_core || !r.has_target || seen.has(beer)) return false;
+    if (!r.has_target || seen.has(beer)) return false;
     seen.add(beer);
     return true;
   }).map(filledSampleKey);
