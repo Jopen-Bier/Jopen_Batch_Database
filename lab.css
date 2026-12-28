@@ -75,4 +75,20 @@ table.lab tr.overdue td { background: #fdf3f0; }
 .lab-params label { font-size: 0.9em; display: flex; gap: 6px; align-items: center; }
 .lab-dialog .lab-msg { color: var(--bad); font-size: 0.9em; min-height: 1.2em; margin-top: 8px; }
 .lab-no-access { padding: 40px 0; color: #555; }
+/* Physical results (lab.html): full width, banded rows, value cells filled
+   green / orange / red as in the Excel control charts. */
+main.lab-main.lab-full { max-width: none; }
+#lab-results-table tbody tr:nth-child(odd) td { background: #f3f3f1; }
+#lab-results-table tbody tr:nth-child(even) td { background: #e6e6e2; }
+#lab-results-table td { border-bottom: 1px solid #d6d6d0; }
+#lab-results-table td.lab-cell.in_spec { background: #c6efce; }
+#lab-results-table td.lab-cell.warning { background: #ffd8a6; }
+#lab-results-table td.lab-cell.out_of_spec { background: #ffc0bd; }
+#lab-results-table td.lab-cell .lab-val.in_spec { color: #0f5a1e; }
+#lab-results-table td.lab-cell .lab-val.warning { color: #7a3c00; }
+#lab-results-table td.lab-cell .lab-val.out_of_spec { color: #8a0f0a; }
+#lab-results-table td.lab-cell .lab-lim { color: #3f3f3a; }
+#lab-results-table .lab-nowrap { white-space: nowrap; }
+#lab-results-table .lab-beer { min-width: 150px; }
+#lab-results-table .lab-note { min-width: 120px; max-width: 260px; font-size: 0.9em; color: #444; }
 @media (max-width: 699px) { main.lab-main { padding: 16px; } }
