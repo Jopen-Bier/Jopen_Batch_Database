@@ -73,7 +73,7 @@ const raw = g.sections.find((x) => x.key === 'raw');
 assert.deepStrictEqual(raw.groups[0].items.map((r) => r.batchNumber), ['26345', '26346', '26351']);
 assert.strictEqual(raw.count, 3);
 const cellar = g.sections.find((x) => x.key === 'cellar');
-assert.deepStrictEqual(cellar.groups.map((x) => x.label), ['Fermentation', 'Lagering']);
+assert.deepStrictEqual(cellar.groups.map((x) => x.label), ['Jopenkerk', 'Fermentation', 'Lagering']);
 assert.strictEqual(cellar.count, 0);
 assert.strictEqual(g.summary.find((x) => x.stage === 'raw').count, 3);
 assert.strictEqual(g.attentionTotal, 0);
@@ -92,7 +92,7 @@ assert.strictEqual(ga.attentionTotal, 1);
 // stage pills: only the chosen blocks; Cellar keeps only the chosen stage; summary unchanged
 const gs = s.groupActiveBatches(rows, { stages: ['raw', 'lagering'] });
 assert.deepStrictEqual(gs.sections.map((x) => x.key), ['raw', 'cellar']);
-assert.deepStrictEqual(gs.sections[1].groups.map((x) => x.stage), ['lagering']);
+assert.deepStrictEqual(gs.sections[1].groups.map((x) => x.stage), ['jk', 'lagering']);
 assert.strictEqual(gs.sections[0].count, 3);
 assert.strictEqual(gs.summary.length, g.summary.length);
 assert.deepStrictEqual(gs.summary.filter((x) => x.on).map((x) => x.stage), ['raw', 'lagering']);
@@ -219,5 +219,24 @@ assert.deepStrictEqual(s.tankBadge('HBT18 · HBT18'), { text: 'HBT18', title: ''
 assert.deepStrictEqual(s.tankBadge('HBT13 · HBT18 · HBT15'), { text: 'HBT+', title: '3 HBTs: HBT13 · HBT18 · HBT15' });
 assert.deepStrictEqual(s.tankBadge('HBT17 · HBT16 · HBT13 · HBT18 · HBT18 · HBT16'), { text: 'HBT+', title: '4 HBTs: HBT17 · HBT16 · HBT13 · HBT18' });
 assert.deepStrictEqual(s.tankBadge(null), { text: '', title: '' });
+
+// Jopenkerk group in Cellar (Jaap, 28-12): the tank's location decides; no tank = the recipe's brewhouse
+const cel = (o) => s.toBatchRow({ id: o.id, batch_number: String(o.id), glt_tank: o.glt || null, lt_tank: o.lt || null, recipes: { location: o.loc } }, { stage: o.stage });
+const jkRows = [
+  cel({ id: 1, stage: 'fermentation', glt: { code: 'CKT2', location: 'jk' }, loc: 'jk' }),
+  cel({ id: 2, stage: 'lagering', glt: { code: 'CKT2', location: 'jk' }, lt: { code: 'LT13', location: 'wp' }, loc: 'jk' }),   // moved to WP
+  cel({ id: 3, stage: 'lagering', glt: { code: 'CKT5', location: 'jk' }, loc: 'jk' }),
+  cel({ id: 4, stage: 'fermentation', glt: { code: 'GLT41', location: 'wp' }, loc: 'wp' }),
+  cel({ id: 5, stage: 'fermentation', loc: 'jk' }),   // no tank yet
+];
+assert.deepStrictEqual(jkRows.map((r) => r.location), ['jk', 'wp', 'jk', 'wp', 'jk']);
+const gk = s.groupActiveBatches(jkRows).sections.find((x) => x.key === 'cellar');
+assert.deepStrictEqual(gk.groups.map((x) => [x.label, x.items.map((r) => r.id)]),
+  [['Jopenkerk', [1, 3, 5]], ['Fermentation', [4]], ['Lagering', [2]]]);
+assert.strictEqual(gk.count, 5);
+const gkw = s.groupActiveBatches(jkRows, { location: 'wp' }).sections.find((x) => x.key === 'cellar');
+assert.deepStrictEqual(gkw.groups.map((x) => x.label), ['Fermentation', 'Lagering']);
+const gkj = s.groupActiveBatches(jkRows, { location: 'jk' }).sections.find((x) => x.key === 'cellar');
+assert.deepStrictEqual(gkj.groups.map((x) => [x.label, x.items.length]), [['Jopenkerk', 3]]);
 
 console.log('batch-stages: all tests passed');

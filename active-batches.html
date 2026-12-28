@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228c" />
 </head>
 <body class="br-page">
 
@@ -47,8 +47,8 @@
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
-  <script src="batch-stages.js"></script>
-  <script src="batch-report-shell.js"></script>
+  <script src="batch-stages.js?v=20261228c"></script>
+  <script src="batch-report-shell.js?v=20261228c"></script>
   <script>
     let allRows = [];
     const view = { q: '', location: '', attentionOnly: false, stages: [] };
@@ -68,7 +68,7 @@
         .neq('stage', 'closed')
         .order('batch_id')),
       fetchAllRows(supabaseClient.from('batches')
-        .select('id, batch_number, name, brew_count, order_picking_date, order_picking_completed_at, glt_empty, glt_tank:tanks!batches_glt_tank_id_fkey(code), lt_tank:tanks!batches_lt_tank_id_fkey(code), recipes(name, version_major, version_minor, location)')
+        .select('id, batch_number, name, brew_count, order_picking_date, order_picking_completed_at, glt_empty, glt_tank:tanks!batches_glt_tank_id_fkey(code, location), lt_tank:tanks!batches_lt_tank_id_fkey(code, location), recipes(name, version_major, version_minor, location)')
         .or('status.is.null,status.neq.completed')
         .order('id'))]);
       if (stages.error || batches.error) throw (stages.error || batches.error);

@@ -28,7 +28,8 @@ const ACTIVE_SECTIONS = [
     rule: 'Batch created · not brewed yet' },
   { key: 'brewing', title: 'Brewing', stages: ['brewing'],
     rule: 'Brew 1 has started · until the last brew is done' },
-  { key: 'cellar',  title: 'Cellar', stages: ['fermentation', 'lagering'],
+  // jkGroup: beers in a Jopenkerk tank get their own group, fermentation and lagering together (Jaap, 28-12)
+  { key: 'cellar',  title: 'Cellar', stages: ['fermentation', 'lagering'], jkGroup: true,
     rule: 'Last brew done · until Processing has a date; partly processed: also here until “GLT empty?” is Yes' },
   { key: 'hbt',     title: 'HBT', stages: ['hbt'],
     rule: 'Processing has a date · until the first filling input; filled from several HBTs: also here until every HBT is finished' },
@@ -89,7 +90,9 @@ function toBatchRow(batch, stageRow) {
     name: batch.name || recipe.name || '',
     version: versionText(recipe.version_major, recipe.version_minor),
     versionSort: (recipe.version_major ?? 1) * 1000 + (recipe.version_minor ?? 0),
-    location: recipe.location || null,
+    // where the beer is now: the location of its tank (lager tank, else fermentation tank);
+    // no tank yet: the recipe's brewhouse. A JK beer moved to the Waarderpolder counts as WP (28-12).
+    location: ((batch.lt_tank || batch.glt_tank) && (batch.lt_tank || batch.glt_tank).location) || recipe.location || null,
     brewCount: batch.brew_count,
     orderPickingDate: batch.order_picking_date || null,
     orderPickingComplete: !!batch.order_picking_completed_at,
@@ -212,10 +215,15 @@ function groupActiveBatches(rows, { q = '', location = '', attentionOnly = false
   // stages (a block with several stages, Cellar, keeps only the chosen ones)
   const chosen = (code) => !stages.length || stages.includes(code);
   const sections = ACTIVE_SECTIONS.filter((sec) => sec.stages.some(chosen)).map((sec) => {
-    const groups = sec.stages.filter(chosen).map((code) => {
-      const items = rowsInStage(visible, code).sort(compareByTank);
+    const codes = sec.stages.filter(chosen);
+    const jk = sec.jkGroup && location !== 'wp';
+    const groups = codes.map((code) => {
+      const items = rowsInStage(visible, code).filter((r) => !(jk && r.location === 'jk')).sort(compareByTank);
       return { stage: code, label: sec.stages.length > 1 ? stageInfo(code).label : '', items };
     });
+    // Jopenkerk first: its few tanks hold fermenting and lagering beer together
+    if (jk) groups.unshift({ stage: 'jk', label: 'Jopenkerk', items: codes.flatMap((code) => rowsInStage(visible, code)).filter((r) => r.location === 'jk').sort(compareByTank) });
+    if (jk && location === 'jk') groups.splice(1);   // JK filter: only the Jopenkerk group
     const items = groups.flatMap((g) => g.items);
     return { ...sec, groups, count: items.length, attentionCount: items.filter((r) => r.attention.length).length };
   });
