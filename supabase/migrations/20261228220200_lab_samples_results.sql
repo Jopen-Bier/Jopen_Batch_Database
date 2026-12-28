@@ -26,6 +26,14 @@ insert into public.permission_modules (module_key, name, sort_order)
 values ('lab', 'Lab', 18)
 on conflict (module_key) do nothing;
 
+-- Rights at the start (Jaap, 28-12): QA (and admin) edit, every other role
+-- views. Changed later in Role management.
+insert into public.role_permissions (role_id, module_key, can_view, can_edit, can_delete)
+select r.id, 'lab', true, m.manages, m.manages
+from public.roles r
+cross join lateral (select r.name in ('admin', 'QA') as manages) m
+on conflict do nothing;
+
 -- 1. Lab requests --------------------------------------------------------
 
 create table public.lab_requests (
