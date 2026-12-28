@@ -12,13 +12,13 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="lab.css" />
+  <link rel="stylesheet" href="lab.css?v=20261229" />
 </head>
 <body>
 
   <div id="jopen-nav"></div>
 
-  <main class="jopen-pagina lab-main">
+  <main class="jopen-pagina lab-main lab-full">
     <h1>Lab</h1>
     <nav class="jopen-tabs" role="tablist" aria-label="Lab" id="lab-tabs">
       <button type="button" role="tab" data-tab="entry" aria-selected="false" hidden>Result entry <span class="jopen-tab-count" id="lab-count-entry"></span></button>
@@ -548,7 +548,15 @@
       const p = r.param;
       const text = p.value_type === 'number' ? formatValue(r.value_number, p.decimals)
         : p.value_type === 'pass_fail' ? (r.value_bool ? 'Go' : 'No go') : (r.value_bool ? 'Detected' : 'Not detected');
-      return `<td><span class="lab-val ${r.verdict}">${escapeHtml(text)}</span><span class="lab-lim">${escapeHtml(formatLimits(r, p.decimals))}</span></td>`;
+      return `<td class="lab-cell ${r.verdict}"><span class="lab-val ${r.verdict}">${escapeHtml(text)}</span><span class="lab-lim">${escapeHtml(formatLimits(r, p.decimals))}</span></td>`;
+    }
+
+    const dayText = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const clockText = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    // When the sample was analysed: the newest measured_at of its results.
+    function analysedAt(s) {
+      const times = s.results.map(r => r.measured_at).filter(Boolean).sort();
+      return times.length ? { last: times.at(-1), first: times[0] } : null;
     }
 
     function renderResults() {
@@ -557,17 +565,22 @@
       const table = $('lab-results-table');
       if (!list.length) { table.innerHTML = '<tbody><tr><td class="lab-empty">No results for these filters.</td></tr></tbody>'; return; }
       const cols = RESULT_COLUMNS.map(c => page.params.find(p => p.code === c)).filter(Boolean);
-      table.innerHTML = `<thead><tr><th>Sampled</th><th>Location · batch</th><th>Beer</th><th>Stage</th>
+      table.innerHTML = `<thead><tr><th>Sampled</th><th>Beer</th><th>Batch</th><th>Location</th><th>Comment</th><th>Time</th><th>Analysed</th>
         ${cols.map(p => `<th>${escapeHtml(p.name)}<span class="lab-unit">${escapeHtml(p.unit || '')}</span></th>`).join('')}<th>Other</th><th class="n">FTR</th></tr></thead><tbody>` +
         list.map(s => {
           const by = new Map(s.results.map(r => [r.code, r]));
           const other = s.results.filter(r => !RESULT_COLUMNS.includes(r.code) && r.verdict !== 'no_value');
           const ftr = ftrPercent(s.results);
-          return `<tr title="${escapeHtml(s.comment || '')}">
-            <td class="lab-muted">${escapeHtml(timeText(s.sampled_at))}</td>
-            <td><b>${escapeHtml(s.tank || s.location || '—')}</b> ${escapeHtml(s.batch_number)}</td>
-            <td>${escapeHtml(s.beer)}${s.comment ? `<span class="lab-lim">${escapeHtml(s.comment)}</span>` : ''}</td>
-            <td>${escapeHtml(labStageLabel(s.stage))}${s.package_type ? `<span class="lab-lim">${escapeHtml(s.package_type)}</span>` : ''}</td>
+          const an = analysedAt(s);
+          const place = [labStageLabel(s.stage), s.package_type].filter(Boolean).join(' · ');
+          return `<tr>
+            <td class="lab-nowrap">${escapeHtml(dayText(s.sampled_at))}</td>
+            <td class="lab-beer">${escapeHtml(s.beer)}</td>
+            <td class="lab-nowrap"><b>${escapeHtml(s.batch_number)}</b></td>
+            <td class="lab-nowrap"><b>${escapeHtml(s.tank || s.location || '—')}</b><span class="lab-lim">${escapeHtml(place)}</span></td>
+            <td class="lab-note">${escapeHtml(s.comment || '')}</td>
+            <td class="lab-nowrap">${escapeHtml(clockText(s.sampled_at))}</td>
+            <td class="lab-nowrap"${an && an.first !== an.last ? ` title="First value ${escapeHtml(timeText(an.first))}"` : ''}>${an ? escapeHtml(timeText(an.last)) : '<span class="lab-muted">–</span>'}</td>
             ${cols.map(p => valueCell(by.get(p.code))).join('')}
             <td>${other.map(r => `<span class="lab-val ${r.verdict}">${escapeHtml(r.param.name)} ${escapeHtml(r.param.value_type === 'number' ? formatValue(r.value_number, r.param.decimals) : (r.value_bool ? (r.param.value_type === 'pass_fail' ? 'Go' : 'Detected') : (r.param.value_type === 'pass_fail' ? 'No go' : 'Not detected')))}</span>`).join('<br>') || '<span class="lab-muted">–</span>'}</td>
             <td class="n">${ftr === null ? '–' : ftr + ' %'}</td></tr>`;
