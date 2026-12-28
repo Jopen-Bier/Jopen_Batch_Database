@@ -24,7 +24,10 @@ create table public.lab_parameters (
   value_type text not null default 'number'
     check (value_type in ('number', 'presence', 'pass_fail', 'text')),
   decimals smallint check (decimals between 0 and 4),
-  agar text check (agar in ('nbb_a', 'nbb_b', 'wln', 'rr', 'macconkey')),
+  -- Micro: the agar, and what is counted on it (NBB-A and WLN carry both
+  -- bacteria and yeast). WLD is only in the history before 2026.
+  agar text check (agar in ('nbb_a', 'nbb_b', 'wln', 'rr', 'macconkey', 'wld')),
+  organism text check (organism in ('bacteria', 'yeast')),
   -- The recipe_specs column that holds the beer's target. 'co2_by_package'
   -- takes co2_bottle, co2_can or co2_keg from the sample's package.
   recipe_target text check (recipe_target in (
@@ -35,7 +38,7 @@ create table public.lab_parameters (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   updated_by uuid references public.users(id),
-  check (category = 'micro' or agar is null)
+  check (category = 'micro' or (agar is null and organism is null))
 );
 comment on table public.lab_parameters is
   'Lab parameters (alcohol, RE, pH, WLN, ...). The target comes from recipe_specs (recipe_target) or from the spec rule.';
@@ -60,6 +63,8 @@ create table public.lab_spec_rules (
   -- 'absolute': the limits are values (e.g. WLN TL+ 25 cfu/100 ml, TPO TL+ 150 ppb).
   limit_mode text not null check (limit_mode in ('deviation', 'absolute')),
   target_value numeric,
+  -- Added to the target, e.g. CO2 at processing = recipe target + 0.2.
+  target_offset numeric not null default 0,
   tl_low numeric,
   cl_low numeric,
   cl_high numeric,
@@ -180,7 +185,8 @@ language sql stable set search_path = public, pg_temp as $$
          case when r.limit_mode = 'deviation' then t.target + r.tl_high else r.tl_high end
   from rule r
   cross join lateral (
-    select coalesce(r.target_value, (select value from recipe_target where parameter_id = p_parameter_id)) as target
+    select coalesce(r.target_value, (select value from recipe_target where parameter_id = p_parameter_id))
+           + r.target_offset as target
   ) t
   where r.limit_mode = 'absolute' or t.target is not null;
 $$;
@@ -216,27 +222,30 @@ revoke truncate on public.lab_parameters, public.lab_spec_rules from authenticat
 revoke insert, update, delete, truncate on public.lab_spec_rules_history from authenticated;
 
 -- 6. The parameters from the spec bible and the control charts.
-insert into public.lab_parameters (code, name, unit, category, value_type, decimals, agar, recipe_target, sort_order) values
-  ('alcohol',          'Alcohol',              '% v/v',     'physical', 'number',    2, null, 'alcohol',          10),
-  ('original_extract', 'Original extract',     '°P',        'physical', 'number',    2, null, 'original_extract', 20),
-  ('final_extract',    'Residual extract',     '°P',        'physical', 'number',    2, null, 'final_extract',    30),
-  ('adf',              'ADF',                  '%',         'physical', 'number',    1, null, 'adf_pct',          40),
-  ('ph',               'pH',                   null,        'physical', 'number',    2, null, 'ph',               50),
-  ('turbidity_lab',    'Haze (lab)',           'EBC',       'physical', 'number',    1, null, 'turbidity_lab',    60),
-  ('color',            'Colour',               'EBC',       'physical', 'number',    1, null, 'color',            70),
-  ('bitterness',       'Bitterness',           'EBU',       'physical', 'number',    1, null, 'bitterness',       80),
-  ('foam',             'Foam',                 's',         'physical', 'number',    0, null, null,               90),
-  ('co2',              'CO2 at 20 °C',         'g/L',       'physical', 'number',    2, null, 'co2_by_package',  100),
-  ('headspace_o2',     'HSO',                  'ppb',       'physical', 'number',    0, null, 'headspace_o2',    110),
-  ('dissolved_o2',     'DO',                   'ppb',       'physical', 'number',    0, null, 'dissolved_o2',    120),
-  ('tpo',              'TPO',                  'ppb',       'physical', 'number',    0, null, null,              130),
-  ('pasteurization',   'Pasteurisation',       'PU',        'physical', 'number',    1, null, null,              140),
-  ('sulphite',         'Sulphite (SO3)',       'mg/L',      'physical', 'number',    1, null, null,              150),
-  ('nagardo',          'Nagardo',              'ppm',       'physical', 'number',    1, null, null,              160),
-  ('gluten',           'Gluten',               'ppm',       'physical', 'number',    0, null, null,              170),
-  ('taste',            'Taste',                null,        'sensory',  'pass_fail', null, null, null,           200),
-  ('wln',              'WLN · aerobic bacteria and yeast',  'cfu/100 ml', 'micro', 'number', 0, 'wln',       null, 300),
-  ('nbb_a',            'NBB-A · anaerobic bacteria',        'cfu/100 ml', 'micro', 'number', 0, 'nbb_a',     null, 310),
-  ('rr',               'RR · lactic acid bacteria',         'cfu/100 ml', 'micro', 'number', 0, 'rr',        null, 320),
-  ('macconkey',        'MacConkey · Gram-negative bacteria','cfu/100 ml', 'micro', 'number', 0, 'macconkey', null, 330),
-  ('nbb_b',            'NBB-B · beer spoilers',             null,         'micro', 'presence', null, 'nbb_b', null, 340);
+insert into public.lab_parameters (code, name, unit, category, value_type, decimals, agar, organism, recipe_target, sort_order, is_active) values
+  ('alcohol',            'Alcohol',                           '% v/v',      'physical', 'number',    2, null, null, 'alcohol',          10, true),
+  ('original_extract',   'Original extract',                  '°P',         'physical', 'number',    2, null, null, 'original_extract', 20, true),
+  ('final_extract',      'Residual extract',                  '°P',         'physical', 'number',    2, null, null, 'final_extract',    30, true),
+  ('adf',                'ADF',                               '%',          'physical', 'number',    1, null, null, 'adf_pct',          40, true),
+  ('ph',                 'pH',                                null,         'physical', 'number',    2, null, null, 'ph',               50, true),
+  ('turbidity_lab',      'Haze (lab)',                        'EBC',        'physical', 'number',    1, null, null, 'turbidity_lab',    60, true),
+  ('color',              'Colour',                            'EBC',        'physical', 'number',    1, null, null, 'color',            70, true),
+  ('bitterness',         'Bitterness',                        'EBU',        'physical', 'number',    1, null, null, 'bitterness',       80, true),
+  ('foam',               'Foam',                              's',          'physical', 'number',    0, null, null, null,               90, true),
+  ('co2',                'CO2 at 20 °C',                      'g/L',        'physical', 'number',    2, null, null, 'co2_by_package',  100, true),
+  ('headspace_o2',       'HSO',                               'ppb',        'physical', 'number',    0, null, null, 'headspace_o2',    110, true),
+  ('dissolved_o2',       'DO',                                'ppb',        'physical', 'number',    0, null, null, 'dissolved_o2',    120, true),
+  ('tpo',                'TPO',                               'ppb',        'physical', 'number',    0, null, null, null,              130, true),
+  ('pasteurization',     'Pasteurisation',                    'PU',         'physical', 'number',    1, null, null, null,              140, true),
+  ('sulphite',           'Sulphite (SO3)',                    'mg/L',       'physical', 'number',    1, null, null, null,              150, true),
+  ('nagardo',            'Nagardo',                           'ppm',        'physical', 'number',    1, null, null, null,              160, true),
+  ('gluten',             'Gluten',                            'ppm',        'physical', 'number',    0, null, null, null,              170, true),
+  ('taste',              'Taste',                             null,         'sensory',  'pass_fail', null, null, null, null,           200, true),
+  ('nbb_a_bacteria',     'NBB-A · anaerobic bacteria',        'cfu/100 ml', 'micro',    'number',    0, 'nbb_a', 'bacteria', null,     300, true),
+  ('nbb_a_yeast',        'NBB-A · yeast',                     'cfu/100 ml', 'micro',    'number',    0, 'nbb_a', 'yeast',    null,     305, true),
+  ('wln_bacteria',       'WLN · aerobic bacteria',            'cfu/100 ml', 'micro',    'number',    0, 'wln',   'bacteria', null,     310, true),
+  ('wln_yeast',          'WLN · yeast',                       'cfu/100 ml', 'micro',    'number',    0, 'wln',   'yeast',    null,     315, true),
+  ('rr_bacteria',        'RR · lactic acid bacteria',         'cfu/100 ml', 'micro',    'number',    0, 'rr',    'bacteria', null,     320, true),
+  ('macconkey_bacteria', 'MacConkey · Gram-negative bacteria','cfu/100 ml', 'micro',    'number',    0, 'macconkey', 'bacteria', null, 330, true),
+  ('nbb_b',              'NBB-B · beer spoilers',             null,         'micro',    'presence',  null, 'nbb_b', 'bacteria', null,  340, true),
+  ('wld_bacteria',       'WLD · bacteria (history only)',     'cfu/100 ml', 'micro',    'number',    0, 'wld',   'bacteria', null,     390, false);
