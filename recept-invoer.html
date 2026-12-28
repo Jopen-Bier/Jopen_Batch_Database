@@ -2248,6 +2248,7 @@ function fillExtraFields(fermData, procData) {
 const RE_STAY_KEY = 're-after-save';
 function stayInRecipe(recipeId, text) {
   try { sessionStorage.setItem(RE_STAY_KEY, JSON.stringify({ id: String(recipeId), scrollY: window.scrollY, text })); } catch (e) { /* storage blocked: just reopen */ }
+  if (recipeEditLock) recipeEditLock.keepForReload();   // the reopened editor claims it again
   setTimeout(() => { window.location.href = `recept-invoer.html?id=${encodeURIComponent(recipeId)}`; }, 600);
 }
 function restoreAfterSave(recipeId) {
@@ -2727,7 +2728,7 @@ async function acquireRecipeEditLock() {
     takeOver.addEventListener('click', async () => {
       if (!confirm(`${editLockTitle(res)}. Take over? Their unsaved changes cannot be saved any more.`)) return;
       const again = await recipeEditLock.acquire(true);
-      if (again.acquired) window.location.reload();
+      if (again.acquired) { recipeEditLock.keepForReload(); window.location.reload(); }
     });
   }
 }

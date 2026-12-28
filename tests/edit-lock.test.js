@@ -96,5 +96,71 @@ function fakeWindow() {
   client = fakeClient({ list_edit_locks: { data: null, error: { message: 'no' } } });
   assert.strictEqual((await loadEditLocks(client, 'recipe')).size, 0);
 
+  // 9. Leaving the page: release goes out as a keepalive fetch with the session token
+  const fetches = [];
+  client = fakeClient({ acquire_edit_lock: { data: { acquired: true }, error: null },
+                        renew_edit_lock: { data: true, error: null }, release_edit_lock: { data: null, error: null } });
+  let token = 'tok-1';
+  client.auth = { getSession: async () => ({ data: { session: { access_token: token } } }) };
+  win = fakeWindow(); timers = fakeTimers();
+  lock = createEditLock(client, 'recipe', 'g-5', { ...timers, win,
+    api: { url: 'https://x.supabase.co', key: 'pub-key' },
+    fetchFn: (url, init) => { fetches.push([url, init]); return Promise.resolve({ ok: true }); } });
+  await lock.acquire(); lock.startHeartbeat();
+  token = 'tok-2';                       // refreshed session: picked up at the next renewal
+  await timers.t.fn();
+  await win.listeners.pagehide();
+  assert.strictEqual(fetches.length, 1);
+  assert.strictEqual(fetches[0][0], 'https://x.supabase.co/rest/v1/rpc/release_edit_lock');
+  assert.strictEqual(fetches[0][1].keepalive, true);
+  assert.strictEqual(fetches[0][1].method, 'POST');
+  assert.strictEqual(fetches[0][1].headers.apikey, 'pub-key');
+  assert.strictEqual(fetches[0][1].headers.Authorization, 'Bearer tok-2');
+  assert.deepStrictEqual(JSON.parse(fetches[0][1].body), { p_type: 'recipe', p_key: 'g-5' });
+  assert.ok(!client.calls.some((c) => c[0] === 'release_edit_lock'), 'no cancelled normal request as well');
+  assert.strictEqual(lock.isHeld(), false);
+  assert.strictEqual(timers.t.cleared, true);
+  await win.listeners.pagehide();         // a second pagehide sends nothing
+  assert.strictEqual(fetches.length, 1);
+
+  // 10. keepForReload: the page reopens itself, so leaving does not release
+  fetches.length = 0;
+  client = fakeClient({ acquire_edit_lock: { data: { acquired: true }, error: null }, release_edit_lock: { data: null, error: null } });
+  client.auth = { getSession: async () => ({ data: { session: { access_token: 't' } } }) };
+  win = fakeWindow();
+  lock = createEditLock(client, 'recipe', 'g-6', { ...fakeTimers(), win, api: { url: 'https://x', key: 'k' },
+    fetchFn: (u, i) => { fetches.push([u, i]); return Promise.resolve(); } });
+  await lock.acquire(); lock.startHeartbeat();
+  lock.keepForReload();
+  await win.listeners.pagehide();
+  assert.strictEqual(fetches.length, 0);
+  assert.ok(!client.calls.some((c) => c[0] === 'release_edit_lock'));
+  // ...and a new acquire on the same object clears the flag again
+  await lock.acquire(); lock.startHeartbeat();
+  await win.listeners.pagehide();
+  assert.strictEqual(fetches.length, 1);
+
+  // 11. No session token known: falls back to the normal release request
+  client = fakeClient({ acquire_edit_lock: { data: { acquired: true }, error: null }, release_edit_lock: { data: null, error: null } });
+  client.auth = { getSession: async () => ({ data: { session: null } }) };
+  win = fakeWindow(); fetches.length = 0;
+  lock = createEditLock(client, 'recipe', 'g-7', { ...fakeTimers(), win, api: { url: 'https://x', key: 'k' },
+    fetchFn: (u, i) => { fetches.push([u, i]); return Promise.resolve(); } });
+  await lock.acquire(); lock.startHeartbeat();
+  await win.listeners.pagehide();
+  assert.strictEqual(fetches.length, 0);
+  assert.deepStrictEqual(client.calls[client.calls.length - 1], ['release_edit_lock', { p_type: 'recipe', p_key: 'g-7' }]);
+
+  // 12. A fetch that throws synchronously still releases via the normal request
+  client = fakeClient({ acquire_edit_lock: { data: { acquired: true }, error: null }, release_edit_lock: { data: null, error: null } });
+  client.auth = { getSession: async () => ({ data: { session: { access_token: 't' } } }) };
+  win = fakeWindow();
+  lock = createEditLock(client, 'recipe', 'g-8', { ...fakeTimers(), win, api: { url: 'https://x', key: 'k' },
+    fetchFn: () => { throw new Error('keepalive not supported'); } });
+  await lock.acquire(); lock.startHeartbeat();
+  await win.listeners.pagehide();
+  assert.deepStrictEqual(client.calls[client.calls.length - 1], ['release_edit_lock', { p_type: 'recipe', p_key: 'g-8' }]);
+  assert.strictEqual(lock.isHeld(), false);
+
   console.log('edit-lock tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
