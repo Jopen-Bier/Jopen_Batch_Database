@@ -89,15 +89,16 @@ function metingenPlace(location, note, hbtNumber, category) {
   if (/^fles/i.test(loc)) return { stage: 'end_product', tank: hbtTank, package_type: 'bottle' };
   if (/^fust/i.test(loc)) return { stage: 'end_product', tank: hbtTank, package_type: 'keg' };
   if ((m = /^hbt\s*(\d+)/i.exec(loc))) return { stage: 'hbt', tank: tank('HBT', m[1]), package_type: packageFromNote };
-  if ((m = /^glt\s*(\d+)/i.exec(loc))) return { stage: 'fermentation', tank: tank('GLT', m[1]), package_type: null };
-  if ((m = /^lt\s*(\d+)/i.exec(loc))) return { stage: 'lagering', tank: tank('LT', m[1]), package_type: null };
+  // GLT and LT are both "cellar": a sample does not say whether the beer is fermenting or lagering.
+  if ((m = /^glt\s*(\d+)/i.exec(loc))) return { stage: 'cellar', tank: tank('GLT', m[1]), package_type: null };
+  if ((m = /^lt\s*(\d+)/i.exec(loc))) return { stage: 'cellar', tank: tank('LT', m[1]), package_type: null };
   if ((m = /^tt\s*(\d+)/i.exec(loc))) return { stage: 'processing', tank: tank('TT', m[1]), package_type: null };
-  if (/^brouwsel/i.test(loc)) return { stage: 'fermentation', tank: null, package_type: null };
+  if (/^brouwsel/i.test(loc)) return { stage: 'cellar', tank: null, package_type: null };
   if (/^(na pasteur|cube)/i.test(loc)) return { stage: 'end_product', tank: hbtTank, package_type: null };
   if (/^processing/i.test(loc)) return { stage: 'processing', tank: null, package_type: null };
   const byCategory = {
-    afvullen: 'end_product', helderbiertank: 'hbt', lagertank: 'lagering', '(gist)lagertank': 'fermentation',
-    brouwen: 'fermentation', verwerking: 'processing', barrelroom: 'lagering',
+    afvullen: 'end_product', helderbiertank: 'hbt', lagertank: 'cellar', '(gist)lagertank': 'cellar',
+    brouwen: 'cellar', verwerking: 'processing', barrelroom: 'cellar',
   };
   const cat = text(category).toLowerCase().replace(/\s+jk$/, '');
   if (byCategory[cat]) return { stage: byCategory[cat], tank: null, package_type: cat === 'afvullen' ? packageFromNote : null };
@@ -187,7 +188,7 @@ function metingenToSamples(rows, ctx) {
     const time = timeText(row[MET.time]);
     const measureDate = row[MET.measureDate] instanceof Date ? dayText(row[MET.measureDate]) : null;
     const measuredAt = measureDate && Number(measureDate.slice(0, 4)) <= currentYear ? localIso(measureDate, null) : localIso(day, time);
-    // Excel writes "LT 27" for GLT27 (lagering in a GLT) and "GLT 55" for LT55.
+    // Excel writes "LT 27" for GLT27 and "GLT 55" for LT55.
     const otherCode = (c) => (/^GLT/.test(c) ? c.slice(1) : /^LT/.test(c) ? 'G' + c : null);
     const tankId = place.tank ? (ctx.tankIdByCode.get(place.tank) || ctx.tankIdByCode.get(otherCode(place.tank)) || null) : null;
     if (place.tank && !tankId) warnings.push({ rowNumber, text: `Tank ${place.tank} not in JERP` });

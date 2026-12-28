@@ -30,7 +30,7 @@ on conflict (module_key) do nothing;
 create table public.lab_requests (
   id bigint generated always as identity primary key,
   batch_id bigint not null references public.batches(id),
-  stage text not null check (stage in ('fermentation', 'lagering', 'processing', 'hbt', 'end_product')),
+  stage text not null check (stage in ('cellar', 'processing', 'hbt', 'end_product')),
   tank_id bigint references public.tanks(id),
   batch_hbt_id bigint references public.batch_hbts(id),
   reason text,
@@ -88,7 +88,7 @@ create table public.lab_samples (
   id bigint generated always as identity primary key,
   sample_type text not null default 'beer' references public.lab_sample_types(code) on update cascade,
   batch_id bigint references public.batches(id),
-  stage text check (stage in ('fermentation', 'lagering', 'processing', 'hbt', 'end_product')),
+  stage text check (stage in ('cellar', 'processing', 'hbt', 'end_product')),
   tank_id bigint references public.tanks(id),
   batch_hbt_id bigint references public.batch_hbts(id),
   filling_session_id bigint references public.filling_sessions(id),

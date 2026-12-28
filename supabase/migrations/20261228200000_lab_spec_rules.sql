@@ -53,7 +53,7 @@ comment on column public.lab_parameters.recipe_target is
 create table public.lab_spec_rules (
   id bigint generated always as identity primary key,
   parameter_id bigint not null references public.lab_parameters(id),
-  stage text not null check (stage in ('fermentation', 'lagering', 'processing', 'hbt', 'end_product')),
+  stage text not null check (stage in ('cellar', 'processing', 'hbt', 'end_product')),
   -- Optional band on the beer's recipe target of another parameter, e.g. the
   -- RE tolerance by alcohol class (alcohol 1.2 - 5.59). Bounds are inclusive;
   -- null = open.

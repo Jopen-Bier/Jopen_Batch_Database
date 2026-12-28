@@ -416,7 +416,7 @@
 
     // ---------- Add sample ----------------------------------------------
     // Default stage from the batch status.
-    const STAGE_BY_STATUS = { brewing: 'fermentation', fermenting: 'fermentation', processing: 'hbt', filling: 'end_product' };
+    const STAGE_BY_STATUS = { brewing: 'cellar', fermenting: 'cellar', processing: 'hbt', filling: 'end_product' };
 
     async function openAddSample() {
       const { data: batches, error } = await supabaseClient.from('batches')
@@ -483,7 +483,8 @@
         q('add-hbt-wrap').hidden = !(packaged && hbts.length);
         q('add-package-wrap').hidden = !packaged;
         if (batch) {
-          const tankId = st === 'fermentation' ? batch.glt_tank_id : st === 'lagering' ? (batch.lt_tank_id || batch.glt_tank_id) : null;
+          // Cellar: the GLT while fermenting, after that the LT (if the beer moved).
+          const tankId = st !== 'cellar' ? null : batch.status === 'fermenting' || batch.status === 'brewing' ? (batch.glt_tank_id || batch.lt_tank_id) : (batch.lt_tank_id || batch.glt_tank_id);
           if (tankId) q('add-tank').value = String(tankId);
           if (packaged && hbts.length) { q('add-tank').value = ''; hbtChanged(); }
         }

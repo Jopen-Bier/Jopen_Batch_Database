@@ -36,10 +36,10 @@ assert.deepStrictEqual(imp.metingenPlace('HBT 14', 'blik', null, 'Helderbiertank
 assert.deepStrictEqual(imp.metingenPlace('HBT14', 'vat', null, null), { stage: 'hbt', tank: 'HBT14', package_type: 'keg' });
 assert.deepStrictEqual(imp.metingenPlace('Blik 0,33cl', '1e blik', 18, 'Afvullen'), { stage: 'end_product', tank: 'HBT18', package_type: 'can' });
 assert.deepStrictEqual(imp.metingenPlace('Fles 0,33cl', 'mid fles', null, 'Afvullen'), { stage: 'end_product', tank: null, package_type: 'bottle' });
-assert.deepStrictEqual(imp.metingenPlace('GLT 22', null, null, null), { stage: 'fermentation', tank: 'GLT22', package_type: null });
-assert.deepStrictEqual(imp.metingenPlace('LT 55', null, null, 'Lagertank'), { stage: 'lagering', tank: 'LT55', package_type: null });
-assert.deepStrictEqual(imp.metingenPlace('BarrelRoom', null, null, 'BarrelRoom'), { stage: 'lagering', tank: null, package_type: null });
-assert.deepStrictEqual(imp.metingenPlace('NanoFlavor', null, null, 'Lagertank'), { stage: 'lagering', tank: null, package_type: null });
+assert.deepStrictEqual(imp.metingenPlace('GLT 22', null, null, null), { stage: 'cellar', tank: 'GLT22', package_type: null });
+assert.deepStrictEqual(imp.metingenPlace('LT 55', null, null, 'Lagertank'), { stage: 'cellar', tank: 'LT55', package_type: null });
+assert.deepStrictEqual(imp.metingenPlace('BarrelRoom', null, null, 'BarrelRoom'), { stage: 'cellar', tank: null, package_type: null });
+assert.deepStrictEqual(imp.metingenPlace('NanoFlavor', null, null, 'Lagertank'), { stage: 'cellar', tank: null, package_type: null });
 assert.strictEqual(imp.metingenPlace('16', null, null, null), null);
 
 // --- times
@@ -107,7 +107,7 @@ assert.deepStrictEqual(canMid.results.map(r => [r.parameter_id, r.value_number])
 assert.strictEqual(byParam(canMid).get(10).tl_high, 5.7);
 
 assert.strictEqual(lager.sample.tank_id, 1);                                  // LT 27 → GLT27
-assert.strictEqual(lager.sample.stage, 'lagering');
+assert.strictEqual(lager.sample.stage, 'cellar');
 assert.strictEqual(lager.sample.sampled_at.slice(0, 10), '2026-09-30');       // 2029 → 2026
 assert.strictEqual(byParam(lager).get(1).measured_at.slice(0, 10), '2026-09-30');
 assert.ok(out.warnings.some(w => w.rowNumber === 7 && /2029-09-30 read as 2026-09-30/.test(w.text)));

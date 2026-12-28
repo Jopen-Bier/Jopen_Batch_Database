@@ -82,9 +82,9 @@ const rows = lab.statusByTank([
     results: [{ instrument: 'Anton Paar', verdict: 'out_of_spec' }, { instrument: 'CO₂ / O₂', verdict: 'in_spec' }] },
   { id: 2, sampled_at: '2026-12-22T10:00:00Z', batch_id: 7, batch_number: '26380', beer: 'Mooie Nel', stage: 'hbt', tank: 'HBT 14',
     results: [{ instrument: 'Anton Paar', verdict: 'in_spec' }, { instrument: 'Anton Paar', verdict: 'warning' }] },
-  { id: 3, sampled_at: '2026-12-21T10:00:00Z', batch_id: 8, batch_number: '26392', beer: 'Jopen Pils', stage: 'lagering', tank: 'GLT27',
+  { id: 3, sampled_at: '2026-12-21T10:00:00Z', batch_id: 8, batch_number: '26392', beer: 'Jopen Pils', stage: 'cellar', tank: 'GLT27',
     results: [{ instrument: 'Anton Paar', verdict: 'no_value' }] },
-  { id: 4, sampled_at: '2026-12-21T09:00:00Z', batch_id: 9, batch_number: '26399', beer: 'Witte Kruik', stage: 'lagering', tank: 'GLT3',
+  { id: 4, sampled_at: '2026-12-21T09:00:00Z', batch_id: 9, batch_number: '26399', beer: 'Witte Kruik', stage: 'cellar', tank: 'GLT3',
     results: [] },
 ]);
 assert.deepStrictEqual(rows.map(r => r.tank), ['GLT3', 'GLT27', 'HBT 14']);   // natural order
@@ -98,7 +98,7 @@ assert.deepStrictEqual(rows[0].groups, {});
 
 // Default analyses: parameters with an active rule at the stage
 const rules = [{ parameter_id: 1, stage: 'hbt', is_active: true }, { parameter_id: 1, stage: 'hbt', is_active: true },
-  { parameter_id: 2, stage: 'hbt', is_active: false }, { parameter_id: 3, stage: 'lagering', is_active: true }];
+  { parameter_id: 2, stage: 'hbt', is_active: false }, { parameter_id: 3, stage: 'cellar', is_active: true }];
 assert.deepStrictEqual(lab.defaultParameterIds(rules, 'hbt'), [1]);
 
 // Rule condition text

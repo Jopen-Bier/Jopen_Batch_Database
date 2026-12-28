@@ -10,8 +10,7 @@
 // ============================================================================
 
 const LAB_STAGES = [
-  ['fermentation', 'Fermentation'],
-  ['lagering', 'Lagering'],
+  ['cellar', 'Cellar'],
   ['processing', 'Processing'],
   ['hbt', 'HBT'],
   ['end_product', 'End product'],

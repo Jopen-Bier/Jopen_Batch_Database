@@ -11,7 +11,11 @@
 -- rule: fermentation pH per phase, fermentation speed, volume ex-brewhouse,
 -- yeast viability / pH / temperature / count, PU for contaminated beers,
 -- fill volume and keg weight, and the organoleptic descriptions.
--- 90 rules.
+-- Fermenting and lager beer are one stage, cellar: in the lab (and in the
+-- Excel history) a GLT or LT sample does not say which phase it is in. The
+-- micro rules of "Fermenting beer v2" have the same limits as those of
+-- "Lager beer v3"; their frequency is kept in the cellar rules.
+-- 85 rules.
 
 insert into public.lab_spec_rules
   (parameter_id, stage, band_parameter_id, band_from, band_to, beer_group, package_type,
@@ -21,27 +25,22 @@ select p.id, v.stage, b.id, v.band_from, v.band_to, v.beer_group, v.package_type
        v.limit_mode, v.target_value, v.target_offset, v.tl_low, v.cl_low, v.cl_high, v.tl_high,
        v.frequency, v.comment, v.bible_version, v.is_active
 from (values
-  ('wln_bacteria', 'fermentation', null, null, null, null, null, 'absolute', null, 0, null, null, null, 25, 'Two days max before harvesting', '< 25', 'Fermenting beer v2 (23-07-2026)', true),
-  ('nbb_a_bacteria', 'fermentation', null, null, null, null, null, 'absolute', null, 0, null, null, null, 0, 'Two days max before harvesting', null, 'Fermenting beer v2 (23-07-2026)', true),
-  ('rr_bacteria', 'fermentation', null, null, null, null, null, 'absolute', null, 0, null, null, null, 0, 'Two days max before harvesting', null, 'Fermenting beer v2 (23-07-2026)', true),
-  ('nbb_a_yeast', 'fermentation', null, null, null, null, null, 'absolute', null, 0, null, null, null, 100, 'Two days max before harvesting', 'Brewer''s yeast < 100', 'Fermenting beer v2 (23-07-2026)', true),
-  ('nbb_b', 'fermentation', null, null, null, null, null, 'absolute', null, 0, null, null, null, 0, 'On request', 'Presence', 'Fermenting beer v2 (23-07-2026)', true),
-  ('original_extract', 'lagering', null, null, null, null, null, 'deviation', null, 0, 0.3, 0.2, 0.2, 0.3, 'Every cooled GLT', null, 'Lager beer v3 (23-07-2026)', true),
-  ('final_extract', 'lagering', 'alcohol', 0, 1.19, null, null, 'deviation', null, 0, 0.2, 0.1, 0.1, 0.2, 'Every cooled GLT', 'alcohol 0.0 - 1.19 %', 'Lager beer v3 (23-07-2026)', true),
-  ('final_extract', 'lagering', 'alcohol', 1.2, 5.59, null, null, 'deviation', null, 0, 0.5, 0.3, 0.3, 0.5, 'Every cooled GLT', 'alcohol 1.2 - 5.59 %', 'Lager beer v3 (23-07-2026)', true),
-  ('final_extract', 'lagering', 'alcohol', 5.6, null, null, null, 'deviation', null, 0, 1.7, 0.8, 0.8, 1.7, 'Every cooled GLT', 'alcohol ≥ 5.6 %', 'Lager beer v3 (23-07-2026)', true),
-  ('alcohol', 'lagering', 'alcohol', 0, 0.09, null, null, 'deviation', null, 0, null, null, null, 0.049, 'Every cooled GLT', '0.0 % beers', 'Lager beer v3 (23-07-2026)', true),
-  ('alcohol', 'lagering', 'alcohol', 0.1, 1.19, null, null, 'deviation', null, 0, 0.1, 0.05, 0.05, 0.1, 'Every cooled GLT', 'alcohol 0.1 - 1.19 %', 'Lager beer v3 (23-07-2026)', true),
-  ('alcohol', 'lagering', 'alcohol', 1.2, 5.59, null, null, 'deviation', null, 0, 0.4, 0.3, 0.3, 0.47, 'Every cooled GLT', 'alcohol 1.2 - 5.59 %', 'Lager beer v3 (23-07-2026)', true),
-  ('alcohol', 'lagering', 'alcohol', 5.6, null, null, null, 'deviation', null, 0, 0.9, 0.8, 0.8, 0.95, 'Every cooled GLT', 'alcohol ≥ 5.6 %', 'Lager beer v3 (23-07-2026)', true),
-  ('ph', 'lagering', null, null, null, null, null, 'deviation', null, 0, 0.2, 0.1, 0.1, 0.2, 'Every cooled GLT', 'All other beers', 'Lager beer v3 (23-07-2026)', true),
-  ('ph', 'lagering', null, null, null, null, null, 'deviation', 4.1, 0, 0.2, 0.1, 0.05, 0.1, 'Every cooled GLT', 'Alcohol-free beers: waiting for the definition of alcohol-free', 'Lager beer v3 (23-07-2026)', false),
-  ('dissolved_o2', 'lagering', null, null, null, null, null, 'absolute', null, 0, null, null, 10, 15, 'After push-over or before processing', 'Measured by brewers', 'Lager beer v3 (23-07-2026)', true),
-  ('wln_bacteria', 'lagering', null, null, null, null, null, 'absolute', null, 0, null, null, null, 25, 'Every 2 or 3 LTs', '< 25', 'Lager beer v3 (23-07-2026)', true),
-  ('nbb_a_bacteria', 'lagering', null, null, null, null, null, 'absolute', null, 0, null, null, null, 0, 'Every 2 or 3 LTs', null, 'Lager beer v3 (23-07-2026)', true),
-  ('rr_bacteria', 'lagering', null, null, null, null, null, 'absolute', null, 0, null, null, null, 0, 'Every 2 or 3 LTs', null, 'Lager beer v3 (23-07-2026)', true),
-  ('nbb_a_yeast', 'lagering', null, null, null, null, null, 'absolute', null, 0, null, null, null, 100, 'Every 2 or 3 LTs', 'Brewer''s yeast < 100', 'Lager beer v3 (23-07-2026)', true),
-  ('nbb_b', 'lagering', null, null, null, null, null, 'absolute', null, 0, null, null, null, 0, 'On request', 'Presence', 'Lager beer v3 (23-07-2026)', true),
+  ('original_extract', 'cellar', null, null, null, null, null, 'deviation', null, 0, 0.3, 0.2, 0.2, 0.3, 'Every cooled GLT', null, 'Lager beer v3 (23-07-2026)', true),
+  ('final_extract', 'cellar', 'alcohol', 0, 1.19, null, null, 'deviation', null, 0, 0.2, 0.1, 0.1, 0.2, 'Every cooled GLT', 'alcohol 0.0 - 1.19 %', 'Lager beer v3 (23-07-2026)', true),
+  ('final_extract', 'cellar', 'alcohol', 1.2, 5.59, null, null, 'deviation', null, 0, 0.5, 0.3, 0.3, 0.5, 'Every cooled GLT', 'alcohol 1.2 - 5.59 %', 'Lager beer v3 (23-07-2026)', true),
+  ('final_extract', 'cellar', 'alcohol', 5.6, null, null, null, 'deviation', null, 0, 1.7, 0.8, 0.8, 1.7, 'Every cooled GLT', 'alcohol ≥ 5.6 %', 'Lager beer v3 (23-07-2026)', true),
+  ('alcohol', 'cellar', 'alcohol', 0, 0.09, null, null, 'deviation', null, 0, null, null, null, 0.049, 'Every cooled GLT', '0.0 % beers', 'Lager beer v3 (23-07-2026)', true),
+  ('alcohol', 'cellar', 'alcohol', 0.1, 1.19, null, null, 'deviation', null, 0, 0.1, 0.05, 0.05, 0.1, 'Every cooled GLT', 'alcohol 0.1 - 1.19 %', 'Lager beer v3 (23-07-2026)', true),
+  ('alcohol', 'cellar', 'alcohol', 1.2, 5.59, null, null, 'deviation', null, 0, 0.4, 0.3, 0.3, 0.47, 'Every cooled GLT', 'alcohol 1.2 - 5.59 %', 'Lager beer v3 (23-07-2026)', true),
+  ('alcohol', 'cellar', 'alcohol', 5.6, null, null, null, 'deviation', null, 0, 0.9, 0.8, 0.8, 0.95, 'Every cooled GLT', 'alcohol ≥ 5.6 %', 'Lager beer v3 (23-07-2026)', true),
+  ('ph', 'cellar', null, null, null, null, null, 'deviation', null, 0, 0.2, 0.1, 0.1, 0.2, 'Every cooled GLT', 'All other beers', 'Lager beer v3 (23-07-2026)', true),
+  ('ph', 'cellar', null, null, null, null, null, 'deviation', 4.1, 0, 0.2, 0.1, 0.05, 0.1, 'Every cooled GLT', 'Alcohol-free beers: waiting for the definition of alcohol-free', 'Lager beer v3 (23-07-2026)', false),
+  ('dissolved_o2', 'cellar', null, null, null, null, null, 'absolute', null, 0, null, null, 10, 15, 'After push-over or before processing', 'Measured by brewers', 'Lager beer v3 (23-07-2026)', true),
+  ('wln_bacteria', 'cellar', null, null, null, null, null, 'absolute', null, 0, null, null, null, 25, 'Every 2 or 3 LTs; fermenting beer: two days max before harvesting', '< 25', 'Lager beer v3 (23-07-2026)', true),
+  ('nbb_a_bacteria', 'cellar', null, null, null, null, null, 'absolute', null, 0, null, null, null, 0, 'Every 2 or 3 LTs; fermenting beer: two days max before harvesting', null, 'Lager beer v3 (23-07-2026)', true),
+  ('rr_bacteria', 'cellar', null, null, null, null, null, 'absolute', null, 0, null, null, null, 0, 'Every 2 or 3 LTs; fermenting beer: two days max before harvesting', null, 'Lager beer v3 (23-07-2026)', true),
+  ('nbb_a_yeast', 'cellar', null, null, null, null, null, 'absolute', null, 0, null, null, null, 100, 'Every 2 or 3 LTs; fermenting beer: two days max before harvesting', 'Brewer''s yeast < 100', 'Lager beer v3 (23-07-2026)', true),
+  ('nbb_b', 'cellar', null, null, null, null, null, 'absolute', null, 0, null, null, null, 0, 'On request', 'Presence', 'Lager beer v3 (23-07-2026)', true),
   ('pasteurization', 'processing', 'turbidity_lab', null, 29.99, null, null, 'absolute', 15, 0, 13, 14, 16, 17, 'During processing', 'Clear beers < 30 EBC haze', 'Process v2 (09-10-2026)', true),
   ('pasteurization', 'processing', 'turbidity_lab', 30, null, null, null, 'absolute', 30, 0, 28, 29, 31, 32, 'During processing', 'Hazy beers > 30 EBC haze', 'Process v2 (09-10-2026)', true),
   ('pasteurization', 'processing', null, null, null, null, null, 'absolute', 80, 0, 78, 79, 81, 82, 'During processing', 'Alcohol-free beers without Nagardo. Alcohol-free beers: waiting for the definition of alcohol-free', 'Process v2 (09-10-2026)', false),
