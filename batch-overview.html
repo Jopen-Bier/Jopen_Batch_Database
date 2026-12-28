@@ -813,7 +813,8 @@
       const late = !fromStock();
       const where = late ? 'Batch made before stock: choose the lot from stock'
         : r.addition_type === 'yeast' ? 'Chosen when “Pitched on” is filled in (Brewing)' : 'Chosen when the addition is ticked (Fermentation log / Processing)';
-      const empty = late && r.addition_type !== 'dry_hop' ? 'at addition / choose lot' : late ? 'Choose lot' : 'at addition';
+      // cellar additions and yeast: the lot is normally chosen at the tick, so the button does not invite a second booking
+      const empty = late && r.addition_type === 'dry_hop' ? 'Choose lot' : 'at addition';
       if (!page.canEdit || r.is_removed) return `<span class="small" title="${escapeHtml(where)}">${escapeHtml(codes || (late ? '—' : 'at addition'))}</span>`;
       return `<button type="button" class="pk-lotbtn ${codes ? 'ok' : 'open'}" data-addition-lot="${r.id}" title="${escapeHtml(where + '. Click to book a lot here.')}">${escapeHtml(codes || empty)}</button>`;
     }

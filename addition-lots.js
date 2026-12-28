@@ -68,6 +68,21 @@ function asksStockLot(ctx, row) {
   return ctx.batch.lots_from_stock ? true : lateStockLine(ctx.batch, batchIsActive(ctx), row);
 }
 
+/**
+ * Lots booked for a line by hand (Overview "book a lot"): source 'addition'
+ * without a tick or tag. A tick after that asks no lot again (26389, 28-12:
+ * Super F booked on the Overview and again by its tag).
+ */
+function bookedByHand(movements, lineId) {
+  return netBooked(movements, lineId, (m) => m.log_entry_tag_id == null && m.dosing_check_id == null) > ADD_EPS;
+}
+
+/** Net amount booked for a line (book-outs minus returns, source 'addition'); which = optional filter. */
+function netBooked(movements, lineId, which) {
+  return (movements || []).filter((m) => m.source === 'addition' && m.batch_ingredient_id === lineId && (!which || which(m)))
+    .reduce((t, m) => t + (Number(m.quantity) || 0), 0);
+}
+
 const roundQ = (q) => Math.round(q * 1000) / 1000;
 
 /**
@@ -276,5 +291,5 @@ async function showAdditionLotsDialog(opts) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { ADDITION_LOT_TYPES, LATE_STOCK_TYPES, lateStockLine, batchIsActive, asksStockLot, needsAdditionLot, requiresAdditionLot, proposeLots, lotRowsError, toLotBookings, additionLotsOf };
+  module.exports = { bookedByHand, netBooked, ADDITION_LOT_TYPES, LATE_STOCK_TYPES, lateStockLine, batchIsActive, asksStockLot, needsAdditionLot, requiresAdditionLot, proposeLots, lotRowsError, toLotBookings, additionLotsOf };
 }

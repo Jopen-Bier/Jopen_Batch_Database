@@ -128,7 +128,7 @@
     async function loadMovements() {
       if (!anyStockLots()) { page.movements = []; return; }
       const { data, error } = await supabaseClient.from('stock_movements')
-        .select('id, lot_id, quantity, batch_ingredient_id, source, log_entry_tag_id, lots(lot_code)')
+        .select('id, lot_id, quantity, batch_ingredient_id, source, log_entry_tag_id, dosing_check_id, lots(lot_code)')
         .eq('batch_id', page.ctx.batch.id).eq('source', 'addition').order('id');
       page.movements = error ? [] : data || [];
     }
@@ -223,7 +223,9 @@
     const lineName = (r) => page.names[r.ingredient_id] || r.note || '(no ingredient)';
 
     // Cellar additions (and yeast) linked to a plan step that still need their lot.
-    const stepLotLines = (step) => stepLines(step, page.ingredients).filter(asksLot);
+    // A line already booked (by hand on the Overview, or by another tag) asks no lot again.
+    const stepLotLines = (step) => stepLines(step, page.ingredients)
+      .filter((r) => asksLot(r) && !(netBooked(page.movements, r.id) > 1e-6));
 
     // The plan step a new tag on this entry would tick off (no step named).
     function stepTickedBy(entryId, tagId) {

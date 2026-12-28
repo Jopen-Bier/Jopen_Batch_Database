@@ -75,4 +75,17 @@ assert.ok(!a.asksStockLot({ batch: old, stage: 'hbt' }, { ...cellar, lot_number:
 assert.ok(!a.asksStockLot({ batch: old, stage: 'hbt' }, { ...cellar, quantity: 0 }));   // 0 = not used
 assert.ok(a.asksStockLot({ batch: { lots_from_stock: true }, stage: 'closed' }, { ...cellar, lot_number: 'L1' }));
 
+// A line booked by hand on the Overview asks no lot again at the tick (26389, 28-12)
+assert.ok(a.bookedByHand([{ source: 'addition', batch_ingredient_id: 7, quantity: 2500, log_entry_tag_id: null, dosing_check_id: null }], 7));
+assert.ok(!a.bookedByHand([{ source: 'addition', batch_ingredient_id: 7, quantity: 2500, log_entry_tag_id: 3790 }], 7));   // booked by a tag
+assert.ok(!a.bookedByHand([{ source: 'addition', batch_ingredient_id: 7, quantity: 2500, dosing_check_id: 4 }], 7));      // booked by a tick
+assert.ok(!a.bookedByHand([{ source: 'addition', batch_ingredient_id: 8, quantity: 2500 }], 7));
+assert.ok(!a.bookedByHand([{ source: 'order_picking', batch_ingredient_id: 7, quantity: 2500 }], 7));
+assert.ok(!a.bookedByHand(null, 7));
+
+const returned = [{ source: 'addition', batch_ingredient_id: 7, quantity: 2500 }, { source: 'addition', batch_ingredient_id: 7, quantity: -2500, reason: 'correction' }];
+assert.ok(!a.bookedByHand(returned, 7));   // returned: asks again
+assert.strictEqual(a.netBooked(returned, 7), 0);
+assert.strictEqual(a.netBooked([{ source: 'addition', batch_ingredient_id: 7, quantity: 2500, log_entry_tag_id: 1 }], 7), 2500);
+
 console.log('addition-lots: all tests passed');
