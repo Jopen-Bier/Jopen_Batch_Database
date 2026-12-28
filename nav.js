@@ -63,8 +63,8 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Quality Assurance', href: 'analytics.html', moduleKey: 'analytics' },
       { naam: 'Recipe analytics', href: 'recipe-analytics.html', moduleKey: 'analytics' },
   ]},
-  { naam: 'Tasting', items: [
-      { naam: 'Taste', href: 'tasting.html', moduleKey: 'tasting' },
+  { naam: 'Sensory', items: [
+      { naam: 'Tasting', href: 'tasting.html', moduleKey: 'tasting' },
       { naam: 'Manage tests', href: 'tasting-admin.html', moduleKey: 'tasting', needsEdit: true },
   ]},
   { naam: 'Configuration', items: [

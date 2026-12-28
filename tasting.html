@@ -14,14 +14,17 @@
   <meta name="apple-mobile-web-app-title" content="Jopen Tasting">
   <link rel="stylesheet" href="jopen-shared.css" />
   <link rel="stylesheet" href="batch-report.css?v=20261228c" />
-  <link rel="stylesheet" href="tasting.css?v=20261228a" />
+  <link rel="stylesheet" href="tasting.css?v=20261228b" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
-  <nav class="jopen-tabs ta-tabs" id="ta-tabs" role="tablist" hidden>
+  <header class="ta-head narrow" id="ta-head">
+    <h1>Sensory</h1>
+    <p class="ta-sub">Taste and rate the beers in the open tests. You can stop and go on later, and other tasters do not see your ratings.</p>
+  </header>
+  <nav class="jopen-tabs ta-tabs narrow" id="ta-tabs" role="tablist" hidden>
     <a role="tab" href="#tests" data-tab="tests">Available tests</a>
     <a role="tab" href="#mine" data-tab="mine">My tastings</a>
-    <a href="tasting-admin.html" id="ta-manage" hidden>Manage tests</a>
   </nav>
   <main class="ta-main narrow" id="ta-main"><p class="ta-sub">Loading tests…</p></main>
   <div id="ta-foot"></div>
@@ -78,8 +81,7 @@
     function renderTests() {
       foot.innerHTML = '';
       main.className = 'ta-main narrow';
-      main.innerHTML = `<div><h1>Available tests</h1><p class="ta-sub">Tap a test to start. You can stop and go on later.</p></div>
-        ${openTests.map((t) => {
+      main.innerHTML = `${openTests.map((t) => {
           const done = t.samples.filter(submitted).length;
           const n = t.samples.length;
           return `<a class="ta-card" href="#test-${t.id}"><div class="ta-row between"><h3 class="grow">${esc(t.name)}</h3><span class="ta-pill${done === n ? ' ok' : ''}">${done === n ? 'Done' : `${done} of ${n}`}</span></div>
@@ -126,7 +128,7 @@
         if (location.hash !== '#mine') return;
       }
       const tests = allTests().map((t) => ({ ...t, samples: t.samples.filter(submitted) })).filter((t) => t.samples.length);
-      main.innerHTML = `<div><h1>My tastings</h1><p class="ta-sub">Your own ratings of the last year.</p></div>
+      main.innerHTML = `<p class="ta-sub">Your own ratings of the last year.</p>
         ${tests.map((t) => `<h2>${esc(t.name)}</h2>${t.samples.map((s) => `<div class="ta-card">${beerHead(s, 'h3')}<details><summary>My rating</summary><div style="display:grid; gap:4px;">${ratingText(s)}</div></details></div>`).join('')}`).join('')
           || '<div class="ta-card"><p>You have not rated a beer yet.</p></div>'}`;
     }
@@ -407,14 +409,15 @@
       const [, kind, id] = location.hash.match(/^#(test|sample)-(\d+)$/) || [];
       const isMine = location.hash === '#mine';
       document.querySelectorAll('#ta-tabs [data-tab]').forEach((a) => a.setAttribute('aria-selected', String((a.dataset.tab === 'mine') === isMine)));
-      document.getElementById('ta-tabs').hidden = kind === 'sample';
+      const showHead = (isShown) => ['ta-head', 'ta-tabs'].forEach((el) => { document.getElementById(el).hidden = !isShown; });
+      showHead(!kind);   // inside a test the beer gets the room
       window.scrollTo(0, 0);
       const test = kind === 'test' && openTests.find((t) => t.id === Number(id));
       const found = kind === 'sample' && findSample(Number(id));
       if (test) renderTest(test);
       else if (found && openTests.includes(found.test)) { view.step = 0; view.extra = {}; renderSample(found.test, found.sample); }
       else if (isMine) renderMine();
-      else { document.getElementById('ta-tabs').hidden = false; renderTests(); }
+      else { showHead(true); renderTests(); }
     }
 
     async function initTasting() {
@@ -424,12 +427,11 @@
         main.innerHTML = '<p class="ta-error">You do not have access to the tastings. Ask an admin for view rights on "Tasting".</p>';
         return;
       }
-      const [tests, attrs, aromas, links, mayManage] = await Promise.all([
+      const [tests, attrs, aromas, links] = await Promise.all([
         db.rpc('my_tests', { p_closed: false }),
         db.from('attributes').select('code, category, name, levels, is_extra').order('sort_order'),
         fetchAllRows(db.from('aromas').select('id, parent_id, name, note, is_compound, is_active, sort_order').order('id')),
         db.from('aroma_links').select('compound_id, aroma_id'),
-        magBewerkenModule('tasting'),
       ]);
       const error = tests.error || attrs.error || aromas.error || links.error;
       if (error) { main.innerHTML = `<p class="ta-error">${esc(tastingErrorText(error))}</p>`; return; }
@@ -437,7 +439,6 @@
       attributes = attrs.data;
       aromaTree = buildAromaTree(aromas.data);
       smells = compoundAromas(aromas.data, links.data);
-      document.getElementById('ta-manage').hidden = !mayManage;
       images = await loadTastingImages(supabaseClient, openTests.flatMap((t) => t.samples.map((s) => s.image_path)));
       window.addEventListener('hashchange', route);
       route();

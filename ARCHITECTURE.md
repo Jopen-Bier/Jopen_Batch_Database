@@ -113,7 +113,7 @@ tools/                     translation-layer scripts + ci_guard.py (see tools/RE
 | Schema | Contains |
 |---|---|
 | `public` | **The brewery app** and the shared master data: users, roles, permissions, units, document types, ingredients, inventory, recipes, product sheets, planning, batches. |
-| `sensory` | **Tasting** (§4a): programs, tests, samples, ratings, taste profiles, aroma list. |
+| `sensory` | **Sensory** (tasting, §4a): programs, tests, samples, ratings, taste profiles, aroma list. |
 | `qa`, `kpi`, … | **Separate apps** on the same database (future). One schema per app. |
 
 Why the brewery app stays in one schema: its domains are tightly linked
@@ -284,7 +284,7 @@ Agreed table and column names per table: `supabase/rename-map.json`.
 
 ---
 
-## 4a. Tasting (schema `sensory`)
+## 4a. Sensory (schema `sensory`)
 
 Replaces DraughtLab. Must be under *Exposed schemas* (§3.1).
 
