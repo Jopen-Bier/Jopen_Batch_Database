@@ -101,6 +101,34 @@ const rules = [{ parameter_id: 1, stage: 'hbt', is_active: true }, { parameter_i
   { parameter_id: 2, stage: 'hbt', is_active: false }, { parameter_id: 3, stage: 'cellar', is_active: true }];
 assert.deepStrictEqual(lab.defaultParameterIds(rules, 'hbt'), [1]);
 
+// Lab requests
+const now = new Date('2026-12-28T10:00:00Z');
+assert.strictEqual(lab.labRequestState({ status: 'open', due_at: '2026-12-28T09:00:00Z' }, now), 'overdue');
+assert.strictEqual(lab.labRequestState({ status: 'open', due_at: '2026-12-28T11:00:00Z' }, now), 'open');
+assert.strictEqual(lab.labRequestState({ status: 'open', due_at: null }, now), 'open');
+assert.strictEqual(lab.labRequestState({ status: 'taken', due_at: '2026-12-28T09:00:00Z' }, now), 'taken');
+assert.strictEqual(lab.labDueText('2026-12-28T07:30:00Z', now), '2 h late');
+assert.strictEqual(lab.labDueText('2026-12-28T09:40:00Z', now), '20 min late');
+assert.strictEqual(lab.labDueText('2026-12-28T10:10:00Z', now), 'now');
+assert.strictEqual(lab.labDueText('2026-12-28T11:00:00Z', now), 'in 1 h');
+assert.strictEqual(lab.labDueText(null, now), 'no due time');
+const sections = [
+  { key: 'cellar', groups: [{ items: [{ id: 7 }, { id: 8 }] }] },
+  { key: 'hbt', groups: [{ items: [{ id: 9 }, { id: 7, alsoIn: 'hbt' }] }] },
+];
+const reqs = [
+  { id: 1, batch_id: 7, status: 'open', due_at: '2026-12-28T12:00:00Z' },
+  { id: 2, batch_id: 7, status: 'open', due_at: '2026-12-28T08:00:00Z' },
+  { id: 3, batch_id: 9, status: 'open', due_at: null, created_at: '2026-12-27T08:00:00Z' },
+  { id: 4, batch_id: 8, status: 'taken', due_at: '2026-12-28T08:00:00Z' },
+  { id: 5, batch_id: 99, status: 'open', due_at: null },
+];
+const bySec = lab.labRequestsBySection(sections, reqs, now);
+assert.deepStrictEqual(bySec.get('cellar').requests.map(r => r.id), [2, 1]);   // due first, oldest first
+assert.strictEqual(bySec.get('cellar').overdue, 1);
+assert.deepStrictEqual(bySec.get('hbt').requests.map(r => r.id), [3]);          // batch 7 only "also" in HBT
+assert.strictEqual(bySec.get('hbt').overdue, 0);
+
 // Rule condition text
 const pname = (id) => ({ 1: 'alcohol' })[id];
 assert.strictEqual(lab.ruleCondition({ band_parameter_id: 1, band_from: 1.2, band_to: 5.59 }, pname), 'alcohol 1.2 – 5.59');

@@ -76,6 +76,8 @@
     .lab-dialog input[type=text], .lab-dialog input[type=datetime-local], .lab-dialog select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 0.95em; width: 100%; box-sizing: border-box; font-family: inherit; }
     .lab-dialog label.lab-wide { margin-top: 10px; }
     .lab-dialog [hidden] { display: none !important; }
+    table.lab tr.overdue td { background: #fdf3f0; }
+    .lab-due-late { color: var(--bad); font-weight: 700; }
     .lab-imp { padding: 14px 18px; }
     .lab-imp h3 { margin: 0 0 4px; font-size: 1.05em; }
     .lab-imp details { margin: 8px 0; font-size: 0.9em; }
@@ -99,6 +101,7 @@
       <button type="button" role="tab" data-tab="entry" aria-selected="false" hidden>Result entry <span class="jopen-tab-count" id="lab-count-entry"></span></button>
       <button type="button" role="tab" data-tab="status" aria-selected="false">Status by tank</button>
       <button type="button" role="tab" data-tab="results" aria-selected="false">Physical results</button>
+      <button type="button" role="tab" data-tab="requests" aria-selected="false">Requests <span class="jopen-tab-count" id="lab-count-requests"></span></button>
       <button type="button" role="tab" data-tab="import" aria-selected="false" hidden>Excel import</button>
     </nav>
 
@@ -152,6 +155,22 @@
       <div class="lab-legend"><span class="lab-chip in_spec">In spec</span><span class="lab-chip warning">Warning: past CL</span><span class="lab-chip out_of_spec">Out of spec: past TL</span></div>
       <div class="lab-card"><table class="lab" id="lab-results-table"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
       <p class="lab-muted">Each value shows target ± CL / TL. The target comes from the recipe spec, CL and TL from the spec bible. FTR = share of judged values within TL.</p>
+    </section>
+
+    <!-- Requests: Lab asks the floor for a sample; shown on Active batches -->
+    <section id="tab-requests" hidden>
+      <div class="lab-toolbar">
+        <div class="jopen-seg" role="group" aria-label="Request status" id="req-status">
+          <button type="button" data-status="open" aria-pressed="true">Open</button>
+          <button type="button" data-status="taken" aria-pressed="false">Taken</button>
+          <button type="button" data-status="cancelled" aria-pressed="false">Cancelled</button>
+        </div>
+        <span class="lab-spacer"></span>
+        <button type="button" class="lab-btn lab-btn-primary" id="req-new" hidden>+ New request</button>
+      </div>
+      <p class="lab-muted" style="margin-top:0;">Open requests show on Active batches, in the section where the batch is now, with a LAB badge on its card. When the operator marks the sample as taken, it appears in Result entry with the analyses asked for. Taken and cancelled: the last 60 days.</p>
+      <div class="lab-card"><table class="lab" id="req-table"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
+      <p id="req-message" class="jopen-form-melding"></p>
     </section>
 
     <!-- Excel import (Lab edit rights): the Metingen sheet of the control charts workbook -->
@@ -247,7 +266,7 @@
       if ((tab === 'entry' || tab === 'import') && !page.canEdit) tab = 'status';
       page.tab = tab;
       document.querySelectorAll('#lab-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-      ['entry', 'status', 'results', 'import'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
+      ['entry', 'status', 'results', 'requests', 'import'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
       if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
       render();
     }
@@ -256,6 +275,9 @@
       if (page.tab === 'entry') renderEntry();
       if (page.tab === 'status') renderStatus();
       if (page.tab === 'results') renderResults();
+      if (page.tab === 'requests') renderRequests();
+      const openReq = (page.requests || []).filter(r => r.status === 'open');
+      $('lab-count-requests').textContent = openReq.length ? `(${openReq.length})` : '';
     }
 
     const chip = (verdict, text) => `<span class="lab-chip ${verdict}">${escapeHtml(text || LAB_VERDICTS[verdict] || '')}</span>`;
@@ -630,8 +652,180 @@
     }
 
     async function reloadAll() {
-      try { await loadSamples(page.loadedFrom || daysAgo(60)); } catch (e) { $('lab-entry-message').textContent = 'Could not reload: ' + e.message; }
+      try { await Promise.all([loadSamples(page.loadedFrom || daysAgo(60)), loadRequests()]); } catch (e) { $('lab-entry-message').textContent = 'Could not reload: ' + e.message; }
       render();
+    }
+
+    // ---------- Requests ---------------------------------------------------
+    const REQUEST_SELECT = `id, batch_id, stage, tank_id, batch_hbt_id, package_type, sample_point, reason, due_at, status,
+      created_at, taken_at, cancelled_at, cancel_reason,
+      batches(batch_number, recipes!batches_recipe_id_fkey(name)), tanks(code), batch_hbts(tanks(code)),
+      creator:users!lab_requests_created_by_fkey(name), taker:users!lab_requests_taken_by_fkey(name),
+      canceller:users!lab_requests_cancelled_by_fkey(name), lab_request_parameters(parameter_id)`;
+
+    // Open requests, and taken / cancelled ones of the last 60 days.
+    async function loadRequests() {
+      const since = daysAgo(60) + 'T00:00:00';
+      const { data, error } = await supabaseClient.from('lab_requests').select(REQUEST_SELECT)
+        .or(`status.eq.open,created_at.gte.${since}`).order('id', { ascending: false });
+      if (error) throw error;
+      page.requests = data;
+    }
+
+    function renderRequests() {
+      const status = page.reqStatus || 'open';
+      const now = new Date();
+      const list = (page.requests || []).filter(r => r.status === status)
+        .sort((a, b) => status === 'open'
+          ? String(a.due_at || a.created_at).localeCompare(String(b.due_at || b.created_at))
+          : String(b.taken_at || b.cancelled_at).localeCompare(String(a.taken_at || a.cancelled_at)));
+      const table = $('req-table');
+      if (!list.length) {
+        table.innerHTML = `<tbody><tr><td class="lab-empty">${status === 'open' ? 'No open requests.' : 'None in the last 60 days.'}</td></tr></tbody>`;
+        return;
+      }
+      const analyses = (r) => (r.lab_request_parameters || []).map(x => page.paramById.get(x.parameter_id)).filter(Boolean)
+        .sort((a, b) => a.sort_order - b.sort_order).map(p => p.name).join(', ');
+      const place = (r) => [labStageLabel(r.stage), r.batch_hbts?.tanks?.code || r.tanks?.code, r.package_type].filter(Boolean).join(' · ');
+      const head = status === 'open' ? '<th>Due</th>' : status === 'taken' ? '<th>Taken</th>' : '<th>Cancelled</th>';
+      table.innerHTML = `<thead><tr>${head}<th>Batch</th><th>Where</th><th>Sample point</th><th>Analyses</th><th>Reason</th><th>Asked by</th>${status === 'open' && page.canEdit ? '<th></th>' : ''}</tr></thead><tbody>` +
+        list.map(r => {
+          const late = labRequestState(r, now) === 'overdue';
+          const when = status === 'open'
+            ? `<span class="${late ? 'lab-due-late' : ''}">${escapeHtml(labDueText(r.due_at, now))}</span>`
+            : status === 'taken' ? `${escapeHtml(timeText(r.taken_at))}<span class="lab-lim">${escapeHtml(r.taker?.name || '')}</span>`
+            : `${escapeHtml(timeText(r.cancelled_at))}<span class="lab-lim">${escapeHtml([r.canceller?.name, r.cancel_reason].filter(Boolean).join(' · '))}</span>`;
+          return `<tr class="${late ? 'overdue' : ''}"><td>${when}</td>
+            <td><b>${escapeHtml(r.batches?.batch_number || '')}</b> ${escapeHtml(r.batches?.recipes?.name || '')}</td>
+            <td>${escapeHtml(place(r))}</td><td>${escapeHtml(r.sample_point || '')}</td>
+            <td>${escapeHtml(analyses(r))}</td><td>${escapeHtml(r.reason || '')}</td>
+            <td>${escapeHtml(r.creator?.name || '')}<span class="lab-lim">${escapeHtml(timeText(r.created_at))}</span></td>
+            ${status === 'open' && page.canEdit ? `<td><button type="button" class="lab-btn lab-btn-small" data-cancel="${r.id}">Cancel</button></td>` : ''}</tr>`;
+        }).join('') + '</tbody>';
+      table.querySelectorAll('[data-cancel]').forEach(b => b.addEventListener('click', () => cancelRequest(Number(b.dataset.cancel))));
+    }
+
+    async function cancelRequest(id) {
+      const reason = prompt('Why is this request cancelled?');
+      if (reason === null) return;
+      if (!reason.trim()) { alert('A reason is needed to cancel a request.'); return; }
+      const { error } = await supabaseClient.from('lab_requests')
+        .update({ status: 'cancelled', cancelled_at: new Date().toISOString(), cancelled_by: page.user.id, cancel_reason: reason.trim() })
+        .eq('id', id).eq('status', 'open');
+      const msg = $('req-message');
+      if (error) { msg.textContent = 'Could not cancel: ' + error.message; msg.className = 'jopen-form-melding fout'; return; }
+      msg.textContent = 'Request cancelled.'; msg.className = 'jopen-form-melding ok';
+      await reloadAll();
+    }
+
+    // Due choices: a time from now, or a fixed time of day.
+    function dueOptions(now = new Date()) {
+      const at = (days, h) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d; };
+      const opts = [['now', 'Now (within 30 min)', new Date(now.getTime() + 30 * 60000)], ['2h', 'Within 2 hours', new Date(now.getTime() + 2 * 3600e3)]];
+      if (now.getHours() < 15) opts.push(['today', 'Today 16:00', at(0, 16)]);
+      opts.push(['tomorrow', 'Tomorrow 10:00', at(1, 10)], ['none', 'No due time', null]);
+      return opts;
+    }
+
+    async function openNewRequest() {
+      const { data: batches, error } = await supabaseClient.from('batches')
+        .select('id, batch_number, status, glt_tank_id, lt_tank_id, recipes!batches_recipe_id_fkey(name)')
+        .in('status', ['brewing', 'fermenting', 'processing', 'filling']).order('batch_number', { ascending: false });
+      if (error) { alert('Could not load the batches: ' + error.message); return; }
+      const due = dueOptions();
+      const overlay = document.createElement('div');
+      overlay.className = 'lab-overlay';
+      overlay.innerHTML = `<div class="lab-dialog" role="dialog" aria-modal="true" aria-labelledby="req-title">
+        <h2 id="req-title">New lab request</h2>
+        <p class="lab-muted" style="margin:0 0 10px;">The floor sees it on Active batches, in the section where the batch is now.</p>
+        <div class="lab-form-grid">
+          <label>Batch
+            <input type="text" id="rq-batch" list="rq-batch-list" placeholder="Batch number or beer…" autocomplete="off" />
+            <datalist id="rq-batch-list">${batches.map(b => `<option value="${escapeHtml(b.batch_number)} · ${escapeHtml(b.recipes?.name || '')}"></option>`).join('')}</datalist>
+          </label>
+          <label>Stage <select id="rq-stage">${LAB_STAGES.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select></label>
+          <label>Tank <select id="rq-tank"><option value="">—</option>${page.tanks.map(t => `<option value="${t.id}">${escapeHtml(t.code)}</option>`).join('')}</select></label>
+          <label id="rq-hbt-wrap" hidden>HBT <select id="rq-hbt"></select></label>
+          <label id="rq-package-wrap" hidden>Package <select id="rq-package"><option value="">—</option>${LAB_PACKAGES.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select></label>
+          <label>Due <select id="rq-due">${due.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select></label>
+        </div>
+        <label class="lab-wide">Sample point <input type="text" id="rq-point" placeholder="e.g. sample tap, after the filter, can from the filler" /></label>
+        <label class="lab-wide">Reason <input type="text" id="rq-reason" placeholder="e.g. RE out of spec, check again" /></label>
+        <h3>Analyses</h3>
+        <div class="lab-params" id="rq-params"></div>
+        <p class="lab-msg" id="rq-msg"></p>
+        <div class="lab-actions">
+          <button type="button" class="lab-btn lab-btn-primary" id="rq-save">Send request</button>
+          <button type="button" class="lab-btn" id="rq-cancel">Cancel</button>
+        </div>
+      </div>`;
+      document.body.appendChild(overlay);
+      const q = (id) => overlay.querySelector('#' + id);
+      const close = () => overlay.remove();
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+      q('rq-cancel').addEventListener('click', close);
+      const allowed = page.typeParams.get('beer') || new Set();
+      q('rq-params').innerHTML = page.instruments.map(g => {
+        const ps = page.params.filter(p => p.is_active && p.instrument === g && allowed.has(p.id));
+        return ps.length ? `<div class="lab-params-group">${escapeHtml(g)}</div>` + ps.map(p =>
+          `<label><input type="checkbox" value="${p.id}" /> ${escapeHtml(p.name)}</label>`).join('') : '';
+      }).join('');
+      let batch = null, hbts = [];
+      const stageChanged = () => {
+        const st = q('rq-stage').value;
+        const packaged = ['processing', 'hbt', 'end_product'].includes(st);
+        q('rq-hbt-wrap').hidden = !(packaged && hbts.length);
+        q('rq-package-wrap').hidden = !packaged;
+        if (batch && st === 'cellar') {
+          const t = batch.status === 'fermenting' || batch.status === 'brewing' ? (batch.glt_tank_id || batch.lt_tank_id) : (batch.lt_tank_id || batch.glt_tank_id);
+          if (t) q('rq-tank').value = String(t);
+        }
+        if (packaged && hbts.length) q('rq-tank').value = '';
+      };
+      q('rq-batch').addEventListener('change', async () => {
+        const number = q('rq-batch').value.split('·')[0].trim();
+        batch = batches.find(b => b.batch_number === number) || null;
+        hbts = [];
+        if (batch) {
+          const { data } = await supabaseClient.from('batch_hbts').select('id, intended_formats, tanks(code)').eq('batch_id', batch.id).order('sort_order');
+          hbts = data || [];
+          q('rq-hbt').innerHTML = hbts.map(h => `<option value="${h.id}">${escapeHtml(h.tanks?.code || 'HBT')}</option>`).join('');
+          if (STAGE_BY_STATUS[batch.status]) q('rq-stage').value = STAGE_BY_STATUS[batch.status];
+        }
+        stageChanged();
+      });
+      q('rq-stage').addEventListener('change', stageChanged);
+
+      q('rq-save').addEventListener('click', async () => {
+        const msg = q('rq-msg');
+        if (!batch) { msg.textContent = 'Choose a batch from the list.'; return; }
+        const paramIds = [...q('rq-params').querySelectorAll('input:checked')].map(i => Number(i.value));
+        if (!paramIds.length) { msg.textContent = 'Tick at least one analysis.'; return; }
+        const usesHbt = !q('rq-hbt-wrap').hidden && q('rq-hbt').value;
+        const dueAt = (due.find(([k]) => k === q('rq-due').value) || [])[2];
+        const row = {
+          batch_id: batch.id, stage: q('rq-stage').value,
+          tank_id: usesHbt ? null : (q('rq-tank').value ? Number(q('rq-tank').value) : null),
+          batch_hbt_id: usesHbt ? Number(q('rq-hbt').value) : null,
+          package_type: q('rq-package-wrap').hidden ? null : (q('rq-package').value || null),
+          sample_point: q('rq-point').value.trim() || null, reason: q('rq-reason').value.trim() || null,
+          due_at: dueAt ? dueAt.toISOString() : null,
+        };
+        q('rq-save').disabled = true;
+        const { data: req, error: e1 } = await supabaseClient.from('lab_requests').insert(row).select('id').single();
+        if (e1) { msg.textContent = 'Could not send the request: ' + e1.message; q('rq-save').disabled = false; return; }
+        const { error: e2 } = await supabaseClient.from('lab_request_parameters').insert(paramIds.map(id => ({ request_id: req.id, parameter_id: id })));
+        if (e2) {
+          // No request without its analyses on the floor.
+          await supabaseClient.from('lab_requests').delete().eq('id', req.id);
+          msg.textContent = 'Could not save the analyses: ' + e2.message; q('rq-save').disabled = false; return;
+        }
+        close();
+        page.reqStatus = 'open';
+        await reloadAll();
+        showTab('requests');
+      });
+      q('rq-batch').focus();
     }
 
     // ---------- Excel import ----------------------------------------------
@@ -751,7 +945,7 @@
       $('lab-from').value = daysAgo(30);
       try {
         await loadReference();
-        await loadSamples(daysAgo(60));
+        await Promise.all([loadSamples(daysAgo(60)), loadRequests()]);
       } catch (e) {
         $('lab-no-access').textContent = 'Could not load the lab data: ' + e.message;
         $('lab-no-access').style.display = 'block';
@@ -764,8 +958,15 @@
       ['lab-q', 'lab-stage', 'lab-verdict', 'lab-to'].forEach(id => $(id).addEventListener('input', renderResults));
       $('lab-from').addEventListener('change', resultsDateChanged);
       $('imp-file').addEventListener('change', importFileChosen);
+      $('req-new').hidden = !page.canEdit;
+      $('req-new').addEventListener('click', openNewRequest);
+      $('req-status').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+        page.reqStatus = b.dataset.status;
+        $('req-status').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        renderRequests();
+      }));
       const hash = location.hash.slice(1);
-      showTab(['entry', 'status', 'results', 'import'].includes(hash) ? hash : (page.canEdit ? 'entry' : 'status'));
+      showTab(['entry', 'status', 'results', 'requests', 'import'].includes(hash) ? hash : (page.canEdit ? 'entry' : 'status'));
     }
     document.addEventListener('DOMContentLoaded', initLabPage);
   </script>

@@ -14,7 +14,8 @@
 --   always computed by lab_judge() from the stored limits (CL = warning,
 --   TL = out of spec).
 -- * lab_requests: Lab asks for a sample of a batch. The operator can only
---   mark it "sample taken" (lab_request_taken); only Lab cancels.
+--   mark it "sample taken" (lab_request_taken), which registers the sample
+--   with the analyses asked for; only Lab cancels.
 -- New permission module 'lab' (admin only until roles are ticked in Role
 -- management). Who can see results: lab viewers and batch viewers (batch
 -- report, Active batches).
@@ -33,6 +34,8 @@ create table public.lab_requests (
   stage text not null check (stage in ('cellar', 'processing', 'hbt', 'end_product')),
   tank_id bigint references public.tanks(id),
   batch_hbt_id bigint references public.batch_hbts(id),
+  package_type text check (package_type in ('bottle', 'can', 'keg')),
+  sample_point text,
   reason text,
   due_at timestamptz,
   status text not null default 'open' check (status in ('open', 'taken', 'cancelled')),
@@ -50,7 +53,7 @@ create table public.lab_requests (
 );
 create index lab_requests_open_idx on public.lab_requests (batch_id) where status = 'open';
 comment on table public.lab_requests is
-  'Lab asks for a sample of a batch. Shown on Active batches; the operator marks it taken, Lab adds the sample.';
+  'Lab asks for a sample of a batch. Shown on Active batches; marking it taken registers the sample (lab_samples.lab_request_id).';
 
 create table public.lab_request_parameters (
   request_id bigint not null references public.lab_requests(id) on delete cascade,
@@ -95,7 +98,7 @@ create table public.lab_samples (
   package_type text check (package_type in ('bottle', 'can', 'keg')),
   location_note text,
   sampled_at timestamptz not null default now(),
-  lab_request_id bigint references public.lab_requests(id),
+  lab_request_id bigint unique references public.lab_requests(id),
   source text not null default 'manual' check (source in ('manual', 'request', 'import')),
   -- Imports: the key of the source row (e.g. the Excel Metingen row), so a
   -- second import of the same file skips what is already in.
@@ -238,22 +241,38 @@ create trigger trg_lab_requests_stamp before update on public.lab_requests
 -- 5. Lab requests: taken by the operator, cancelled by Lab ---------------
 
 -- Anyone who may edit batches (the operators) marks an open request taken.
-create or replace function public.lab_request_taken(p_request_id bigint)
-returns void language plpgsql security definer set search_path = public, pg_temp as $$
+-- "Sample taken" on Active batches: closes the request and registers the
+-- sample with the analyses asked for, so it shows in Lab's Result entry.
+-- SECURITY DEFINER: the operator (batches edit) cannot write lab tables.
+-- Returns the new sample's id.
+create or replace function public.lab_request_taken(p_request_id bigint, p_sampled_at timestamptz default null, p_comment text default null)
+returns bigint language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  r public.lab_requests;
+  v_sample_id bigint;
 begin
   if not ((select public.can_edit('batches')) or (select public.can_edit('lab'))) then
     raise exception 'Not allowed to mark a lab request as taken' using errcode = '42501';
   end if;
   update public.lab_requests
      set status = 'taken', taken_at = now(), taken_by = auth.uid()
-   where id = p_request_id and status = 'open';
+   where id = p_request_id and status = 'open'
+  returning * into r;
   if not found then
     raise exception 'Lab request % is not open', p_request_id;
   end if;
+  insert into public.lab_samples (sample_type, batch_id, stage, tank_id, batch_hbt_id, package_type, location_note,
+                                  sampled_at, lab_request_id, source, comment)
+  values ('beer', r.batch_id, r.stage, r.tank_id, r.batch_hbt_id, r.package_type, r.sample_point,
+          least(coalesce(p_sampled_at, now()), now()), r.id, 'request', nullif(btrim(coalesce(p_comment, '')), ''))
+  returning id into v_sample_id;
+  insert into public.lab_results (sample_id, parameter_id)
+  select v_sample_id, rp.parameter_id from public.lab_request_parameters rp where rp.request_id = r.id;
+  return v_sample_id;
 end;
 $$;
-revoke execute on function public.lab_request_taken(bigint) from public, anon;
-grant execute on function public.lab_request_taken(bigint) to authenticated;
+revoke execute on function public.lab_request_taken(bigint, timestamptz, text) from public, anon;
+grant execute on function public.lab_request_taken(bigint, timestamptz, text) to authenticated;
 
 -- 6. Audit: everything lands in batch_audit_log under the sample's batch ---
 

@@ -19,8 +19,6 @@ const labStageLabel = (code) => (LAB_STAGES.find(s => s[0] === code) || [code, c
 
 const LAB_PACKAGES = [['bottle', 'Bottle'], ['can', 'Can'], ['keg', 'Keg']];
 
-// Instrument groups: the tabs of Result entry and the columns of Status by
-// tank. A parameter that is in no group is entered under "Other".
 /**
  * The instruments / methods, in the order of their first parameter. Each
  * parameter names its instrument in the database (lab_parameters.instrument),
@@ -200,6 +198,47 @@ function defaultParameterIds(rules, stage) {
   return [...new Set((rules || []).filter(r => r.is_active && r.stage === stage).map(r => r.parameter_id))];
 }
 
+/** A lab request's state at a moment: 'overdue' (open and past its due time), 'open', 'taken' or 'cancelled'. */
+function labRequestState(req, now = new Date()) {
+  if (!req || req.status !== 'open') return req ? req.status : null;
+  return req.due_at && new Date(req.due_at) < now ? 'overdue' : 'open';
+}
+
+/** "now", "in 3 h", "2 h late", "tomorrow 16:00" … for a due time. */
+function labDueText(dueAt, now = new Date()) {
+  if (!dueAt) return 'no due time';
+  const due = new Date(dueAt);
+  const mins = Math.round((due - now) / 60000);
+  const hm = due.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (mins < -59) return `${Math.floor(-mins / 60)} h late`;
+  if (mins < 0) return `${-mins} min late`;
+  if (mins <= 15) return 'now';
+  if (mins < 180) return `in ${mins >= 60 ? Math.round(mins / 60) + ' h' : mins + ' min'}`;
+  const sameDay = (a, b) => a.toDateString() === b.toDateString();
+  if (sameDay(due, now)) return `today ${hm}`;
+  const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
+  if (sameDay(due, tomorrow)) return `tomorrow ${hm}`;
+  return due.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + hm;
+}
+
+/**
+ * Open lab requests per Active batches section. A request counts in the
+ * section where its batch sits now (not where it "also" shows), so it moves
+ * on with the batch. sections: groupActiveBatches().sections.
+ * Returns Map(section key → { requests (oldest first), overdue }).
+ */
+function labRequestsBySection(sections, requests, now = new Date()) {
+  const open = (requests || []).filter(r => r.status === 'open');
+  const out = new Map();
+  for (const sec of sections || []) {
+    const ids = new Set(sec.groups.flatMap(g => g.items).filter(r => !r.alsoIn).map(r => r.id));
+    const list = open.filter(r => ids.has(r.batch_id))
+      .sort((a, b) => String(a.due_at || a.created_at).localeCompare(String(b.due_at || b.created_at)));
+    out.set(sec.key, { requests: list, overdue: list.filter(r => labRequestState(r, now) === 'overdue').length });
+  }
+  return out;
+}
+
 /** A rule's condition as text: "alcohol 1.2 – 5.59", "can", "group 1". */
 function ruleCondition(rule, parameterName) {
   const parts = [];
@@ -219,5 +258,6 @@ if (typeof module !== 'undefined' && module.exports) {
     LAB_STAGES, LAB_PACKAGES, LAB_VERDICTS, LAB_VERDICT_ORDER,
     labStageLabel, labInstruments, labParseNumber, judge, worstVerdict, formatValue, formatLimits,
     isFarOutside, ftrPercent, statusByTank, defaultParameterIds, ruleCondition,
+    labRequestState, labDueText, labRequestsBySection,
   };
 }
