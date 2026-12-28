@@ -332,6 +332,9 @@ a { color: var(--jopen-red); }
 .jopen-tabs > [aria-selected="true"], .jopen-tabs > [aria-pressed="true"] {
   background: var(--jopen-hop-dark); border-color: var(--jopen-hop-dark); color: #fff; font-weight: 600;
 }
+/* The active tab keeps its colours under the mouse (hover would otherwise win). */
+.jopen-tabs > [aria-selected="true"]:hover, .jopen-tabs > [aria-pressed="true"]:hover,
+.jopen-tabs > .active:hover, .jopen-tabs > .actief:hover, .jopen-tabs > .on:hover { background: var(--jopen-hop-dark); color: #fff; }
 .jopen-tabs > [hidden] { display: none; }
 .jopen-tab-count { font-size: 0.8em; opacity: 0.75; margin-left: 4px; font-weight: 400; }
 @media (max-width: 699px) { .jopen-tabs > button, .jopen-tabs > a { padding: 8px 12px; } }
