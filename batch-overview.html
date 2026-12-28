@@ -55,7 +55,7 @@
   <script src="batch-ingredients.js?v=20261211"></script>
   <script src="stock-units.js"></script>
   <script src="order-picking.js"></script>
-  <script src="addition-lots.js"></script>
+  <script src="addition-lots.js?v=20261228"></script>
   <script src="fermentation-log.js?v=20261228"></script>
   <script src="processing.js?v=20261215b"></script>
   <script src="dosed-amounts.js?v=20261228"></script>
@@ -102,7 +102,10 @@
     const fromStock = () => !!page.ctx.batch.lots_from_stock;
     const isStockLine = (r) => fromStock() && PICKING_TYPES.includes(r.addition_type);
     // Yeast and cellar additions on a batch from stock: the lot is booked when the addition is done (addition-lots.js).
-    const isAdditionLotLine = (r) => fromStock() && ADDITION_LOT_TYPES.includes(r.addition_type);
+    // Older active batches (before stock): an empty lot of a cellar addition, yeast or dry hop is
+    // chosen from stock too; a typed lot number stays typed (lateStockLine, addition-lots.js; Jaap 28-12).
+    const isLateStockLine = (r) => lateStockLine(page.ctx.batch, batchIsActive(page.ctx), r);
+    const isAdditionLotLine = (r) => (fromStock() && ADDITION_LOT_TYPES.includes(r.addition_type)) || isLateStockLine(r);
     const lotText = (r) => (isStockLine(r) ? pickedLotCodes(r) : isAdditionLotLine(r) ? additionLotCodes(r) : r.lot_number || stockLot(r)) || '—';
     const lotCell = (r) => (isStockLine(r) ? lotButton(r) : isAdditionLotLine(r) ? additionLotButton(r)
       : textInput(r, 'lot_number', r.lot_number, 'Lot number', stockLot(r) || 'Lot number'));
@@ -170,7 +173,7 @@
         if (!lots[group].includes(code)) lots[group].push(code);
       });
       Object.keys(lots).forEach((g) => { page.lotsByGroup[g] = lots[g].join(' + '); });
-      if (page.ctx.batch.lots_from_stock) await loadStock();
+      if (page.ctx.batch.lots_from_stock || page.rows.some((r) => lateStockLine(page.ctx.batch, batchIsActive(page.ctx), r))) await loadStock();
       await loadDosed();
     }
 
@@ -807,19 +810,24 @@
     // Processing). The button books an extra lot by hand, e.g. for an addition without a tick.
     function additionLotButton(r) {
       const codes = additionLotCodes(r);
-      const where = r.addition_type === 'yeast' ? 'Chosen when “Pitched on” is filled in (Brewing)' : 'Chosen when the addition is ticked (Fermentation log / Processing)';
-      if (!page.canEdit || r.is_removed) return `<span class="small" title="${escapeHtml(where)}">${escapeHtml(codes || 'at addition')}</span>`;
-      return `<button type="button" class="pk-lotbtn ${codes ? 'ok' : 'open'}" data-addition-lot="${r.id}" title="${escapeHtml(where + '. Click to book a lot here.')}">${escapeHtml(codes || 'at addition')}</button>`;
+      const late = !fromStock();
+      const where = late ? 'Batch made before stock: choose the lot from stock'
+        : r.addition_type === 'yeast' ? 'Chosen when “Pitched on” is filled in (Brewing)' : 'Chosen when the addition is ticked (Fermentation log / Processing)';
+      const empty = late && r.addition_type !== 'dry_hop' ? 'at addition / choose lot' : late ? 'Choose lot' : 'at addition';
+      if (!page.canEdit || r.is_removed) return `<span class="small" title="${escapeHtml(where)}">${escapeHtml(codes || (late ? '—' : 'at addition'))}</span>`;
+      return `<button type="button" class="pk-lotbtn ${codes ? 'ok' : 'open'}" data-addition-lot="${r.id}" title="${escapeHtml(where + '. Click to book a lot here.')}">${escapeHtml(codes || empty)}</button>`;
     }
 
     async function bookAdditionLot(lineId) {
       const r = page.rows.find((x) => x.id === lineId);
       const booked = additionLotsOf(page.movements, r.id).length;
       const signOff = r.addition_type === 'yeast' ? 'No accounting sign-off.' : 'It goes to accounting for sign-off.';
+      const late = !fromStock();
       const saved = await openAdditionLotsDialog({
         title: `${ingredientName(r)} · book a lot`, okLabel: 'Book out',
         intro: booked ? `Already booked: ${additionLotCodes(r)}. This books an extra lot on top (to return stock, untick the addition or use Book out material › Correction). ${signOff}`
-          : `Normally the lot is chosen when the addition is ticked. Use this when there is no tick for it. ${signOff}`,
+          : late ? `Which lot did you use? It is booked out of stock. ${signOff}`
+            : `Normally the lot is chosen when the addition is ticked. Use this when there is no tick for it. ${signOff}`,
         lines: [{ id: r.id, name: ingredientName(r), ingredientId: r.ingredient_id, need: booked ? null : summaryAmount(r, amountCtx(), ingredientName(r)) }],
         save: async (lots) => {
           const { error } = await supabaseClient.rpc('book_addition_lots', { p_batch_id: page.ctx.batch.id, p_lots: lots });

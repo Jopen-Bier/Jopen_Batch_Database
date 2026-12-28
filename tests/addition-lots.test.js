@@ -54,4 +54,25 @@ assert.deepStrictEqual(a.additionLotsOf(mv, 7), [{ lotId: 1, quantity: 2 }]);
 assert.deepStrictEqual(a.additionLotsOf(mv, 7, { dosingCheckId: 50 }), []);
 assert.deepStrictEqual(a.additionLotsOf(mv, 7, { dosingCheckId: 51 }), [{ lotId: 1, quantity: 2 }]);
 
+// Batches made before stock (Jaap, 28-12): empty lots of cellar additions, yeast and dry hops on an active batch
+const old = { lots_from_stock: false, status: 'planned' };
+const cellar = { addition_type: 'cellar_addition', quantity: 2, lot_number: null };
+assert.ok(a.lateStockLine(old, true, cellar));
+assert.ok(a.lateStockLine(old, true, { ...cellar, lot_number: '  ' }));
+assert.ok(!a.lateStockLine(old, true, { ...cellar, lot_number: 'L123' }));   // typed lot stays typed
+assert.ok(a.lateStockLine(old, true, { addition_type: 'dry_hop', lot_number: '' }));
+assert.ok(a.lateStockLine(old, true, { addition_type: 'yeast' }));
+assert.ok(!a.lateStockLine(old, true, { addition_type: 'malt' }));
+assert.ok(!a.lateStockLine(old, true, { addition_type: 'boil_hop' }));
+assert.ok(!a.lateStockLine(old, true, { ...cellar, is_removed: true }));
+assert.ok(!a.lateStockLine(old, false, cellar));                              // not active
+assert.ok(!a.lateStockLine({ lots_from_stock: true }, true, cellar));         // batch from stock: its own rules
+assert.ok(a.batchIsActive({ batch: old, stage: 'lagering' }));
+assert.ok(!a.batchIsActive({ batch: old, stage: 'closed' }));
+assert.ok(!a.batchIsActive({ batch: { status: 'completed' }, stage: 'filled' }));
+assert.ok(a.asksStockLot({ batch: old, stage: 'hbt' }, cellar));
+assert.ok(!a.asksStockLot({ batch: old, stage: 'hbt' }, { ...cellar, lot_number: 'L1' }));
+assert.ok(!a.asksStockLot({ batch: old, stage: 'hbt' }, { ...cellar, quantity: 0 }));   // 0 = not used
+assert.ok(a.asksStockLot({ batch: { lots_from_stock: true }, stage: 'closed' }, { ...cellar, lot_number: 'L1' }));
+
 console.log('addition-lots: all tests passed');
