@@ -188,9 +188,12 @@
     let recipeList = null;
     async function loadRecipes() {
       if (!recipeList) {
-        const { data, error } = await fetchAllRows(db.from('recipe_profiles').select('*, recipe_id:id').order('id'));
-        if (error) return { error };
-        recipeList = data.sort((a, b) => a.beer_name.localeCompare(b.beer_name));
+        const [{ data, error }, recipes] = await Promise.all([
+          fetchAllRows(db.from('recipe_profiles').select('*, recipe_id:id').order('id')),
+          fetchAllRows(supabaseClient.from('recipes').select('id, brewery:breweries!recipes_brewery_id_fkey(name)').eq('status', 'active').order('id'))]);
+        if (error || recipes.error) return { error: error || recipes.error };
+        const brewery = new Map(recipes.data.map((x) => [x.id, x.brewery ? x.brewery.name : '']));
+        recipeList = data.map((x) => ({ ...x, brewery: brewery.get(x.recipe_id) || '' })).sort((a, b) => a.beer_name.localeCompare(b.beer_name));
       }
       return { data: recipeList };
     }
@@ -326,6 +329,7 @@
 
     // --------------------------------------------------------- taste profiles
     let profileSearch = '';
+    let profileBrewery = '';     // '' = all
     const PROFILE_FIELDS = TASTING_ASPECTS.slice(0, 4);
     const targetCount = (r) => PROFILE_FIELDS.filter((f) => (r[f.code] || '').trim()).length;
     async function renderProfiles(no) {
@@ -335,17 +339,22 @@
       if (error) { draw(errorHtml(error)); return; }
       await addImages(recipeList);
       if (no !== renderNo) return;
+      const counts = new Map();
+      recipeList.forEach((r) => { if (r.brewery) counts.set(r.brewery, (counts.get(r.brewery) || 0) + 1); });
+      const breweries = [...counts].sort((a, b) => a[0].localeCompare(b[0]));
+      if (!counts.has(profileBrewery)) profileBrewery = '';
       draw(`<div><h1>Taste profiles</h1><p class="ta-sub">All active recipes. The texts are what tasters compare the beer with in a True to Brand test. A beer without all four texts is flagged when you make a test.</p></div>
-        <input class="ta-input" type="search" id="ta-profile-search" placeholder="Search recipe" aria-label="Search recipe" value="${esc(profileSearch)}"><div class="ta-list" id="ta-profiles"></div>`);
+        <div class="ta-two"><label class="ta-field">Brewery<select class="ta-input" id="ta-profile-brewery"><option value="">All breweries (${recipeList.length})</option>${breweries.map(([name, n]) => `<option value="${esc(name)}"${name === profileBrewery ? ' selected' : ''}>${esc(name)} (${n})</option>`).join('')}</select></label>
+        <label class="ta-field">Search<input class="ta-input" type="search" id="ta-profile-search" placeholder="Recipe or style" value="${esc(profileSearch)}"></label></div><div class="ta-list" id="ta-profiles"></div>`);
       drawProfiles();
     }
     function drawProfiles() {
       const q = profileSearch.trim().toLowerCase();
-      const rows = recipeList.filter((r) => !q || `${r.beer_name} ${r.recipe_name} ${r.beer_style || ''}`.toLowerCase().includes(q))
+      const rows = recipeList.filter((r) => (!profileBrewery || r.brewery === profileBrewery) && (!q || `${r.beer_name} ${r.recipe_name} ${r.beer_style || ''}`.toLowerCase().includes(q)))
         .sort((a, b) => a.beer_name.localeCompare(b.beer_name));
       document.getElementById('ta-profiles').innerHTML = rows.map((r) => {
         const n = targetCount(r);
-        return `<button type="button" data-go="#profile-${r.recipe_id}">${picture(r)}<span class="ta-grow"><b>${esc(r.beer_name)}</b><br><span class="ta-small">${esc(r.beer_style || '')}</span></span><span class="ta-pill${n === 4 ? ' ok' : n ? ' warn' : ''}">${n === 4 ? 'Complete' : n ? `${n} of 4` : 'Empty'}</span></button>`;
+        return `<button type="button" data-go="#profile-${r.recipe_id}">${picture(r)}<span class="ta-grow"><b>${esc(r.beer_name)}</b><br><span class="ta-small">${esc([r.brewery, r.beer_style].filter(Boolean).join(' · '))}</span></span><span class="ta-pill${n === 4 ? ' ok' : n ? ' warn' : ''}">${n === 4 ? 'Complete' : n ? `${n} of 4` : 'Empty'}</span></button>`;
       }).join('') || '<p class="ta-sub" style="padding:14px">No recipe found.</p>';
     }
 
@@ -362,7 +371,7 @@
       const fromTest = generated && generated.groupId === row.recipe_group_id ? generated.profile : null;
       if (fromTest) PROFILE_FIELDS.forEach((f) => { if (fromTest[f.code]) profile[f.code] = fromTest[f.code]; });
       generated = null;
-      draw(`<div><a class="ta-link" href="#profiles">‹ Taste profiles</a><h1>${esc(row.beer_name)}</h1><p class="ta-sub">${esc([row.recipe_name, row.beer_style].filter(Boolean).join(' · '))}. For all versions of this recipe.</p></div>
+      draw(`<div><a class="ta-link" href="#profiles">‹ Taste profiles</a><h1>${esc(row.beer_name)}</h1><p class="ta-sub">${esc([row.brewery, row.recipe_name, row.beer_style].filter(Boolean).join(' · '))}. For all versions of this recipe.</p></div>
         ${fromTest ? '<p class="ta-ok">Filled in from the Description test. Check and adjust the texts, then save.</p>' : ''}
         <div class="ta-card"><div class="ta-row"><span id="ta-picture">${picture(row)}</span><div class="grow ta-row wrap"><button type="button" class="ta-btn alt small" data-act="choose-image">Choose picture</button>
           <button type="button" class="ta-btn alt small" data-act="remove-image" id="ta-remove-image"${row.image_path ? '' : ' hidden'}>Remove</button><input type="file" id="ta-image" accept="image/*" hidden></div></div>
@@ -634,7 +643,8 @@
     });
     main.addEventListener('change', async (e) => {
       const el = e.target;
-      if (el.id === 'ta-week') { form.week = el.value; form.search = ''; document.getElementById('ta-batch').value = ''; if (!form.picked.size) { form.isFresh = !form.id; proposeName(); } loadFilled(); }
+      if (el.id === 'ta-profile-brewery') { profileBrewery = el.value; drawProfiles(); }
+      else if (el.id === 'ta-week') { form.week = el.value; form.search = ''; document.getElementById('ta-batch').value = ''; if (!form.picked.size) { form.isFresh = !form.id; proposeName(); } loadFilled(); }
       else if (el.dataset.pick) {
         const key = el.dataset.pick;
         const row = form.rows.find((r) => filledSampleKey(r) === key);
