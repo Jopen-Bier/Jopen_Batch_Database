@@ -59,6 +59,20 @@
     #vital-consumption { max-width: 120px; }
     table.cat-tabel th, table.cat-tabel td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #eee; font-size: 0.9em; }
     table.cat-tabel td.cat-check { text-align: center; }
+    /* Cellar action tags: fold-out for tags with a function */
+    .at-table .action-tag-label { min-width: 150px; }
+    .at-table td.at-used { font-size: 0.85em; color: #555; white-space: nowrap; }
+    .at-table td.at-buttons { white-space: nowrap; }
+    .at-table td.at-buttons button + button { margin-left: 6px; }
+    .at-table td.at-fold-cell { width: 22px; padding-left: 0; padding-right: 0; }
+    .at-fold { border: none; background: none; cursor: pointer; font-size: 1.1em; color: #2f4538; padding: 2px 4px; }
+    .at-fn-badge { display: inline-block; margin-top: 4px; font-size: 0.75em; background: #e8efe9; color: #2f4538; border-radius: 10px; padding: 1px 8px; }
+    .at-fold-row td { border-bottom: 1px solid #eee; background: #f7f9f7; }
+    .at-fold-body { font-size: 0.9em; line-height: 1.4; display: grid; gap: 8px; }
+    .at-move { color: #555; }
+    .at-move select { margin: 0 6px; }
+    .at-missing { margin: 8px 0; padding: 8px 10px; background: #fff4e5; border-left: 3px solid #e0a040; font-size: 0.9em; }
+    .at-missing select { margin: 0 6px; }
     table.cat-tabel input[type="checkbox"] { transform: scale(1.2); cursor: pointer; }
     table.cat-tabel input[type="text"], table.cat-tabel input[type="number"] { width: 100%; border: 1px solid #ccc; border-radius: 4px; padding: 4px 6px; }
     .cat-nieuw-rij input[type="text"] { min-width: 140px; }
@@ -199,8 +213,7 @@
         <div class="settings-sectie" id="sectie-action-tags" data-titel="Cellar action tags">
           <h2>Cellar action tags</h2>
           <p class="uitleg">Tags for the actions in the fermentation log. A milestone tag can tick off a step of the cellar plan: the n-th log entry with that tag ticks off the n-th plan step with that tag. Inactive tags are no longer offered but stay on old entries. A tag that is used can only be made inactive. Drag rows by the handle to reorder them.</p>
-          <p class="uitleg">Some tags also <b>do</b> something: choose that under <b>Function</b>. Each function can be on one tag only; the app and the database look at the function, not at the tag's name or code, so you can rename a tag or give the function to another tag.</p>
-          <div id="action-tag-functions"></div>
+          <p class="uitleg">Tags with a <b>▸</b> also <b>do</b> something (a function, e.g. a popup). Open the arrow to see what, or to move the function to another tag. The app looks at the function, not at the tag's name, so renaming a tag is safe.</p>
 
           <div id="action-tags-list"><p class="jopen-subtitel">Loading…</p></div>
 
@@ -951,16 +964,6 @@
     ];
     const tagFunctionLabel = (code) => (TAG_FUNCTIONS.find((f) => f.code === code) || {}).label || '';
 
-    function renderTagFunctionHelp() {
-      const el = document.getElementById('action-tag-functions');
-      if (!el) return;
-      el.innerHTML = `<table class="cat-tabel"><thead><tr><th>Function</th><th>What it does</th><th>Tag</th></tr></thead><tbody>${TAG_FUNCTIONS.map((f) => {
-        const tag = allActionTags.find((t) => t.special_function === f.code);
-        return `<tr><td><b>${escapeHtml(f.label)}</b></td><td style="font-size:0.9em;">${escapeHtml(f.text)}</td>
-          <td>${tag ? escapeHtml(tag.label) + (tag.is_active ? '' : ' <span style="color:#999;">(inactive)</span>') : '<span style="color:#b00;">no tag</span>'}</td></tr>`;
-      }).join('')}</tbody></table>`;
-    }
-
     function showActionTagMessage(text, kind) {
       const el = document.getElementById('action-tag-message');
       el.textContent = text;
@@ -991,9 +994,11 @@
         container.innerHTML = '<p class="jopen-subtitel">No action tags yet.</p>';
         return;
       }
+      const fnOfTag = (t) => TAG_FUNCTIONS.find((f) => f.code === t.special_function) || null;
       const rows = allActionTags.map((t) => {
         const used = t.usedInLog + t.usedInPlans > 0;
-        return `
+        const fn = fnOfTag(t);
+        const row = `
         <tr data-id="${t.id}"${t.is_active ? '' : ' style="color:#999;"'}>
           <td class="eenheid-drag-handle" draggable="true" title="Drag to reorder">
             <svg width="12" height="18" viewBox="0 0 12 18" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
@@ -1002,33 +1007,85 @@
               <circle cx="3" cy="15" r="1.6"/><circle cx="9" cy="15" r="1.6"/>
             </svg>
           </td>
-          <td><input type="text" class="action-tag-label" value="${escapeHtml(t.label)}" aria-label="Label" /></td>
+          <td class="at-fold-cell">${fn ? `<button type="button" class="at-fold" aria-expanded="false" aria-label="What ${escapeHtml(t.label)} does" title="What this tag does">▸</button>` : ''}</td>
+          <td><input type="text" class="action-tag-label" value="${escapeHtml(t.label)}" aria-label="Label" />${fn && fn.label.toLowerCase() !== t.label.trim().toLowerCase() ? `<span class="at-fn-badge" title="Function">${escapeHtml(fn.label)}</span>` : ''}</td>
           <td style="font-family:monospace; font-size:0.85em; color:#777;">${escapeHtml(t.code)}</td>
-          <td><select class="action-tag-function" aria-label="Function">
-            <option value="">—</option>${TAG_FUNCTIONS.map((f) => {
-              const taken = allActionTags.find((x) => x.special_function === f.code && x.id !== t.id);
-              return `<option value="${f.code}"${t.special_function === f.code ? ' selected' : ''}${taken ? ` disabled title="On tag ${escapeHtml(taken.label)}"` : ''}>${escapeHtml(f.label)}${taken ? ' (on ' + escapeHtml(taken.label) + ')' : ''}</option>`;
-            }).join('')}</select></td>
           <td class="cat-check"><input type="checkbox" class="action-tag-milestone"${t.is_milestone ? ' checked' : ''} aria-label="Milestone" /></td>
           <td class="cat-check"><input type="checkbox" class="action-tag-active"${t.is_active ? ' checked' : ''} aria-label="Active" /></td>
-          <td style="font-size:0.85em; color:#555;">${t.usedInLog} in logs · ${t.usedInPlans} in plans</td>
-          <td style="display:flex; gap:6px;">
+          <td class="at-used">${t.usedInLog} in logs · ${t.usedInPlans} in plans</td>
+          <td class="at-buttons">
             <button class="action-tag-save-btn">Save</button>
             ${used ? '' : '<button class="rij-verwijder-btn action-tag-delete-btn">Delete</button>'}
           </td>
         </tr>`;
+        if (!fn) return row;
+        // One function, one tag: the fold-out explains it and can move it to another tag.
+        return row + `
+        <tr class="at-fold-row" data-fold-of="${t.id}" hidden>
+          <td></td><td></td>
+          <td colspan="6"><div class="at-fold-body">
+            <div><b>${escapeHtml(fn.label)}:</b> ${escapeHtml(fn.text)}</div>
+            <div class="at-move">Move this function to
+              <select class="at-move-to" aria-label="Move ${escapeHtml(fn.label)} to tag">
+                <option value="">choose a tag…</option>${allActionTags.filter((x) => x.id !== t.id && !x.special_function)
+                  .map((x) => `<option value="${x.id}">${escapeHtml(x.label)}${x.is_active ? '' : ' (inactive)'}</option>`).join('')}
+              </select>
+              <button type="button" class="at-move-btn">Move</button></div>
+          </div></td>
+        </tr>`;
       }).join('');
+      const missing = TAG_FUNCTIONS.filter((f) => !allActionTags.some((t) => t.special_function === f.code));
       container.innerHTML = `
-        <table class="cat-tabel">
-          <thead><tr><th></th><th>Label</th><th>Code</th><th>Function</th><th class="cat-check">Milestone</th><th class="cat-check">Active</th><th>Used</th><th></th></tr></thead>
+        <table class="cat-tabel at-table">
+          <thead><tr><th></th><th></th><th>Label</th><th>Code</th><th class="cat-check">Milestone</th><th class="cat-check">Active</th><th>Used</th><th></th></tr></thead>
           <tbody id="action-tags-tbody">${rows}</tbody>
-        </table>`;
+        </table>
+        ${missing.map((f) => `<div class="at-missing" data-missing="${f.code}"><b>${escapeHtml(f.label)}</b> is on no tag, so the app does not do it: ${escapeHtml(f.text)}
+          <select class="at-move-to" aria-label="Give ${escapeHtml(f.label)} to tag"><option value="">choose a tag…</option>${allActionTags.filter((x) => !x.special_function)
+            .map((x) => `<option value="${x.id}">${escapeHtml(x.label)}</option>`).join('')}</select>
+          <button type="button" class="at-move-btn">Give to tag</button></div>`).join('')}`;
       container.querySelectorAll('tr[data-id]').forEach((tr) => {
         tr.querySelector('.action-tag-save-btn').addEventListener('click', () => saveActionTag(tr));
         tr.querySelector('.action-tag-delete-btn')?.addEventListener('click', () => deleteActionTag(tr));
+        tr.querySelector('.at-fold')?.addEventListener('click', (e) => {
+          const fold = container.querySelector(`tr[data-fold-of="${tr.dataset.id}"]`);
+          fold.hidden = !fold.hidden;
+          e.currentTarget.setAttribute('aria-expanded', String(!fold.hidden));
+          e.currentTarget.textContent = fold.hidden ? '▸' : '▾';
+        });
+      });
+      container.querySelectorAll('tr[data-fold-of]').forEach((fold) => {
+        const from = allActionTags.find((t) => t.id === Number(fold.dataset.foldOf));
+        fold.querySelector('.at-move-btn').addEventListener('click', () =>
+          moveTagFunction(from.special_function, from, Number(fold.querySelector('.at-move-to').value) || null));
+      });
+      container.querySelectorAll('[data-missing]').forEach((box) => {
+        box.querySelector('.at-move-btn').addEventListener('click', () =>
+          moveTagFunction(box.dataset.missing, null, Number(box.querySelector('.at-move-to').value) || null));
       });
       makeActionTagsSortable();
-      renderTagFunctionHelp();
+    }
+
+    // Move a function from one tag to another (one tag per function: the old
+    // tag lets go first). from = null when no tag has it yet.
+    async function moveTagFunction(fn, from, toId) {
+      const to = allActionTags.find((t) => t.id === toId);
+      if (!to) { showActionTagMessage('Choose the tag to move the function to.', 'fout'); return; }
+      const label = tagFunctionLabel(fn);
+      if (!confirm(from ? `Move “${label}” from ${from.label} to ${to.label}? From now on ${from.label} is a plain tag and ${to.label} does this.` : `Give “${label}” to ${to.label}?`)) return;
+      showActionTagMessage('Saving…');
+      if (from) {
+        const { error } = await supabaseClient.from('cellar_action_tags').update({ special_function: null }).eq('id', from.id);
+        if (error) { showActionTagMessage('Move failed: ' + error.message, 'fout'); return; }
+      }
+      const { error } = await supabaseClient.from('cellar_action_tags').update({ special_function: fn }).eq('id', to.id);
+      if (error) {
+        if (from) await supabaseClient.from('cellar_action_tags').update({ special_function: fn }).eq('id', from.id);
+        showActionTagMessage('Move failed: ' + error.message, 'fout');
+        return;
+      }
+      showActionTagMessage(`${label} is now on ${to.label}.`, 'ok');
+      loadActionTagsSection();
     }
 
     function makeActionTagsSortable() {
@@ -1039,6 +1096,8 @@
         const handle = e.target.closest('.eenheid-drag-handle');
         if (!handle) { e.preventDefault(); return; }
         dragRow = handle.closest('tr');
+        tbody.querySelectorAll('tr[data-fold-of]').forEach((fold) => { fold.hidden = true; });
+        tbody.querySelectorAll('.at-fold').forEach((b) => { b.textContent = '▸'; b.setAttribute('aria-expanded', 'false'); });
         dragRow.classList.add('eenheid-slepend');
         e.dataTransfer.effectAllowed = 'move';
         try { e.dataTransfer.setData('text/plain', dragRow.dataset.id); } catch (err) { /* Firefox needs setData */ }
@@ -1046,7 +1105,7 @@
       tbody.addEventListener('dragover', (e) => {
         if (!dragRow) return;
         e.preventDefault();
-        const overRow = e.target.closest('tr');
+        const overRow = e.target.closest('tr[data-id]');
         if (!overRow || overRow === dragRow || !tbody.contains(overRow)) return;
         const rect = overRow.getBoundingClientRect();
         tbody.insertBefore(dragRow, (e.clientY - rect.top) / rect.height > 0.5 ? overRow.nextSibling : overRow);
@@ -1055,12 +1114,16 @@
       tbody.addEventListener('dragend', async () => {
         if (dragRow) dragRow.classList.remove('eenheid-slepend');
         dragRow = null;
+        tbody.querySelectorAll('tr[data-fold-of]').forEach((fold) => {
+          const owner = tbody.querySelector(`tr[data-id="${fold.dataset.foldOf}"]`);
+          if (owner) owner.after(fold);
+        });
         await saveActionTagOrder(tbody);
       });
     }
 
     async function saveActionTagOrder(tbody) {
-      const order = Array.from(tbody.children).map((tr, i) => ({ id: Number(tr.dataset.id), sort_order: (i + 1) * 10 }));
+      const order = Array.from(tbody.querySelectorAll('tr[data-id]')).map((tr, i) => ({ id: Number(tr.dataset.id), sort_order: (i + 1) * 10 }));
       if (order.every((o, i) => allActionTags[i] && allActionTags[i].id === o.id)) return;
       showActionTagMessage('Saving order…');
       const results = await Promise.all(order.map(({ id, sort_order }) =>
@@ -1073,20 +1136,12 @@
     async function saveActionTag(tr) {
       const label = tr.querySelector('.action-tag-label').value.trim();
       if (!label) { showActionTagMessage('Label cannot be empty.', 'fout'); return; }
-      const fn = tr.querySelector('.action-tag-function').value || null;
-      const before = allActionTags.find((t) => t.id === Number(tr.dataset.id));
-      if (before && before.special_function && before.special_function !== fn
-        && !confirm(`Take the function “${tagFunctionLabel(before.special_function)}” off this tag? Until another tag has it, the app no longer does it.`)) return;
       const { error } = await supabaseClient.from('cellar_action_tags').update({
         label,
-        special_function: fn,
         is_milestone: tr.querySelector('.action-tag-milestone').checked,
         is_active: tr.querySelector('.action-tag-active').checked,
       }).eq('id', tr.dataset.id);
-      if (error) {
-        showActionTagMessage(error.code === '23505' ? 'Save failed: another tag already has this function. Take it off that tag first.' : 'Save failed: ' + error.message, 'fout');
-        return;
-      }
+      if (error) { showActionTagMessage('Save failed: ' + error.message, 'fout'); return; }
       showActionTagMessage('Saved.', 'ok');
       loadActionTagsSection();
     }
