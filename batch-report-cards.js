@@ -192,21 +192,23 @@ function createTransfersCard(container, ctx, renderSoon) {
       <td><a href="batch-overview.html?id=${t.batch_id}">${escapeHtml(t.source ? t.source.batch_number : '?')}</a></td>
       <td>${escapeHtml((t.source && t.source.recipes && t.source.recipes.name) || '—')}</td>
       <td class="small">${escapeHtml(t.comment || '—')}</td></tr>`).join('');
+    // Outgoing and incoming beer as two clearly marked sections; the button always at the bottom (Jaap, 28-12).
     container.innerHTML = `
       <div class="br-head" style="align-items:baseline;">
-        <div class="br-label">Splits / transfers out</div>
+        <div class="br-label">Splits / transfers</div>
         <span class="br-note">Same record on Fermentation log, Processing and Filling report · fill in once</span>
       </div>
+      <div class="sp-section out"><span class="sp-arrow" aria-hidden="true">↗</span> Outgoing beer<span class="sp-count">${c.transfers.length ? `${c.transfers.length} · ${fmt(c.transfers.reduce((t, x) => t + (Number(x.volume_hl) || 0), 0))} hl` : 'none'}</span></div>
       ${c.transfers.length ? `<div class="br-table-wrap"><table class="br-ing" style="min-width:820px;">
         <thead><tr><th style="width:170px;">Date</th><th class="r" style="width:90px;">Volume (hl)</th><th style="width:110px;">From</th>
           <th style="width:130px;">Destination</th><th style="width:120px;">Batch</th><th>Reason · comment</th><th style="width:90px; text-align:center;">Tank empty</th><th style="width:34px;"></th></tr></thead>
-        <tbody>${rows}</tbody></table></div>` : '<div class="br-note">No splits or transfers.</div>'}
+        <tbody>${rows}</tbody></table></div>` : '<div class="br-note">No splits or transfers out.</div>'}
       ${saved ? `<div class="br-note sp-saved">Saved${saved.toBatchId ? ` · <a href="batch-overview.html?id=${saved.toBatchId}">batch ${escapeHtml(saved.batchNumber || '')}</a>` : ''} · a Transfer entry is on the fermentation log</div>` : ''}
-      ${c.canEdit ? '<div><button class="br-ghost" type="button" id="fl-transfer-add">+ Split / transfer</button></div>' : ''}
-      ${incoming.length ? `<div class="br-label" style="margin-top:14px;">Incoming beer</div>
+      ${incoming.length ? `<div class="sp-section in"><span class="sp-arrow" aria-hidden="true">↘</span> Incoming beer<span class="sp-count">${incoming.length} · ${fmt(incomingTotalHl(incoming))} hl</span></div>
         <div class="br-table-wrap"><table class="br-ing" style="min-width:640px;">
           <thead><tr><th style="width:170px;">Date</th><th class="r" style="width:90px;">Volume (hl)</th><th style="width:110px;">From batch</th><th style="width:200px;">Beer</th><th>Comment</th></tr></thead>
-          <tbody>${inRows}<tr class="tot"><td>Total</td><td class="n">${fmt(incomingTotalHl(incoming))}</td><td colspan="3"></td></tr></tbody></table></div>` : ''}`;
+          <tbody>${inRows}<tr class="tot"><td>Total</td><td class="n">${fmt(incomingTotalHl(incoming))}</td><td colspan="3"></td></tr></tbody></table></div>` : ''}
+      ${c.canEdit ? '<div class="sp-bottom"><button class="br-ghost" type="button" id="fl-transfer-add">+ Split / transfer</button></div>' : ''}`;
   }
 
   async function remove(t) {

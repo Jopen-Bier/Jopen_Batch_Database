@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228b" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228c" />
 </head>
 <body class="br-page">
 
@@ -38,7 +38,7 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="recipe-values.js"></script>
-  <script src="batch-stages.js"></script>
+  <script src="batch-stages.js?v=20261228c"></script>
   <script src="batch-ingredients.js"></script>
   <script src="stock-units.js"></script>
   <script src="order-picking.js"></script>
@@ -47,8 +47,8 @@
   <script src="fermentation-log.js?v=20261228"></script>
   <script src="dosed-amounts.js?v=20261228"></script>
   <script src="splits.js"></script>
-  <script src="batch-report-shell.js"></script>
-  <script src="batch-report-cards.js?v=20261228"></script>
+  <script src="batch-report-shell.js?v=20261228c"></script>
+  <script src="batch-report-cards.js?v=20261228c"></script>
   <script>
     const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h9M5.5 4V2.5h3V4M3.5 4l.6 8h5.8l.6-8"></path></svg>';
 
@@ -810,7 +810,6 @@
       document.getElementById('fl-log').innerHTML = `
         <div class="br-head" style="align-items:center;">
           <div class="br-label">Measurements &amp; actions</div>
-          ${page.canEdit ? '<button class="br-primary" type="button" id="fl-add-entry">+ Add measurement</button>' : ''}
         </div>
         ${page.entries.length ? `<div class="br-table-wrap"><table class="br-ing fl-log" style="min-width:1210px;">
           <thead><tr><th class="r" style="width:50px;">Days</th><th style="width:132px;">Date</th><th style="width:90px;">Time</th>
@@ -819,6 +818,7 @@
             <th style="width:260px;">Action</th><th>Comments</th><th style="width:46px;">Op.</th><th style="width:34px;"></th></tr></thead>
           <tbody>${body}</tbody></table></div>`
           : `<div class="br-note">No measurements yet.${t0 ? '' : ' Days count from Time 0, the end of the last brew.'}</div>`}
+        ${page.canEdit ? '<div class="fl-add-bottom"><button class="br-primary" type="button" id="fl-add-entry">+ Add measurement</button></div>' : ''}
         <div class="br-note">Days count from Time 0. The first measurement is at Time 0, with the GLT total from Brewing (Plato and pH); it moves when Time 0 changes. A tag on a measurement ticks off the next plan step with that tag.</div>`;
     }
 

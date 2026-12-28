@@ -48,6 +48,8 @@ function renderBatchHeader(container, ctx, activeTab) {
       <div class="br-title">
         <h1>${escapeHtml(ctx.batch.batch_number)}</h1>
         <span class="br-beer">${escapeHtml(ctx.batch.name || ctx.recipe.name || '')} <span class="br-version">${escapeHtml(version)}</span></span>
+        <span class="br-prev-wrap"><button type="button" class="br-ghost br-prev-btn" id="br-prev" aria-expanded="false" aria-controls="br-prev-list"
+          title="Earlier batches of this beer, to see how they went">Last batches ▾</button><div class="br-prev-list" id="br-prev-list" hidden></div></span>
         ${ctx.recipe.location === 'jk' ? '<span class="br-jk">JK</span>' : ''}
         <span class="br-pill" style="background:${st.pill[0]}; color:${st.pill[1]};">${escapeHtml(st.label)}</span>
       </div>
@@ -64,6 +66,7 @@ function renderBatchHeader(container, ctx, activeTab) {
       <span class="br-save" id="br-save-status" role="status"></span>`;
   container.after(bar);
   watchStickyTabBar(bar);
+  bindPreviousBatches(container, ctx);
   const el = bar.querySelector('#br-save-status');
   let pending = 0;
   return {
@@ -71,6 +74,61 @@ function renderBatchHeader(container, ctx, activeTab) {
     saved() { pending = Math.max(0, pending - 1); if (!pending) { el.className = 'br-save ok'; el.textContent = 'All changes saved'; } },
     failed(message) { pending = Math.max(0, pending - 1); el.className = 'br-save error'; el.textContent = 'Not saved: ' + message; },
   };
+}
+
+/**
+ * "Last batches" next to the beer name (Jaap, 28-12): the most recent other
+ * batches of the same beer (every version of the recipe, recipe_group_id),
+ * newest first, each opening in a new tab, so problems of earlier batches
+ * are one click away. Loaded on the first click.
+ */
+const PREVIOUS_BATCH_LIMIT = 10;
+function bindPreviousBatches(container, ctx) {
+  const btn = container.querySelector('#br-prev');
+  const list = container.querySelector('#br-prev-list');
+  if (!btn || !list) return;
+  let loaded = false;
+  const close = () => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+  btn.addEventListener('click', async () => {
+    if (!list.hidden) return close();
+    list.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    if (loaded) return;
+    list.innerHTML = '<div class="br-note">Loading…</div>';
+    const rows = await loadPreviousBatches(ctx);
+    loaded = !rows.error;
+    list.innerHTML = rows.error ? `<div class="br-note">Could not load: ${escapeHtml(rows.error.message || String(rows.error))}</div>`
+      : !rows.length ? '<div class="br-note">No other batches of this beer yet.</div>'
+        : `<div class="br-label">Last batches of this beer</div>${rows.map((b) => {
+          const st = stageInfo(b.stage);
+          return `<a class="br-prev-item" href="batch-overview.html?id=${b.id}" target="_blank" rel="noopener">
+            <b>${escapeHtml(b.batch_number)}</b><span>${escapeHtml(b.version)}</span><span class="br-note">${escapeHtml(b.date || '')}</span>
+            <span class="br-pill" style="background:${st.pill[0]}; color:${st.pill[1]};">${escapeHtml(st.label)}</span></a>`;
+        }).join('')}`;
+  });
+  document.addEventListener('click', (e) => { if (!list.hidden && !e.target.closest('.br-prev-wrap')) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !list.hidden) close(); });
+}
+
+async function loadPreviousBatches(ctx) {
+  const groupId = ctx.recipe.recipe_group_id;
+  const recipes = groupId
+    ? await supabaseClient.from('recipes').select('id, version_major, version_minor').eq('recipe_group_id', groupId)
+    : { data: [{ id: ctx.recipe.id || ctx.batch.recipe_id, version_major: ctx.recipe.version_major, version_minor: ctx.recipe.version_minor }], error: null };
+  if (recipes.error) return Object.assign([], { error: recipes.error });
+  const versionOf = new Map(recipes.data.map((r) => [r.id, versionText(r.version_major, r.version_minor)]));
+  const batches = await supabaseClient.from('batches').select('id, batch_number, recipe_id')
+    .in('recipe_id', [...versionOf.keys()]).neq('id', ctx.batch.id)
+    .order('batch_number', { ascending: false }).limit(PREVIOUS_BATCH_LIMIT);
+  if (batches.error) return Object.assign([], { error: batches.error });
+  const ids = batches.data.map((b) => b.id);
+  const stages = ids.length ? await supabaseClient.from('batch_stages').select('batch_id, stage, start_date').in('batch_id', ids) : { data: [] };
+  const stageOf = new Map((stages.data || []).map((s) => [s.batch_id, s]));
+  const dmyOf = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('-') : '');
+  return batches.data.map((b) => {
+    const s = stageOf.get(b.id) || {};
+    return { id: b.id, batch_number: b.batch_number, version: versionOf.get(b.recipe_id) || '', stage: s.stage || 'raw', date: dmyOf(s.start_date) };
+  });
 }
 
 // The tab bar sticks below the nav bar (batch-report.css); once it is stuck

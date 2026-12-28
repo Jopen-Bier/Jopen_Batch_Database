@@ -513,3 +513,23 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 
 /* Lot of a cellar addition on a Fermentation log tag (addition-lots.js) */
 .fl-chip-lot { font-weight: 400; opacity: 0.8; }
+
+/* Splits / transfers card: outgoing and incoming beer as marked sections (28-12) */
+.sp-section { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 6px; padding: 6px 10px; border-radius: 6px; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+.sp-section:first-of-type { margin-top: 4px; }
+.sp-section.out { background: #fdf1d8; color: #7a4f17; border-left: 4px solid #b4772c; }
+.sp-section.in { background: #eef0e6; color: var(--br-hop-dark); border-left: 4px solid var(--br-hop); }
+.sp-section .sp-arrow { font-size: 15px; }
+.sp-section .sp-count { margin-left: auto; font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 12px; }
+.sp-bottom { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--br-line); }
+.fl-add-bottom { display: flex; justify-content: flex-start; margin: 10px 0 4px; }
+
+/* "Last batches" of this beer, next to the beer name (28-12) */
+.br-prev-wrap { position: relative; display: inline-block; }
+.br-prev-btn { min-height: 30px; padding: 3px 10px; font-size: 12px; }
+.br-prev-list { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 380px; background: var(--br-paper, #fff); border: 1px solid var(--br-line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: 10px; display: flex; flex-direction: column; gap: 2px; }
+.br-prev-list[hidden] { display: none; }
+.br-prev-item { display: grid; grid-template-columns: 64px 56px 1fr auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 6px; color: var(--br-ink); text-decoration: none; font-size: 13px; white-space: nowrap; }
+.br-title .br-prev-item b { color: var(--br-ink); font-size: 14px; }
+.br-title .br-prev-item span { font-size: 13px; }
+.br-prev-item:hover { background: #f5f3ec; }
