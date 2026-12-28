@@ -48,7 +48,7 @@ const steps = [
   { id: 12, sort_order: 20, tag_id: 2, title: 'Cooling to 16 °C' },
   { id: 13, sort_order: 30, tag_id: 3, title: 'Dryhopping @16 °C' },
   { id: 14, sort_order: 40, tag_id: 2, title: 'Cooling to 0 °C' },
-  { id: 15, sort_order: 50, tag_id: 4, title: 'Sample to lab' },
+  { id: 15, sort_order: 50, tag_id: 4, title: 'Anton Paar sample' },
 ];
 const log = [{ id: 1, measured_at: at(30, 8) }, { id: 2, measured_at: at(29, 8) }, { id: 3, measured_at: new Date(2026, 9, 6, 8).toISOString() }];
 const p = f.planProgress(steps, log, [{ entry_id: 1, tag_id: 2 }, { entry_id: 3, tag_id: 2 }, { entry_id: 2, tag_id: 1 }]);
