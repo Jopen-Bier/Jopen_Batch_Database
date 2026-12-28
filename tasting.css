@@ -16,11 +16,15 @@
   .ta-page .jopen-nav-rol { display: none; }
 }
 
-.ta-tabs { max-width: 1000px; margin: 0 auto; padding: 12px 16px 0; }
+.ta-head { max-width: 1000px; margin: 0 auto; padding: 24px 16px 0; }
+.ta-head h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; }
+.ta-head p { margin: 0; }
+.ta-tabs { max-width: 1000px; margin: 0 auto; padding: 20px 16px 0; }
+.ta-head.narrow, .ta-tabs.narrow { max-width: 640px; }
 .ta-main { max-width: 1000px; margin: 0 auto; padding: 16px 16px 40px; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .ta-main.narrow { max-width: 640px; }
 .ta-main.has-foot { padding-bottom: 120px; }
-.ta-main h1 { font-size: 25px; line-height: 1.2; margin: 0; }
+.ta-main h1 { font-size: 22px; line-height: 1.2; margin: 0; }
 .ta-main h2, .ta-sheet h2 { font-size: 18px; margin: 0; overflow-wrap: anywhere; }
 .ta-main h3 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
 .ta-main p, .ta-sheet p { margin: 0; }
