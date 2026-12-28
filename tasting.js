@@ -57,7 +57,8 @@ function sampleLine(sample) {
 
 /** Two letters for a beer without a picture. */
 function beerInitials(name) {
-  const words = String(name || '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // "Brewery // Beer": the beer decides, not the brewery
+  const words = String(name || '').split('//').pop().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2)).toUpperCase();
 }
 
