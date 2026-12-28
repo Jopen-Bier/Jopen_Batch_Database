@@ -188,6 +188,107 @@ end;
 $$;
 
 
+SET default_tablespace = '';
+
+SET default_table_access_method = heap;
+
+--
+-- Name: batch_cellar_steps; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.batch_cellar_steps (
+    id bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    recipe_cellar_step_id bigint,
+    sort_order integer NOT NULL,
+    tag_id bigint NOT NULL,
+    title text NOT NULL,
+    description text,
+    trigger_type text NOT NULL,
+    trigger_value numeric,
+    trigger_tol numeric,
+    planned_day numeric,
+    recipe_ingredient_ids bigint[] DEFAULT '{}'::bigint[] NOT NULL,
+    starts_lagering boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    batch_ingredient_ids bigint[] DEFAULT '{}'::bigint[] NOT NULL,
+    CONSTRAINT batch_cellar_steps_trigger_type_check CHECK ((trigger_type = ANY (ARRAY['extract'::text, 'day'::text, 'after_previous'::text, 'temperature'::text])))
+);
+
+
+--
+-- Name: COLUMN batch_cellar_steps.batch_ingredient_ids; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.batch_cellar_steps.batch_ingredient_ids IS 'Batch lines (batch_ingredients.id) of this step that are not in the recipe, e.g. a cellar addition added on the batch. Recipe lines stay in recipe_ingredient_ids.';
+
+
+--
+-- Name: batch_cellar_step_lines_gone(public.batch_cellar_steps); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.batch_cellar_step_lines_gone(p_step public.batch_cellar_steps) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  select (cardinality(p_step.recipe_ingredient_ids) + cardinality(p_step.batch_ingredient_ids)) > 0
+     and not exists (
+       select 1 from unnest(p_step.recipe_ingredient_ids) rid
+       where not exists (select 1 from public.batch_ingredients bi
+                         where bi.batch_id = p_step.batch_id and bi.recipe_ingredient_id = rid and bi.is_removed)
+     )
+     and not exists (
+       select 1 from public.batch_ingredients bi
+       where bi.id = any(p_step.batch_ingredient_ids) and bi.batch_id = p_step.batch_id and not bi.is_removed
+     );
+$$;
+
+
+--
+-- Name: batch_ingredients_sync_cellar_steps(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.batch_ingredients_sync_cellar_steps() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  if tg_op = 'DELETE' then
+    -- the line is gone: its steps (when not ticked off) go with it
+    delete from public.batch_cellar_steps s
+    where s.batch_id = old.batch_id and old.id = any(s.batch_ingredient_ids)
+      and cardinality(s.recipe_ingredient_ids) = 0
+      and not exists (select 1 from public.batch_ingredients bi
+                      where bi.id = any(s.batch_ingredient_ids) and bi.id <> old.id and not bi.is_removed)
+      and not exists (select 1 from public.fermentation_log_entry_tags t where t.batch_cellar_step_id = s.id);
+    return null;
+  end if;
+  if tg_op = 'UPDATE' and new.is_removed is not distinct from old.is_removed
+     and new.addition_type is not distinct from old.addition_type
+     and new.ingredient_id is not distinct from old.ingredient_id then
+    return null;
+  end if;
+  if new.addition_type = 'cellar_addition' or (tg_op = 'UPDATE' and old.addition_type = 'cellar_addition') then
+    -- an added line that changes ingredient: its step takes the new name
+    if tg_op = 'UPDATE' and new.ingredient_id is distinct from old.ingredient_id and new.recipe_ingredient_id is null then
+      update public.batch_cellar_steps s
+      set title = 'Addition · ' || coalesce(i.name, nullif(btrim(new.note), ''), 'cellar addition')
+      from (select 1) x left join public.ingredients i on i.id = new.ingredient_id
+      where s.batch_id = new.batch_id and s.batch_ingredient_ids = array[new.id] and s.title like 'Addition · %';
+    end if;
+    -- only lines added on the batch, or a recipe line removed / put back
+    if new.recipe_ingredient_id is null or tg_op = 'UPDATE' then
+      perform public.sync_batch_cellar_step_for_line(new.id);
+    end if;
+  end if;
+  return null;
+end;
+$$;
+
+
 --
 -- Name: batches_cellar_additions_guard(); Type: FUNCTION; Schema: public; Owner: -
 --
@@ -273,13 +374,16 @@ declare
   v_item jsonb;
   v_line public.batch_ingredients;
   v_q numeric;
+  v_from_stock boolean;
 begin
+  select coalesce(lots_from_stock, false) into v_from_stock from public.batches where id = p_batch_id;
   for v_item in select * from jsonb_array_elements(coalesce(p_lots, '[]'::jsonb)) loop
     select * into v_line from public.batch_ingredients where id = (v_item->>'batch_ingredient_id')::bigint;
     if v_line.id is null or v_line.batch_id <> p_batch_id then
       raise exception 'This addition line is not on this batch.';
     end if;
-    if v_line.addition_type not in ('cellar_addition', 'yeast') then
+    if not (v_line.addition_type in ('cellar_addition', 'yeast')
+            or (v_line.addition_type = 'dry_hop' and not v_from_stock)) then
       raise exception 'Only yeast and cellar additions are booked here.';
     end if;
     v_q := (v_item->>'quantity')::numeric;
@@ -690,7 +794,7 @@ begin
 
     elsif v_part.kind = 'sample_lab' then
       v_n := v_n + 1;
-      insert into _gen_steps values (v_n, 'sample_lab', v_tag, 'Sample to lab', 'Always after cooling',
+      insert into _gen_steps values (v_n, 'sample_lab', v_tag, 'Anton Paar sample', 'Always after cooling',
         'after_previous', null, null, null, '{}', false);
 
     elsif v_part.kind = 'dry_hop_at_lagering' then
@@ -1294,6 +1398,37 @@ $$;
 
 
 --
+-- Name: reconcile_batch_cellar_steps(bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.reconcile_batch_cellar_steps(p_batch_id bigint) RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_line record;
+  v_before integer;
+  v_after integer;
+begin
+  if auth.uid() is not null and not can_edit('batches') then
+    raise exception 'no edit rights on batches' using errcode = '42501';
+  end if;
+  select count(*) into v_before from public.batch_cellar_steps where batch_id = p_batch_id;
+  for v_line in
+    select bi.id from public.batch_ingredients bi
+    where bi.batch_id = p_batch_id and bi.addition_type = 'cellar_addition'
+      and (bi.is_removed or bi.recipe_ingredient_id is null)
+    order by bi.sort_order, bi.id
+  loop
+    perform public.sync_batch_cellar_step_for_line(v_line.id);
+  end loop;
+  select count(*) into v_after from public.batch_cellar_steps where batch_id = p_batch_id;
+  return v_after - v_before;
+end;
+$$;
+
+
+--
 -- Name: release_edit_lock(text, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1744,6 +1879,7 @@ CREATE FUNCTION public.snapshot_batch_cellar_steps(p_batch_id bigint) RETURNS in
     AS $$
 declare
   v_count integer;
+  v_line record;
 begin
   if auth.uid() is not null and not can_view('batches') then
     raise exception 'no access to batches' using errcode = '42501';
@@ -1765,6 +1901,17 @@ begin
   order by s.sort_order, s.id;
 
   get diagnostics v_count = row_count;
+
+  if v_count > 0 then
+    for v_line in
+      select bi.id from batch_ingredients bi
+      where bi.batch_id = p_batch_id and bi.addition_type = 'cellar_addition'
+        and (bi.is_removed or bi.recipe_ingredient_id is null)
+      order by bi.sort_order, bi.id
+    loop
+      perform sync_batch_cellar_step_for_line(v_line.id);
+    end loop;
+  end if;
   return v_count;
 end;
 $$;
@@ -1899,7 +2046,7 @@ begin
   values (p_batch_id, p_transferred_at, v_text, auth.uid())
   returning id into v_entry;
   insert into fermentation_log_entry_tags (entry_id, tag_id, batch_id)
-  select v_entry, t.id, p_batch_id from cellar_action_tags t where t.code = 'transfer';
+  select v_entry, t.id, p_batch_id from cellar_action_tags t where t.special_function = 'transfer';
 
   return jsonb_build_object('transfer_id', v_transfer, 'to_batch_id', case when p_destination = 'discard' then null else v_to_batch end,
                             'batch_number', v_number, 'log_entry_id', v_entry);
@@ -1960,6 +2107,82 @@ CREATE FUNCTION public.supplier_order_contact(p_supplier text) RETURNS TABLE(nam
     and can_edit('inventory')
   order by c.is_order_contact desc, c.sort_order, c.id
   limit 1;
+$$;
+
+
+--
+-- Name: sync_batch_cellar_step_for_line(bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.sync_batch_cellar_step_for_line(p_line_id bigint) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_line public.batch_ingredients;
+  v_part public.cellar_plan_parts;
+  v_day numeric;
+  v_name text;
+  v_tag bigint;
+  v_after integer;
+begin
+  select * into v_line from public.batch_ingredients where id = p_line_id;
+  if not found then return; end if;
+  -- Only batches whose plan exists (the copy from the recipe comes first).
+  if not exists (select 1 from public.batch_cellar_steps where batch_id = v_line.batch_id) then return; end if;
+
+  -- Removed (or no longer a cellar addition): its steps go, unless ticked off.
+  delete from public.batch_cellar_steps s
+  where s.batch_id = v_line.batch_id
+    and (v_line.recipe_ingredient_id = any(s.recipe_ingredient_ids) or v_line.id = any(s.batch_ingredient_ids))
+    and public.batch_cellar_step_lines_gone(s)
+    and not exists (select 1 from public.fermentation_log_entry_tags t where t.batch_cellar_step_id = s.id);
+
+  if v_line.is_removed or v_line.addition_type <> 'cellar_addition' then return; end if;
+  if exists (select 1 from public.batch_cellar_steps s
+             where s.batch_id = v_line.batch_id
+               and (v_line.recipe_ingredient_id = any(s.recipe_ingredient_ids) or v_line.id = any(s.batch_ingredient_ids))) then
+    return;
+  end if;
+
+  -- Same rules as generate_recipe_cellar_steps: a processing timing is not
+  -- in the cellar plan; an unknown timing goes to the end "to check".
+  select * into v_part from public.cellar_plan_parts
+  where kind = 'addition_timing' and code = lower(btrim(v_line.timing));
+  if found and v_part.shows_on <> 'cellar_plan' then return; end if;
+
+  select ps.cellar_addition_day into v_day
+  from public.batches b join public.recipe_process_steps ps on ps.recipe_id = b.recipe_id
+  where b.id = v_line.batch_id;
+  select coalesce(i.name, nullif(btrim(v_line.note), ''), 'cellar addition') into v_name
+  from (select 1) x left join public.ingredients i on i.id = v_line.ingredient_id;
+  select id into v_tag from public.cellar_action_tags
+  where id = coalesce(v_part.tag_id, (select id from public.cellar_action_tags where special_function = 'addition'));
+  if v_tag is null then return; end if;
+
+  -- Right after the last addition step of the plan, else at the end.
+  select max(s.sort_order) into v_after from public.batch_cellar_steps s
+  join public.cellar_action_tags t on t.id = s.tag_id
+  where s.batch_id = v_line.batch_id and t.special_function = 'addition';
+  if v_after is null then
+    select max(sort_order) into v_after from public.batch_cellar_steps where batch_id = v_line.batch_id;
+  end if;
+  update public.batch_cellar_steps set sort_order = sort_order + 10
+  where batch_id = v_line.batch_id and sort_order > v_after;
+
+  insert into public.batch_cellar_steps (batch_id, sort_order, tag_id, title, description, trigger_type,
+    planned_day, recipe_ingredient_ids, batch_ingredient_ids, created_by)
+  values (v_line.batch_id, coalesce(v_after, 0) + 10, v_tag, 'Addition · ' || v_name,
+    nullif(concat_ws(' · ',
+      case when v_part.code is null then 'timing to check'
+           when not v_part.on_addition_day then lower(left(v_part.label, 1)) || substr(v_part.label, 2) end,
+      'added on the batch', nullif(btrim(v_line.note), '')), ''),
+    case when (v_part.code is null or v_part.on_addition_day) and v_day is not null then 'day' else 'after_previous' end,
+    case when v_part.code is null or v_part.on_addition_day then v_day end,
+    case when v_line.recipe_ingredient_id is not null then array[v_line.recipe_ingredient_id] else '{}' end,
+    case when v_line.recipe_ingredient_id is null then array[v_line.id] else '{}' end,
+    auth.uid());
+end;
 $$;
 
 
@@ -2044,10 +2267,6 @@ $$;
 COMMENT ON FUNCTION public.sync_transport_filling(p_batch_hbt_id bigint) IS 'Makes / updates / removes the filling session (and filling report line) of a fill on a transport tank from its Processing readings.';
 
 
-SET default_tablespace = '';
-
-SET default_table_access_method = heap;
-
 --
 -- Name: fermentation_log_entry_tags; Type: TABLE; Schema: public; Owner: -
 --
@@ -2059,8 +2278,16 @@ CREATE TABLE public.fermentation_log_entry_tags (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     created_by uuid DEFAULT auth.uid(),
     id bigint NOT NULL,
-    batch_cellar_step_id bigint
+    batch_cellar_step_id bigint,
+    temperature_c numeric
 );
+
+
+--
+-- Name: COLUMN fermentation_log_entry_tags.temperature_c; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.fermentation_log_entry_tags.temperature_c IS 'Cooling tag: the temperature cooled to (°C), asked when the tag is added.';
 
 
 --
@@ -2081,7 +2308,8 @@ begin
   if v_batch_id is null then raise exception 'This log entry no longer exists.'; end if;
   select array_agg(bi.id) into v_lines
     from public.batch_cellar_steps s
-    join public.batch_ingredients bi on bi.batch_id = s.batch_id and bi.recipe_ingredient_id = any(s.recipe_ingredient_ids)
+    join public.batch_ingredients bi on bi.batch_id = s.batch_id
+     and (bi.recipe_ingredient_id = any(s.recipe_ingredient_ids) or bi.id = any(s.batch_ingredient_ids))
    where s.id = p_step_id and s.batch_id = v_batch_id;
   perform public.require_addition_lots(v_batch_id, coalesce(v_lines, '{}'), p_lots);
   if exists (select 1 from jsonb_array_elements(coalesce(p_lots, '[]'::jsonb)) x
@@ -2533,32 +2761,6 @@ ALTER TABLE public.batch_brews ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY 
 
 
 --
--- Name: batch_cellar_steps; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.batch_cellar_steps (
-    id bigint NOT NULL,
-    batch_id bigint NOT NULL,
-    recipe_cellar_step_id bigint,
-    sort_order integer NOT NULL,
-    tag_id bigint NOT NULL,
-    title text NOT NULL,
-    description text,
-    trigger_type text NOT NULL,
-    trigger_value numeric,
-    trigger_tol numeric,
-    planned_day numeric,
-    recipe_ingredient_ids bigint[] DEFAULT '{}'::bigint[] NOT NULL,
-    starts_lagering boolean DEFAULT false NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    created_by uuid DEFAULT auth.uid(),
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_by uuid,
-    CONSTRAINT batch_cellar_steps_trigger_type_check CHECK ((trigger_type = ANY (ARRAY['extract'::text, 'day'::text, 'after_previous'::text, 'temperature'::text])))
-);
-
-
---
 -- Name: batch_cellar_steps_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -2887,8 +3089,17 @@ CREATE TABLE public.cellar_action_tags (
     created_by uuid DEFAULT auth.uid(),
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by uuid,
-    CONSTRAINT cellar_action_tags_code_check CHECK ((code ~ '^[a-z0-9_]+$'::text))
+    special_function text,
+    CONSTRAINT cellar_action_tags_code_check CHECK ((code ~ '^[a-z0-9_]+$'::text)),
+    CONSTRAINT cellar_action_tags_special_function_check CHECK ((special_function = ANY (ARRAY['addition'::text, 'transfer'::text, 'transport'::text, 'processing_glt'::text, 'to_barrels'::text, 'cooling'::text])))
 );
+
+
+--
+-- Name: COLUMN cellar_action_tags.special_function; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.cellar_action_tags.special_function IS 'What the tag does besides ticking off a plan step (Settings › Cellar action tags): addition, transfer, transport, processing_glt, to_barrels, cooling; null = none. At most one tag per function.';
 
 
 --
@@ -3193,8 +3404,8 @@ CREATE VIEW public.batch_stages WITH (security_invoker='true') AS
     b.mdrank_processed_at
    FROM ((((((((base b
      LEFT JOIN plan p ON ((p.batch_id = b.id)))
-     LEFT JOIN LATERAL ( SELECT min(e.measured_at) FILTER (WHERE (t.code = ANY (ARRAY['cooling_16c'::text, 'cooling'::text]))) AS cooled_at,
-            bool_or((t.code = 'to_barrels'::text)) AS on_barrels
+     LEFT JOIN LATERAL ( SELECT min(e.measured_at) FILTER (WHERE (t.special_function = 'cooling'::text)) AS cooled_at,
+            bool_or((t.special_function = 'to_barrels'::text)) AS on_barrels
            FROM ((public.fermentation_log_entry_tags et
              JOIN public.fermentation_log_entries e ON ((e.id = et.entry_id)))
              JOIN public.cellar_action_tags t ON ((t.id = et.tag_id)))
@@ -6723,6 +6934,13 @@ CREATE UNIQUE INDEX breweries_name_key ON public.breweries USING btree (lower(na
 
 
 --
+-- Name: cellar_action_tags_special_function_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX cellar_action_tags_special_function_key ON public.cellar_action_tags USING btree (special_function) WHERE (special_function IS NOT NULL);
+
+
+--
 -- Name: contacts_one_order_contact; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7689,6 +7907,13 @@ CREATE TRIGGER trg_batch_ingredient_dosings_updated_at BEFORE UPDATE ON public.b
 --
 
 CREATE TRIGGER trg_batch_ingredients_audit AFTER INSERT OR DELETE OR UPDATE ON public.batch_ingredients FOR EACH ROW EXECUTE FUNCTION public.log_batch_change();
+
+
+--
+-- Name: batch_ingredients trg_batch_ingredients_sync_cellar_steps; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_ingredients_sync_cellar_steps AFTER INSERT OR DELETE OR UPDATE OF is_removed, addition_type, ingredient_id ON public.batch_ingredients FOR EACH ROW EXECUTE FUNCTION public.batch_ingredients_sync_cellar_steps();
 
 
 --
@@ -12366,6 +12591,32 @@ GRANT ALL ON FUNCTION public.apply_cellar_plan_order() TO authenticated;
 
 
 --
+-- Name: TABLE batch_cellar_steps; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.batch_cellar_steps TO authenticated;
+GRANT ALL ON TABLE public.batch_cellar_steps TO service_role;
+GRANT SELECT ON TABLE public.batch_cellar_steps TO claude_reader;
+
+
+--
+-- Name: FUNCTION batch_cellar_step_lines_gone(p_step public.batch_cellar_steps); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.batch_cellar_step_lines_gone(p_step public.batch_cellar_steps) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.batch_cellar_step_lines_gone(p_step public.batch_cellar_steps) TO service_role;
+GRANT ALL ON FUNCTION public.batch_cellar_step_lines_gone(p_step public.batch_cellar_steps) TO authenticated;
+
+
+--
+-- Name: FUNCTION batch_ingredients_sync_cellar_steps(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.batch_ingredients_sync_cellar_steps() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.batch_ingredients_sync_cellar_steps() TO service_role;
+
+
+--
 -- Name: FUNCTION batches_cellar_additions_guard(); Type: ACL; Schema: public; Owner: -
 --
 
@@ -12667,6 +12918,15 @@ GRANT ALL ON FUNCTION public.recipe_vital_checks_stamp() TO authenticated;
 
 
 --
+-- Name: FUNCTION reconcile_batch_cellar_steps(p_batch_id bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.reconcile_batch_cellar_steps(p_batch_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.reconcile_batch_cellar_steps(p_batch_id bigint) TO service_role;
+GRANT ALL ON FUNCTION public.reconcile_batch_cellar_steps(p_batch_id bigint) TO authenticated;
+
+
+--
 -- Name: FUNCTION release_edit_lock(p_type text, p_key uuid); Type: ACL; Schema: public; Owner: -
 --
 
@@ -12812,6 +13072,14 @@ GRANT ALL ON FUNCTION public.stock_movements_guard() TO service_role;
 REVOKE ALL ON FUNCTION public.supplier_order_contact(p_supplier text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.supplier_order_contact(p_supplier text) TO service_role;
 GRANT ALL ON FUNCTION public.supplier_order_contact(p_supplier text) TO authenticated;
+
+
+--
+-- Name: FUNCTION sync_batch_cellar_step_for_line(p_line_id bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.sync_batch_cellar_step_for_line(p_line_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.sync_batch_cellar_step_for_line(p_line_id bigint) TO service_role;
 
 
 --
@@ -13063,15 +13331,6 @@ GRANT SELECT ON TABLE public.batch_brews TO claude_reader;
 
 GRANT SELECT,USAGE ON SEQUENCE public.batch_brews_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.batch_brews_id_seq TO service_role;
-
-
---
--- Name: TABLE batch_cellar_steps; Type: ACL; Schema: public; Owner: -
---
-
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.batch_cellar_steps TO authenticated;
-GRANT ALL ON TABLE public.batch_cellar_steps TO service_role;
-GRANT SELECT ON TABLE public.batch_cellar_steps TO claude_reader;
 
 
 --
