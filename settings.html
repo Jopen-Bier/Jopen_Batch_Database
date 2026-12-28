@@ -199,6 +199,8 @@
         <div class="settings-sectie" id="sectie-action-tags" data-titel="Cellar action tags">
           <h2>Cellar action tags</h2>
           <p class="uitleg">Tags for the actions in the fermentation log. A milestone tag can tick off a step of the cellar plan: the n-th log entry with that tag ticks off the n-th plan step with that tag. Inactive tags are no longer offered but stay on old entries. A tag that is used can only be made inactive. Drag rows by the handle to reorder them.</p>
+          <p class="uitleg">Some tags also <b>do</b> something: choose that under <b>Function</b>. Each function can be on one tag only; the app and the database look at the function, not at the tag's name or code, so you can rename a tag or give the function to another tag.</p>
+          <div id="action-tag-functions"></div>
 
           <div id="action-tags-list"><p class="jopen-subtitel">Loading…</p></div>
 
@@ -780,7 +782,7 @@
       const [{ data, error }, tags] = await Promise.all([
         supabaseClient.from('cellar_plan_parts')
           .select('id, code, kind, label, shows_on, on_addition_day, sort_order, is_active, tag_id').order('sort_order').order('id'),
-        supabaseClient.from('cellar_action_tags').select('id, code, label, is_active').order('sort_order').order('id'),
+        supabaseClient.from('cellar_action_tags').select('id, code, label, is_active, special_function').order('sort_order').order('id'),
       ]);
       cellarPlanTags = tags.data || [];
       if (error) {
@@ -910,7 +912,7 @@
         code, kind: 'addition_timing', label,
         shows_on: document.getElementById('cellar-timing-new-shows-on').value,
         on_addition_day: document.getElementById('cellar-timing-new-day').checked,
-        tag_id: (cellarPlanTags.find((t) => t.code === 'addition') || cellarPlanTags[0] || {}).id,
+        tag_id: (cellarPlanTags.find((t) => t.special_function === 'addition') || cellarPlanTags[0] || {}).id,
         sort_order: Math.max(0, ...allCellarPlanParts.map((p) => p.sort_order || 0)) + 10,
       });
       if (error) {
@@ -937,6 +939,28 @@
     // ----------------------------------------------------------------
     let allActionTags = [];
 
+    // What each special function does (cellar_action_tags.special_function; Jaap, 28-12).
+    // The behaviour itself is in the app and the database; here only which tag has it.
+    const TAG_FUNCTIONS = [
+      { code: 'addition', label: 'Addition', text: 'Fermentation log: asks which addition steps are done when several are open, asks the lot from stock and the dosed amount. Steps for cellar additions get this tag; the Nagardo / PGA calculators log with it.' },
+      { code: 'cooling', label: 'Cooling', text: 'Asks the temperature and ticks off the open cooling step of that temperature (from the step title, e.g. "Cooling to 16 °C"). The first one starts lagering on Active batches.' },
+      { code: 'transfer', label: 'Transfer', text: 'Asks the tank it went to, the volume, O2 and CO2 (tank move); the tank becomes the lager tank. A split / transfer to another batch logs this tag.' },
+      { code: 'transport', label: 'Transport TT60', text: 'Tank move by the TT60 truck: asks the tank, O2 and CO2 on arrival, no volume.' },
+      { code: 'processing_glt', label: 'Processing GLT', text: 'Tank move over the processing street into another cellar tank: asks the tank, O2, CO2, turbidity and PU.' },
+      { code: 'to_barrels', label: 'To barrels', text: 'Moves the batch to "On barrels" on Active batches until Processing has a date.' },
+    ];
+    const tagFunctionLabel = (code) => (TAG_FUNCTIONS.find((f) => f.code === code) || {}).label || '';
+
+    function renderTagFunctionHelp() {
+      const el = document.getElementById('action-tag-functions');
+      if (!el) return;
+      el.innerHTML = `<table class="cat-tabel"><thead><tr><th>Function</th><th>What it does</th><th>Tag</th></tr></thead><tbody>${TAG_FUNCTIONS.map((f) => {
+        const tag = allActionTags.find((t) => t.special_function === f.code);
+        return `<tr><td><b>${escapeHtml(f.label)}</b></td><td style="font-size:0.9em;">${escapeHtml(f.text)}</td>
+          <td>${tag ? escapeHtml(tag.label) + (tag.is_active ? '' : ' <span style="color:#999;">(inactive)</span>') : '<span style="color:#b00;">no tag</span>'}</td></tr>`;
+      }).join('')}</tbody></table>`;
+    }
+
     function showActionTagMessage(text, kind) {
       const el = document.getElementById('action-tag-message');
       el.textContent = text;
@@ -946,7 +970,7 @@
     async function loadActionTagsSection() {
       const container = document.getElementById('action-tags-list');
       const { data, error } = await supabaseClient.from('cellar_action_tags')
-        .select('id, code, label, is_milestone, sort_order, is_active').order('sort_order').order('id');
+        .select('id, code, label, is_milestone, sort_order, is_active, special_function').order('sort_order').order('id');
       if (error) {
         container.innerHTML = `<p class="jopen-form-melding fout">Could not load action tags: ${escapeHtml(error.message)}</p>`;
         return;
@@ -980,6 +1004,11 @@
           </td>
           <td><input type="text" class="action-tag-label" value="${escapeHtml(t.label)}" aria-label="Label" /></td>
           <td style="font-family:monospace; font-size:0.85em; color:#777;">${escapeHtml(t.code)}</td>
+          <td><select class="action-tag-function" aria-label="Function">
+            <option value="">—</option>${TAG_FUNCTIONS.map((f) => {
+              const taken = allActionTags.find((x) => x.special_function === f.code && x.id !== t.id);
+              return `<option value="${f.code}"${t.special_function === f.code ? ' selected' : ''}${taken ? ` disabled title="On tag ${escapeHtml(taken.label)}"` : ''}>${escapeHtml(f.label)}${taken ? ' (on ' + escapeHtml(taken.label) + ')' : ''}</option>`;
+            }).join('')}</select></td>
           <td class="cat-check"><input type="checkbox" class="action-tag-milestone"${t.is_milestone ? ' checked' : ''} aria-label="Milestone" /></td>
           <td class="cat-check"><input type="checkbox" class="action-tag-active"${t.is_active ? ' checked' : ''} aria-label="Active" /></td>
           <td style="font-size:0.85em; color:#555;">${t.usedInLog} in logs · ${t.usedInPlans} in plans</td>
@@ -991,7 +1020,7 @@
       }).join('');
       container.innerHTML = `
         <table class="cat-tabel">
-          <thead><tr><th></th><th>Label</th><th>Code</th><th class="cat-check">Milestone</th><th class="cat-check">Active</th><th>Used</th><th></th></tr></thead>
+          <thead><tr><th></th><th>Label</th><th>Code</th><th>Function</th><th class="cat-check">Milestone</th><th class="cat-check">Active</th><th>Used</th><th></th></tr></thead>
           <tbody id="action-tags-tbody">${rows}</tbody>
         </table>`;
       container.querySelectorAll('tr[data-id]').forEach((tr) => {
@@ -999,6 +1028,7 @@
         tr.querySelector('.action-tag-delete-btn')?.addEventListener('click', () => deleteActionTag(tr));
       });
       makeActionTagsSortable();
+      renderTagFunctionHelp();
     }
 
     function makeActionTagsSortable() {
@@ -1043,12 +1073,20 @@
     async function saveActionTag(tr) {
       const label = tr.querySelector('.action-tag-label').value.trim();
       if (!label) { showActionTagMessage('Label cannot be empty.', 'fout'); return; }
+      const fn = tr.querySelector('.action-tag-function').value || null;
+      const before = allActionTags.find((t) => t.id === Number(tr.dataset.id));
+      if (before && before.special_function && before.special_function !== fn
+        && !confirm(`Take the function “${tagFunctionLabel(before.special_function)}” off this tag? Until another tag has it, the app no longer does it.`)) return;
       const { error } = await supabaseClient.from('cellar_action_tags').update({
         label,
+        special_function: fn,
         is_milestone: tr.querySelector('.action-tag-milestone').checked,
         is_active: tr.querySelector('.action-tag-active').checked,
       }).eq('id', tr.dataset.id);
-      if (error) { showActionTagMessage('Save failed: ' + error.message, 'fout'); return; }
+      if (error) {
+        showActionTagMessage(error.code === '23505' ? 'Save failed: another tag already has this function. Take it off that tag first.' : 'Save failed: ' + error.message, 'fout');
+        return;
+      }
       showActionTagMessage('Saved.', 'ok');
       loadActionTagsSection();
     }

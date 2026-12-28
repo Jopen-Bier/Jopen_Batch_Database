@@ -176,6 +176,28 @@ function stepRemovable(step, entries, entryTags, steps) {
   return !!row && !row.doneBy;
 }
 
+/**
+ * Target temperature of a cooling step, from its title ("Cooling to 16 °C",
+ * "Cool to 4 C", "Cooling to -1 °C"); null when the title has none
+ * ("Cooling to lagering temperature").
+ */
+function stepTemperature(step) {
+  const m = /(-?\d+(?:[.,]\d+)?)\s*°?\s*C\b/i.exec(String((step && step.title) || ''));
+  return m ? Number(m[1].replace(',', '.')) : null;
+}
+
+/**
+ * The step a Cooling tag of this temperature ticks off: the open cooling step
+ * with that temperature, else the first open one without a temperature in its
+ * title (e.g. "Cooling to lagering temperature"), else null. openSteps in plan order.
+ */
+function coolingStepFor(openSteps, temperature) {
+  const t = Number(temperature);
+  if (temperature === null || temperature === undefined || temperature === '' || !Number.isFinite(t)) return null;
+  return openSteps.find((s) => { const st = stepTemperature(s); return st !== null && Math.abs(st - t) < 0.05; })
+    || openSteps.find((s) => stepTemperature(s) === null) || null;
+}
+
 /** ADF % and theoretical ABV from the first and last extract in the log. */
 function attenuation(entries) {
   const withExtract = sortLogEntries(entries).filter((e) => logNumber(e.extract) !== null);
@@ -222,6 +244,6 @@ function alginateDose(volumeL, rateLPerHl) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     effectiveTimeZero, brewingComplete, isTimeZeroEntry, daysSince, localDate, logLines, planProgress, openStepsForTag, attenuation, stepWhen,
-    stepLines, insertStepOrder, stepRemovable, nagardoDose, alginateDose,
+    stepLines, insertStepOrder, stepRemovable, stepTemperature, coolingStepFor, nagardoDose, alginateDose,
   };
 }

@@ -245,6 +245,13 @@ total, total brewing time (business-rules.md).
 Dryhopping*, Tasting, Cooling*, Addition*, Pump start, Pump stop, Transfer,
 Transport, Processing, Sample to lab*, Blending, Other (* = milestone; see
 mockup `Settings.dc.html`). RLS: select all logged-in; write via `settings`.
+`special_function text` (28-12, migration `cellar_action_tag_functions`):
+what the tag does besides ticking off a step, one of `addition`, `cooling`,
+`transfer`, `transport`, `processing_glt`, `to_barrels` (null = none), at
+most one tag per function (partial unique index). Chosen in Settings ›
+Cellar action tags; the app (`fnOf` on the Fermentation log) and the
+database (`batch_stages`, `split_batch`, `sync_batch_cellar_step_for_line`)
+look at the function, never at the code.
 
 ### `cellar_plan_parts` (new) — Settings › Cellar plan
 `id`, `code text unique`, `kind` check in (`dry_warm`, `cold_dry_hop`,
@@ -325,6 +332,7 @@ cellar_action_tags`, `batch_id` (for RLS/audit; foreign key (entry_id,
 batch_id) so it is always the batch of the entry). The same tag can be on one
 entry more than once (several additions the same day; migration
 `log_entry_tags_repeat`, 20-10; first version had PK (entry_id, tag_id)).
+`temperature_c numeric` (28-12): the temperature of a Cooling tag.
 `batch_cellar_step_id` (nullable; foreign key (batch_cellar_step_id,
 batch_id) → batch_cellar_steps (id, batch_id), set null on delete): the plan
 step the tag ticks off when the user chose it (migration
@@ -568,7 +576,8 @@ Built 20-10 (migration `20261020151500_batch_report_splits`):
 - `batches.filling_report_checked_at` / `_by`, `mdrank_processed_at` / `_by`:
   the two checks at the bottom of the Filling report; both = Closed.
 - `batches.lagering_started_at`: "Start lagering now" by hand.
-- `cellar_action_tags` row `to_barrels` ("To barrels"): stage `barrel`.
+- The tag with function `to_barrels` ("To barrels"): stage `barrel`. The
+  first tag with function `cooling` starts lagering.
 - `batch_tank_moves` (new): `id`, `batch_id`, `entry_tag_id` (unique, the
   "Transfer" tag on a log entry, cascade), `from_tank_id`, `to_tank_id`,
   `volume_hl`, `o2_ppb`, `co2_gl`, created_/updated_. RLS on `batches`.
