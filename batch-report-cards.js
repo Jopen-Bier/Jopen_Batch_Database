@@ -88,28 +88,52 @@ function createDosingChecks(ctx, renderSoon) {
  * Dosed amount field of a ticked addition (Jaap, 16-12; dosed-amounts.js):
  * shows the changed amount, else the calculated one. ref = { dosingCheckId }
  * or { logEntryTagId }. Saved with saveDosedAmount on change.
+ * calculated = the planned { q, unit }, null when the line has no amount:
+ * the dose is decided in the cellar, e.g. by pH titration (Jaap, 28-12). The
+ * field is then empty and marked "to enter"; a line without a unit also gets
+ * a unit choice (DOSE_UNITS).
  */
 function dosedFieldHtml(line, ref, calculated, overrides, canEdit) {
-  const changed = dosingOverride(overrides, line.id, ref);
+  const row = dosingOverrideRow(overrides, line.id, ref);
+  const changed = row ? toNumber(row.quantity) : null;
   const shown = changed !== null ? changed : (calculated ? calculated.q : null);
-  const unit = calculated ? calculated.unit : '';
+  const basis = calculated ? null : amountBasis(line.addition_type, line.unit);
+  const unit = calculated ? calculated.unit : basis ? basis.unit : (row && row.unit) || '';
   const attr = ref.dosingCheckId ? `data-dosed-check="${ref.dosingCheckId}"` : `data-dosed-tag="${ref.logEntryTagId}"`;
   const val = shown === null ? '' : String(Math.round(shown * 100) / 100);
-  return `<div class="bd-dosed${changed !== null ? ' changed' : ''}" title="${changed !== null ? 'Dosed amount, changed' : 'Dosed = calculated amount; change it when it was different'}">
-    <input class="br-in" ${attr} data-dosed-line="${line.id}" inputmode="decimal" value="${escapeHtml(val)}" aria-label="Dosed amount (${escapeHtml(unit)})"${canEdit ? '' : ' disabled'}>
-    <span>${escapeHtml(unit)}</span></div>`;
+  const missing = !calculated && changed === null;
+  const cls = missing ? ' missing' : (changed !== null && calculated ? ' changed' : '');
+  const title = missing ? 'No amount planned: enter what was dosed'
+    : !calculated ? 'Dosed amount' : changed !== null ? 'Dosed amount, changed' : 'Dosed = calculated amount; change it when it was different';
+  const off = canEdit ? '' : ' disabled';
+  const unitHtml = calculated || basis ? `<span>${escapeHtml(unit)}</span>`
+    : `<select class="br-in" ${attr} data-dosed-line="${line.id}" data-dosed-unit="1" aria-label="Unit of the dosed amount"${off}>
+        <option value="">unit</option>${DOSE_UNITS.map((u) => `<option${u === unit ? ' selected' : ''}>${u}</option>`).join('')}</select>`;
+  return `<div class="bd-dosed${cls}" title="${title}">
+    <input class="br-in" ${attr} data-dosed-line="${line.id}" inputmode="decimal" value="${escapeHtml(val)}"${missing ? ' placeholder="amount"' : ''} aria-label="Dosed amount${unit ? ` (${escapeHtml(unit)})` : ''}"${off}>
+    ${unitHtml}</div>`;
+}
+
+/** { value, unit } of a dosed amount field; el = its input or its unit choice. */
+function dosedFieldValue(el) {
+  const wrap = el.closest('.bd-dosed');
+  const unitEl = wrap ? wrap.querySelector('select[data-dosed-unit]') : null;
+  return { value: wrap ? wrap.querySelector('input').value : el.value, unit: unitEl ? unitEl.value : null };
 }
 
 /**
  * Saves a changed dosed amount (batch_ingredient_dosings): equal to the
- * calculated amount or empty → the stored change is removed. Resolves true when saved.
+ * calculated amount or empty → the stored change is removed. unit = the
+ * chosen unit of a line without one. Resolves true when saved.
  */
-async function saveDosedAmount({ list, batchId, line, ref, value, calculated, userId, saveStatus }) {
+async function saveDosedAmount({ list, batchId, line, ref, value, calculated, userId, saveStatus, unit = null }) {
   const q = parseNumberInput(value);
   if (q === undefined || (q !== null && q < 0)) return false;
-  const existing = list.find((o) => o.batch_ingredient_id === line.id
-    && (ref.dosingCheckId ? o.dosing_check_id === ref.dosingCheckId : o.log_entry_tag_id === ref.logEntryTagId));
+  const existing = dosingOverrideRow(list, line.id, ref);
+  const basis = amountBasis(line.addition_type, line.unit);
+  const doseUnit = calculated ? calculated.unit : basis ? basis.unit : unit || (existing && existing.unit) || '';
   const same = q === null || (calculated && Math.abs(q - calculated.q) < 1e-9);
+  if (!same && !doseUnit) { saveStatus.failed('Choose the unit of the dosed amount.'); return false; }
   saveStatus.saving();
   if (same) {
     if (!existing) { saveStatus.saved(); return true; }
@@ -117,13 +141,14 @@ async function saveDosedAmount({ list, batchId, line, ref, value, calculated, us
     if (error) { saveStatus.failed(error.message); return false; }
     list.splice(list.indexOf(existing), 1);
   } else if (existing) {
-    const { error } = await supabaseClient.from('batch_ingredient_dosings').update({ quantity: q, updated_by: userId }).eq('id', existing.id).select('id').single();
+    const { error } = await supabaseClient.from('batch_ingredient_dosings').update({ quantity: q, unit: doseUnit, updated_by: userId }).eq('id', existing.id).select('id').single();
     if (error) { saveStatus.failed(error.message); return false; }
     existing.quantity = q;
+    existing.unit = doseUnit;
   } else {
     const { data, error } = await supabaseClient.from('batch_ingredient_dosings').insert({
       batch_id: batchId, batch_ingredient_id: line.id, dosing_check_id: ref.dosingCheckId || null, log_entry_tag_id: ref.logEntryTagId || null,
-      quantity: q, unit: calculated ? calculated.unit : '', created_by: userId, updated_by: userId,
+      quantity: q, unit: doseUnit, created_by: userId, updated_by: userId,
     }).select('*').single();
     if (error) { saveStatus.failed(error.message); return false; }
     list.push(data);

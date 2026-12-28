@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261216" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228" />
 </head>
 <body class="br-page">
 
@@ -56,9 +56,9 @@
   <script src="stock-units.js"></script>
   <script src="order-picking.js"></script>
   <script src="addition-lots.js"></script>
-  <script src="fermentation-log.js?v=20261030"></script>
+  <script src="fermentation-log.js?v=20261228"></script>
   <script src="processing.js?v=20261215b"></script>
-  <script src="dosed-amounts.js?v=20261216"></script>
+  <script src="dosed-amounts.js?v=20261228"></script>
   <script src="batch-report-shell.js"></script>
   <script>
     // ingredient_categories ids → the cards whose search lists them
@@ -189,7 +189,7 @@
       const [hbts, readings, checks, steps, entries, entryTags, dosings] = await Promise.all([
         byBatch('batch_hbts'), byBatch('hbt_readings', 'id, batch_hbt_id, sort_order, level_hl'),
         byBatch('batch_dosing_checks').not('batch_hbt_id', 'is', null),
-        byBatch('batch_cellar_steps', 'id, sort_order, tag_id, recipe_ingredient_ids'), byBatch('fermentation_log_entries', 'id, measured_at'),
+        byBatch('batch_cellar_steps', 'id, sort_order, tag_id, recipe_ingredient_ids, batch_ingredient_ids'), byBatch('fermentation_log_entries', 'id, measured_at'),
         byBatch('fermentation_log_entry_tags', 'id, entry_id, tag_id, batch_cellar_step_id'), byBatch('batch_ingredient_dosings'),
       ]);
       if ([hbts, readings, checks, steps, entries, entryTags].some((r) => r.error)) return;   // the plan only, as before

@@ -142,6 +142,40 @@ function openStepsForTag(steps, entries, entryTags, tagId) {
   return rows.filter((r) => !r.doneBy && r.step.tag_id === tagId).map((r) => r.step);
 }
 
+/**
+ * The batch lines of a plan step: lines of its recipe lines
+ * (recipe_ingredient_ids) and lines added on the batch (batch_ingredient_ids).
+ */
+function stepLines(step, lines) {
+  if (!step) return [];
+  const rids = step.recipe_ingredient_ids || [], bids = step.batch_ingredient_ids || [];
+  return (lines || []).filter((r) => (r.recipe_ingredient_id && rids.includes(r.recipe_ingredient_id)) || bids.includes(r.id));
+}
+
+/**
+ * sort_order for a step added by hand right after `afterId` (null = at the
+ * end). Returns { sortOrder, shift }: shift = the steps that move down 10 to
+ * make room ([{ id, sort_order }] with their new sort_order).
+ */
+function insertStepOrder(steps, afterId) {
+  const ordered = (steps || []).slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+  const last = ordered.length ? ordered[ordered.length - 1].sort_order : 0;
+  const after = afterId === null || afterId === undefined ? null : ordered.find((s) => s.id === afterId);
+  if (!after) return { sortOrder: last + 10, shift: [] };
+  const idx = ordered.indexOf(after);
+  const next = ordered[idx + 1];
+  if (!next) return { sortOrder: after.sort_order + 10, shift: [] };
+  if (next.sort_order - after.sort_order > 1) return { sortOrder: after.sort_order + Math.floor((next.sort_order - after.sort_order) / 2), shift: [] };
+  return { sortOrder: after.sort_order + 10,
+    shift: ordered.slice(idx + 1).map((s) => ({ id: s.id, sort_order: s.sort_order + 20 })) };
+}
+
+/** A step can be removed while no tag in the log ticks it off. */
+function stepRemovable(step, entries, entryTags, steps) {
+  const row = planProgress(steps, entries, entryTags).rows.find((r) => r.step.id === step.id);
+  return !!row && !row.doneBy;
+}
+
 /** ADF % and theoretical ABV from the first and last extract in the log. */
 function attenuation(entries) {
   const withExtract = sortLogEntries(entries).filter((e) => logNumber(e.extract) !== null);
@@ -188,6 +222,6 @@ function alginateDose(volumeL, rateLPerHl) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     effectiveTimeZero, brewingComplete, isTimeZeroEntry, daysSince, localDate, logLines, planProgress, openStepsForTag, attenuation, stepWhen,
-    nagardoDose, alginateDose,
+    stepLines, insertStepOrder, stepRemovable, nagardoDose, alginateDose,
   };
 }

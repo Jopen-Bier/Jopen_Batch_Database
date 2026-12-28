@@ -30,12 +30,20 @@ function calculatorKind(name) {
   return null;
 }
 
+/** The stored dose row for one tick / tag of a line, or null. */
+function dosingOverrideRow(overrides, lineId, ref) {
+  return (overrides || []).find((o) => o.batch_ingredient_id === lineId
+    && (ref.dosingCheckId ? o.dosing_check_id === ref.dosingCheckId : o.log_entry_tag_id === ref.logEntryTagId)) || null;
+}
+
 /** The changed amount stored for one tick / tag of a line, or null. */
 function dosingOverride(overrides, lineId, ref) {
-  const row = (overrides || []).find((o) => o.batch_ingredient_id === lineId
-    && (ref.dosingCheckId ? o.dosing_check_id === ref.dosingCheckId : o.log_entry_tag_id === ref.logEntryTagId));
+  const row = dosingOverrideRow(overrides, lineId, ref);
   return row ? dosedBi.toNumber(row.quantity) : null;
 }
+
+/** Units to choose from when a line has no amount and no unit (dose decided in the cellar, e.g. by titration). */
+const DOSE_UNITS = ['g', 'kg', 'mg', 'ml', 'l'];
 
 /** Planned amount for one HBT: ratio × its end level (per hl / l lines), else null. */
 function plannedForHbt(line, levelHl) {
@@ -53,7 +61,11 @@ function plannedForHbt(line, levelHl) {
  */
 function dosedAmount(line, o) {
   const basis = dosedBi.amountBasis(line.addition_type, line.unit);
-  if (!basis) return null;
+  if (!basis) {
+    // no unit on the line: only a dose entered with its own unit at the tick-off counts
+    const row = o.stepTagId ? dosingOverrideRow(o.overrides, line.id, { logEntryTagId: o.stepTagId }) : null;
+    return row && row.unit ? { q: dosedBi.toNumber(row.quantity), unit: row.unit } : null;
+  }
   const unit = basis.unit;
   const hbts = o.hbts || [];
   if (o.kind === 'nagardo') {
@@ -102,11 +114,12 @@ function stepTickTags(stepOfTag) {
   return out;
 }
 
-/** The plan step a line belongs to (its recipe line is linked to the step). */
+/** The plan step a line belongs to (its recipe line, or the line itself when added on the batch). */
 function stepOfLine(steps, line) {
-  return (steps || []).find((s) => (s.recipe_ingredient_ids || []).includes(line.recipe_ingredient_id)) || null;
+  return (steps || []).find((s) => (line.recipe_ingredient_id && (s.recipe_ingredient_ids || []).includes(line.recipe_ingredient_id))
+    || (s.batch_ingredient_ids || []).includes(line.id)) || null;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { calculatorKind, dosingOverride, plannedForHbt, dosedAmount, dosedDiffers, stepTickTags, stepOfLine };
+  module.exports = { calculatorKind, dosingOverride, dosingOverrideRow, DOSE_UNITS, plannedForHbt, dosedAmount, dosedDiffers, stepTickTags, stepOfLine };
 }
