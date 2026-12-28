@@ -33,7 +33,7 @@ function deleteBlockedText(batchNumber, links) {
   if (links.stockMovements) {
     reasons.push(`It has ${links.stockMovements} stock movement(s) in the inventory. Remove or rebook those first.`);
   }
-  return `Batch ${batchNumber} cannot be deleted.\n\n` + (reasons.join('\n\n') || 'Another record still points to this batch.');
+  return `Batch ${batchNumber} cannot be deleted.\n\n` + (reasons.join('\n\n') || 'Another record still points to this batch, for example a tasting.');
 }
 
 /** Confirmation text: what goes with the batch. */

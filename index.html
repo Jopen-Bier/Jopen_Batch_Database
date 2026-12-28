@@ -43,6 +43,22 @@
       </div>
     </div>
 
+    <div class="jopen-groep" id="group-tasting" style="display:none;">
+      <h2 class="jopen-groep-titel">Tasting</h2>
+      <div class="jopen-tegels">
+        <a class="jopen-tegel" href="tasting.html">
+          <div class="jopen-tegel-titel">Taste</div>
+          <p class="jopen-tegel-omschrijving">The open tests: rate the beers on your phone.</p>
+          <span class="jopen-tegel-status actief">Active</span>
+        </a>
+        <a class="jopen-tegel" href="tasting-admin.html" id="tile-tasting-admin" style="display:none;">
+          <div class="jopen-tegel-titel">Manage tests</div>
+          <p class="jopen-tegel-omschrijving">New tests, results, taste profiles and the aroma list.</p>
+          <span class="jopen-tegel-status actief">Active</span>
+        </a>
+      </div>
+    </div>
+
     <div class="jopen-groep">
       <h2 class="jopen-groep-titel">Planning</h2>
       <div class="jopen-tegels">
@@ -162,6 +178,10 @@
         document.getElementById('group-batch-reports').style.display = '';
         document.getElementById('tile-filling-overview').style.display = '';
         showBatchCounts();
+      }
+      if (gebruiker && await magBekijkenModule('tasting')) {
+        document.getElementById('group-tasting').style.display = '';
+        if (await magBewerkenModule('tasting')) document.getElementById('tile-tasting-admin').style.display = '';
       }
       if (gebruiker && (await magBekijkenModule('products') || await magBekijkenModule('packaging'))) {
         document.getElementById('tile-packaged-goods').style.display = '';

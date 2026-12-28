@@ -63,6 +63,10 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Quality Assurance', href: 'analytics.html', moduleKey: 'analytics' },
       { naam: 'Recipe analytics', href: 'recipe-analytics.html', moduleKey: 'analytics' },
   ]},
+  { naam: 'Tasting', items: [
+      { naam: 'Taste', href: 'tasting.html', moduleKey: 'tasting' },
+      { naam: 'Manage tests', href: 'tasting-admin.html', moduleKey: 'tasting', needsEdit: true },
+  ]},
   { naam: 'Configuration', items: [
       // Settings: each group has its own module (settings.html SETTINGS_GROUP_MODULES)
       { naam: 'Settings', href: 'settings.html', moduleKey: 'settings', moduleKeys: ['settings', 'settings_qa'] },
@@ -188,7 +192,8 @@ async function renderNav(huidigeGebruiker) {
     .map(groep => ({ ...groep, items: groep.items.filter(m => {
       // moduleKeys: visible with view rights on any of these modules
       const keys = m.moduleKeys || (m.moduleKey ? [m.moduleKey] : []);
-      return !keys.length || keys.some(k => rechten[k] && rechten[k].view);
+      // needsEdit: only for roles that may edit the module
+      return !keys.length || keys.some(k => rechten[k] && (m.needsEdit ? rechten[k].edit : rechten[k].view));
     }) }))
     .filter(groep => groep.items.length > 0);
 
