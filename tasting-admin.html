@@ -345,7 +345,8 @@
       if (!counts.has(profileBrewery)) profileBrewery = '';
       draw(`<div><h1>Taste profiles</h1><p class="ta-sub">All active recipes. The texts are what tasters compare the beer with in a True to Brand test. A beer without all four texts is flagged when you make a test.</p></div>
         <div class="ta-two"><label class="ta-field">Brewery<select class="ta-input" id="ta-profile-brewery"><option value="">All breweries (${recipeList.length})</option>${breweries.map(([name, n]) => `<option value="${esc(name)}"${name === profileBrewery ? ' selected' : ''}>${esc(name)} (${n})</option>`).join('')}</select></label>
-        <label class="ta-field">Search<input class="ta-input" type="search" id="ta-profile-search" placeholder="Recipe or style" value="${esc(profileSearch)}"></label></div><div class="ta-list" id="ta-profiles"></div>`);
+        <label class="ta-field">Search<input class="ta-input" type="search" id="ta-profile-search" placeholder="Recipe or style" value="${esc(profileSearch)}"></label></div><div class="ta-row wrap"><button type="button" class="ta-btn alt small" data-act="choose-pictures">Add pictures</button><span class="ta-small ta-grow">Choose many at once. A file named after the beer finds its own recipe.</span><input type="file" id="ta-pictures" accept="image/*" multiple hidden></div>
+        <div class="ta-list" id="ta-profiles"></div>`);
       drawProfiles();
     }
     function drawProfiles() {
@@ -422,6 +423,87 @@
       if (old && old !== path) await storage.remove([old]);   // a failure only leaves an unused file
       toast('Taste profile saved');
       location.hash = '#profiles';
+    }
+
+    // Many pictures at once: one picture serves all recipes with that name for tasters.
+    let pictureRows = [];        // { file, url, name: chosen beer, isExact }
+    const beersByName = () => {
+      const beers = new Map();
+      recipeList.forEach((r) => beers.set(r.beer_name, [...(beers.get(r.beer_name) || []), r]));
+      return beers;
+    };
+    function clearPictures() { pictureRows.forEach((p) => URL.revokeObjectURL(p.url)); pictureRows = []; }
+    function startPictures(files) {
+      clearPictures();
+      const names = [...beersByName().keys()];
+      pictureRows = files.map((file) => {
+        const found = matchPicture(file.name, names);
+        return { file, url: URL.createObjectURL(file), name: found ? found.name : '', isExact: !!found && found.isExact, error: '' };
+      });
+      const rank = (p) => (!p.name ? 0 : p.isExact ? 2 : 1);
+      pictureRows.sort((a, b) => rank(a) - rank(b) || a.file.name.localeCompare(b.file.name));
+      drawPictures();
+    }
+    function drawPictures() {
+      const beers = beersByName();
+      const names = [...beers.keys()].sort((a, b) => a.localeCompare(b));
+      const note = (p) => {
+        if (p.error) return `<span class="ta-error">${esc(p.error)}</span>`;
+        if (!p.name) return 'No beer found. Choose one, or it is skipped.';
+        const recipes = beers.get(p.name);
+        return [!p.isExact && '<b>Check:</b> the names are not the same', recipes.length > 1 && `${recipes.length} recipes`, recipes.some((r) => r.image_path) && 'replaces the picture there now'].filter(Boolean).join(' · ');
+      };
+      draw(`<div><button type="button" class="ta-link" data-act="cancel-pictures">‹ Taste profiles</button><h1>Add pictures</h1><p class="ta-sub">Check the beer for each picture, then save.</p></div>
+        <div class="ta-list" id="ta-picture-rows">${pictureRows.map((p, i) => `<div class="ta-row" style="padding:10px 14px"><img class="ta-beer" src="${p.url}" alt=""><div class="ta-grow"><span class="ta-small">${esc(p.file.name)}</span>
+          <select class="ta-input" data-picture="${i}" aria-label="Beer for ${esc(p.file.name)}"><option value="">Skip this picture</option>${names.map((n) => `<option value="${esc(n)}"${n === p.name ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select><span class="ta-small">${note(p)}</span></div></div>`).join('')}</div>`,
+      { isNarrow: true, hasFoot: '<button type="button" class="ta-btn alt" data-act="cancel-pictures">Cancel</button><button type="button" class="ta-btn grow" data-act="save-pictures">Save pictures</button>' });
+      const chosen = pictureRows.filter((p) => p.name).length;
+      setState(`${chosen} of ${pictureRows.length} pictures have a beer`);
+    }
+    async function savePictures() {
+      const chosen = pictureRows.filter((p) => p.name);
+      const twice = chosen.find((p, i) => chosen.findIndex((x) => x.name === p.name) !== i);
+      if (!chosen.length) return setState('Choose a beer for at least one picture', true);
+      if (twice) return setState(`Two pictures for ${twice.name}. Skip one of them.`, true);
+      const no = renderNo;
+      const beers = beersByName();
+      const storage = supabaseClient.storage.from(TASTING_IMAGE_BUCKET);
+      document.querySelectorAll('.ta-foot button, [data-picture], [data-act="cancel-pictures"]').forEach((el) => { el.disabled = true; });
+      let done = 0;
+      const saveOne = async (p) => {
+        p.error = '';
+        let blob;
+        try { blob = await shrinkImage(p.file); } catch (err) { p.error = 'This file cannot be read as a picture. Use a JPG or PNG.'; return; }
+        // Every recipe gets its own file: replacing one later leaves the others alone.
+        for (const recipe of beers.get(p.name)) {
+          const path = `${recipe.recipe_group_id}/${Date.now()}.jpg`;
+          const up = await storage.upload(path, blob, { contentType: 'image/jpeg' });
+          if (up.error) { p.error = `Not saved: ${tastingErrorText(up.error)}`; return; }
+          const { error } = await db.from('taste_profiles').upsert({ recipe_group_id: recipe.recipe_group_id, image_path: path, updated_by: user.id }, { onConflict: 'recipe_group_id' });
+          if (error) { await storage.remove([path]); p.error = `Not saved: ${tastingErrorText(error)}`; return; }
+          const old = recipe.image_path;
+          recipe.image_path = path;
+          if (old) await storage.remove([old]);   // a failure only leaves an unused file
+        }
+      };
+      const queue = [...chosen];
+      const worker = async () => {
+        while (queue.length) {
+          await saveOne(queue.shift());
+          done += 1;
+          if (no === renderNo) setState(`Saving… ${done} of ${chosen.length}`);
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      const failed = chosen.filter((p) => p.error);
+      const saved = chosen.length - failed.length;
+      toast(`${saved} ${saved === 1 ? 'picture' : 'pictures'} saved`);
+      if (no !== renderNo) return undefined;   // the user went to another tab
+      if (!failed.length) { clearPictures(); route(); return undefined; }
+      pictureRows = pictureRows.filter((p) => p.error);
+      drawPictures();
+      setState(`${failed.length} not saved. Try again.`, true);
+      return undefined;
     }
 
     // ----------------------------------------------------------------- aromas
@@ -605,6 +687,9 @@
       'choose-image': () => document.getElementById('ta-image').click(),
       'remove-image': () => { profile.newImage = null; profile.removeImage = true; document.getElementById('ta-picture').innerHTML = picture({ beer_name: profile.beer_name }); document.getElementById('ta-remove-image').hidden = true; },
       'save-profile': (d, b) => saveProfile(b),
+      'choose-pictures': () => document.getElementById('ta-pictures').click(),
+      'cancel-pictures': () => { clearPictures(); route(); },
+      'save-pictures': savePictures,
       'new-aroma': (d) => editAroma(null, Number(d.parent) || null),
       'edit-aroma': (d) => editAroma(Number(d.id)),
       'save-aroma': saveAroma,
@@ -654,6 +739,11 @@
       else if (el.id === 'ta-copy' && el.value) {
         const from = recipeList.find((r) => r.recipe_id === Number(el.value));
         PROFILE_FIELDS.forEach((f) => { document.getElementById(`ta-p-${f.code}`).value = from[f.code] || ''; });
+      } else if (el.id === 'ta-pictures' && el.files.length) startPictures([...el.files]);
+      else if (el.dataset.picture) {
+        const row = pictureRows[Number(el.dataset.picture)];
+        Object.assign(row, { name: el.value, isExact: true, error: '' });
+        const y = window.scrollY; drawPictures(); window.scrollTo(0, y);
       } else if (el.id === 'ta-image' && el.files[0]) {
         try {
           profile.newImage = await shrinkImage(el.files[0]);
