@@ -306,6 +306,12 @@ Replaces DraughtLab. Must be under *Exposed schemas* (§3.1).
   directly: `my_tests()` returns the open tests with only their own ratings,
   and hides the beer of a blind test until it is closed. Managers cannot
   change a rating, only leave it out (`ratings.is_excluded`).
+- **Deleting a test with ratings** is its own right: module `tasting_deletion`
+  ("Delete tests", admin only by default) via `delete_test()`. A test without
+  ratings can be deleted by every manager.
+- **Imported results** (DraughtLab): `import_test()`, admin only, from a file in
+  Manage tests. `samples.source_ref` = the DraughtLab id, so nothing comes in
+  twice. `ratings.taster_name` = taster without an account (then no `user_id`).
 - **Program → test → sample → rating**. The program sets the defaults; the
   test type (`true_to_brand`, `hedonic`, `description`) is per sample, so one
   test can mix them. A sample is a filled batch + HBT + package, or a recipe

@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228g" />
-  <link rel="stylesheet" href="tasting.css?v=20261228g" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228h" />
+  <link rel="stylesheet" href="tasting.css?v=20261228h" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -37,8 +37,8 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="beer-color.js"></script>
-  <script src="tasting.js?v=20261228g"></script>
-  <script src="tasting-reports.js?v=20261228g"></script>
+  <script src="tasting.js?v=20261228h"></script>
+  <script src="tasting-reports.js?v=20261228h"></script>
   <script>
     // Test managers: tests (new, results), taste profiles, aroma list, programs.
     // Views are in the hash: #tests, #new, #edit-3, #test-3, #profiles,
@@ -50,6 +50,7 @@
     const sheet = document.getElementById('ta-sheet');
     const today = tastingToday();
     let user = null;
+    let canDeleteTests = false;  // also with ratings (right "Delete tests")
     let programs = [];
     let attributes = [];
     let images = new Map();
@@ -113,7 +114,7 @@
       const byTest = new Map();
       beers.data.forEach((b) => byTest.set(b.test_id, [...(byTest.get(b.test_id) || []), { name: b.beer_name, code: tastingBatchCode(b) }]));
       testList = data.reverse().map((t) => ({ ...t, beers: byTest.get(t.id) || [] }));
-      draw(`<div class="ta-row between"><div class="grow"><h1>Tests</h1><p class="ta-sub">Everyone can fill in an open test.</p></div><a class="ta-btn" href="#new">New test</a></div>
+      draw(`<div class="ta-row between"><div class="grow"><h1>Tests</h1><p class="ta-sub">Everyone can fill in an open test.</p></div>${user.isAdmin ? '<label class="ta-btn alt" id="ta-import">Import results<input type="file" id="ta-import-file" accept=".json,application/json" hidden></label>' : ''}<a class="ta-btn" href="#new">New test</a></div>
         <div class="ta-two"><label class="ta-field">Program<select class="ta-input" id="ta-test-program"><option value="">All programs</option>${programs.map((p) => `<option value="${p.id}"${String(p.id) === testProgram ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
         <label class="ta-field">Search<input class="ta-input" type="search" id="ta-test-search" placeholder="Beer, batch or test name" value="${esc(testSearch)}"></label></div><div class="ta-result" id="ta-tests"></div>`);
       drawTests();
@@ -143,6 +144,34 @@
       document.getElementById('ta-tests').innerHTML = `${current.map(card).join('') || empty}
         ${closed.length ? `<h2>Closed (${closed.length})</h2>${closed.slice(0, shownTests).map(card).join('')}` : ''}
         ${closed.length > shownTests ? `<button type="button" class="ta-btn alt" data-act="more-tests">Show more (${closed.length - shownTests})</button>` : ''}`;
+    }
+
+    // Old results from DraughtLab, from a prepared file. Every test is its own
+    // step; what is already there is skipped, so it can be started again.
+    async function importResults(file) {
+      let tests = null;
+      try { tests = JSON.parse(await file.text()).tests; } catch (err) { /* no json */ }
+      if (!Array.isArray(tests) || !tests.length) { toast('This is not a file with tasting results'); return; }
+      const ratings = tests.reduce((n, t) => n + t.samples.reduce((m, s) => m + s.ratings.length, 0), 0);
+      const samples = tests.reduce((n, t) => n + t.samples.length, 0);
+      openSheet('Import results', `<p>${tests.length} tests with ${samples} beers and ${ratings} ratings. Tests that were imported before are skipped.</p><p id="ta-import-state" role="status"></p>`,
+        '<button type="button" class="ta-btn" data-act="start-import">Import</button>');
+      importTests = tests;
+    }
+    let importTests = [];
+    async function startImport(button) {
+      button.disabled = true;
+      const state = document.getElementById('ta-import-state');
+      const count = { imported: 0, skipped: 0 };
+      const failed = [];
+      for (const [i, test] of importTests.entries()) {
+        state.textContent = `Test ${i + 1} of ${importTests.length}. Keep this page open.`;
+        const { data, error } = await db.rpc('import_test', { p_test: test });
+        if (error) failed.push(`${test.name}: ${tastingErrorText(error)}`); else count[data] += 1;
+      }
+      const text = `${count.imported} tests imported${count.skipped ? `, ${count.skipped} were already there` : ''}${failed.length ? `, ${failed.length} failed` : ''}.`;
+      await renderTests(++renderNo);
+      openSheet('Import results', `<p>${text}</p>${failed.map((f) => `<p class="ta-error">${esc(f)}</p>`).join('')}`, '');
     }
 
     // --------------------------------------------------------- new / edit test
@@ -349,7 +378,7 @@
         ${samples.map((s) => `<section class="ta-card"><div class="ta-row">${picture(s)}<div class="grow"><h2>${esc(s.beer_name)}</h2><p class="ta-small">${esc(sampleLine(s))} · ${TASTING_TYPES[s.test_type]}</p></div></div>${sampleResultHtml(s)}
           ${s.ratings.length ? `<details id="ta-ratings-${s.id}"${isOpen(s.id) ? ' open' : ''}><summary>Ratings and comments (${s.ratings.length})</summary><div style="display:grid; gap:8px;">${s.ratings.map((r) => ratingLine(s, r)).join('')}</div></details>` : ''}
           ${s.drafts ? `<p class="ta-small">${s.drafts} not finished yet.</p>` : ''}</section>`).join('')}
-        ${hasRatings ? '' : `<button type="button" class="ta-btn danger" data-act="ask-delete-test" data-id="${test.id}">Delete test</button>`}`);
+        ${hasRatings && !canDeleteTests ? '' : `<button type="button" class="ta-btn danger" data-act="ask-delete-test" data-id="${test.id}">Delete test</button>`}`);
     }
 
     // --------------------------------------------------------- taste profiles
@@ -585,16 +614,22 @@
     // ----------------------------------------------------------------- events
     const actions = {
       'save-test': (d, b) => saveTest(b),
+      'start-import': (d, b) => startImport(b),
       'more-tests': () => { shownTests += 20; drawTests(); },
       'toggle-test': async (d) => {
         const { error } = await db.from('tests').update({ closed_at: d.closeIt ? new Date().toISOString() : null }).eq('id', Number(d.id));
         toast(error ? tastingErrorText(error) : d.closeIt ? 'Test closed' : 'Test open again');
         route();
       },
-      'ask-delete-test': (d) => confirmSheet('Delete test', 'Nobody has rated a beer in this test yet. Delete it?', `delete-test" data-id="${Number(d.id)}`, 'Delete test'),
-      'delete-test': async (d) => {
-        const { error } = await db.from('tests').delete().eq('id', Number(d.id));
-        if (error) { sheetError(error.code === '23503' ? { message: 'Someone has rated a beer in the meantime, so the test cannot be deleted.' } : error); return; }
+      'ask-delete-test': (d) => {
+        const n = results.samples.reduce((sum, s) => sum + s.ratings.length + s.drafts, 0);
+        confirmSheet('Delete test', n ? `"${results.test.name}" has ${n} ${n === 1 ? 'rating' : 'ratings'}. They are deleted with the test and also disappear from the reports. This cannot be undone.`
+          : `Nobody has rated a beer in "${results.test.name}" yet. Delete it?`, `delete-test" data-rated="${n || ''}" data-id="${Number(d.id)}`, n ? `Delete test and ${n} ${n === 1 ? 'rating' : 'ratings'}` : 'Delete test');
+      },
+      'delete-test': async (d, b) => {
+        b.disabled = true;
+        const { error } = d.rated ? await db.rpc('delete_test', { p_test_id: Number(d.id) }) : await db.from('tests').delete().eq('id', Number(d.id));
+        if (error) { b.disabled = false; sheetError(error.code === '23503' ? { message: 'Someone has rated a beer in the meantime. Open the test again to see the ratings.' } : error); return; }
         closeSheet(); toast('Test deleted'); location.hash = '#tests';
       },
       'remove-sample': async (d) => {
@@ -675,6 +710,7 @@
       if (el.id === 'ta-profile-brewery') { profileBrewery = el.value; drawProfiles(); }
       else if (el.id === 'ta-profile-texts') { profileTexts = el.value; drawProfiles(); }
       else if (el.id === 'ta-test-program') { testProgram = el.value; shownTests = 20; drawTests(); }
+      else if (el.id === 'ta-import-file' && el.files[0]) { await importResults(el.files[0]); el.value = ''; }
       else if (el.id === 'ta-week') { form.week = el.value; form.search = ''; document.getElementById('ta-batch').value = ''; if (!form.picked.size) { form.isFresh = !form.id; proposeName(); } loadFilled(); }
       else if (el.dataset.pick) {
         const key = el.dataset.pick;
@@ -722,6 +758,7 @@
         draw('<p class="ta-error">Managing tests needs edit rights on "Tasting". You can still taste.</p><a class="ta-btn" href="tasting.html">Open the tests</a>');
         return;
       }
+      canDeleteTests = await magVerwijderenModule('tasting_deletion');
       const [error, attrs] = await Promise.all([loadPrograms(), db.from('attributes').select('code, category, name, levels, is_extra').order('sort_order')]);
       if (error || attrs.error) { draw(errorHtml(error || attrs.error)); return; }
       attributes = attrs.data;

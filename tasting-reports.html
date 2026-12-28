@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228g" />
-  <link rel="stylesheet" href="tasting.css?v=20261228g" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228h" />
+  <link rel="stylesheet" href="tasting.css?v=20261228h" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -32,8 +32,8 @@
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
-  <script src="tasting.js?v=20261228g"></script>
-  <script src="tasting-reports.js?v=20261228g"></script>
+  <script src="tasting.js?v=20261228h"></script>
+  <script src="tasting-reports.js?v=20261228h"></script>
   <script>
     // Test managers: results per batch, score tracker, attendance. Read-only.
     // Views are in the hash: #batches, #scores, #attendance.
@@ -137,7 +137,7 @@
           : `<td colspan="5">${!tasters ? 'No ratings yet' : type === 'hedonic' ? `Hedonic <b>${oneDecimal((aspects.overall || { score: null }).score)}</b> ${aspects.overall ? esc(scoreWord(aspects.overall.score)) : ''}` : 'Description: see the results'}</td>`}</tr>`;
       return `<div class="ta-scroll"><table class="ta-table"><thead><tr><th class="wide">Sample</th><th>Tasters</th>${b.rows.some((r) => r.test_type === 'true_to_brand') ? TASTING_ASPECTS.map((a) => `<th>${a.name}</th>`).join('') : '<th colspan="5">Result</th>'}</tr></thead><tbody>
         ${trueToBrand && b.rows.filter((r) => r.test_type === 'true_to_brand' && r.tasters).length > 1 ? line('<b>All together</b>', 'True to Brand', trueToBrand.tasters, trueToBrand.aspects, 'true_to_brand') : ''}
-        ${b.rows.map((r) => line(`<b>${esc(r.batch_number ? tastingBatchCode(r) : `Sample ${r.sample_code}`)}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}`,
+        ${b.rows.map((r) => line(`<b>${esc(r.batch_number ? tastingBatchCode(r) : `Sample ${r.sample_code}`)}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}${r.batch_number && r.sample_code ? ` · ${esc(r.sample_code)}` : ''}`,
     `<a href="tasting-admin.html#test-${r.test_id}">${esc(r.test_name)}</a> · ${day(r.opens_on)}${r.left_out ? ` · ${r.left_out} left out` : ''}`, r.tasters, combineAspects([r]), r.test_type)).join('')}</tbody></table></div>`;
     }
     function drawBatches() {
