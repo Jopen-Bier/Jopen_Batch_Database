@@ -120,9 +120,15 @@ their own screen). Filters: search, status, year (default all years), WP/JK.
 - Batch card: GLT, LT (tank dropdowns), today, beer risk/status, **Time 0**.
 - Specifications: ADF and theoretical ABV (calculated from log), fermentation
   and lagering specs from the recipe.
-- **Cellar plan · from recipe**: steps from `batch_cellar_steps`; columns
-  Step · What · When · Tag · Done. Done = green ✓ with date, time, initials;
-  first open = orange "next". Calculators (Nagardo, PGA/alginate, Nano Flavor)
+- **Cellar plan**: steps from `batch_cellar_steps` (copied from the recipe,
+  following the batch's cellar additions); columns Step · What · When · Tag ·
+  Done. Done = green ✓ with date, time, initials; first open = orange "next".
+  Editors remove an open step (bin, needs delete rights) and add a step for
+  this batch only ("+ Add step": title, tag, place, after the previous step or
+  on day N). A ticked-off addition shows its dosed amount; when the line has
+  no amount (decided in the cellar, e.g. pH titration) the field is empty,
+  marked, gets the focus right after the tick-off, and asks the unit when the
+  line has none. Calculators (Nagardo, PGA/alginate, Nano Flavor)
   only when relevant; "Manage action tags" link to Settings.
 - **Measurements & actions**: Days · Date · Time · Hours · Plato ·
   Plato decr. · Temp. high · Temp. low · pH · Action (tag chips + "+ tag") ·

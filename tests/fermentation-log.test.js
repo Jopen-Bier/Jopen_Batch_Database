@@ -94,4 +94,21 @@ assert.strictEqual(alg.alginateG, 640);
 assert.strictEqual(alg.waterL, 32);
 assert.strictEqual(f.nagardoDose('', 2), null);
 
+// Steps added on the batch (Jaap, 28-12)
+const batchLines = [{ id: 1, recipe_ingredient_id: 98 }, { id: 2, recipe_ingredient_id: null }, { id: 3, recipe_ingredient_id: 99 }];
+assert.deepStrictEqual(f.stepLines({ recipe_ingredient_ids: [98], batch_ingredient_ids: [2] }, batchLines).map((r) => r.id), [1, 2]);
+assert.deepStrictEqual(f.stepLines({ recipe_ingredient_ids: [], batch_ingredient_ids: [] }, batchLines), []);
+assert.deepStrictEqual(f.stepLines(null, batchLines), []);
+const plan = [{ id: 10, sort_order: 10 }, { id: 11, sort_order: 20 }, { id: 12, sort_order: 21 }];
+assert.deepStrictEqual(f.insertStepOrder(plan, null), { sortOrder: 31, shift: [] });
+assert.deepStrictEqual(f.insertStepOrder([], null), { sortOrder: 10, shift: [] });
+assert.deepStrictEqual(f.insertStepOrder(plan, 10), { sortOrder: 15, shift: [] });
+assert.deepStrictEqual(f.insertStepOrder(plan, 12), { sortOrder: 31, shift: [] });
+assert.deepStrictEqual(f.insertStepOrder(plan, 11), { sortOrder: 30, shift: [{ id: 12, sort_order: 41 }] });
+const rmSteps = [{ id: 10, sort_order: 10, tag_id: 1 }, { id: 11, sort_order: 20, tag_id: 1 }];
+const rmEntries = [{ id: 1, measured_at: T0 }];
+assert.ok(!f.stepRemovable(rmSteps[0], rmEntries, [{ id: 5, entry_id: 1, tag_id: 1, batch_cellar_step_id: null }], rmSteps));
+assert.ok(f.stepRemovable(rmSteps[1], rmEntries, [{ id: 5, entry_id: 1, tag_id: 1, batch_cellar_step_id: null }], rmSteps));
+assert.ok(!f.stepRemovable(rmSteps[1], rmEntries, [{ id: 5, entry_id: 1, tag_id: 1, batch_cellar_step_id: 11 }], rmSteps));
+
 console.log('fermentation-log: all tests passed');

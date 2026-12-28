@@ -292,6 +292,20 @@ batches, and on opening the tab). Done-status is **derived** (business-rules);
 `batch_stages` adds `time_zero`, `cellar_steps_total`, `cellar_steps_done`,
 `next_cellar_step`, `lagering_started_at`.
 
+The plan follows the batch's cellar additions (migration
+`batch_cellar_steps_follow_batch_lines`, 28-12): `batch_ingredient_ids`
+links a step to batch lines that are not in the recipe. The trigger
+`trg_batch_ingredients_sync_cellar_steps` (→ `sync_batch_cellar_step_for_line`)
+adds an "Addition · <name>" step when a cellar addition is added on the batch
+or put back, and deletes its step when the line is removed, unless the step
+is ticked off in the log. Processing timings get no step, as in the recipe
+generator. `snapshot_batch_cellar_steps` reconciles the first copy the same
+way; `reconcile_batch_cellar_steps(p_batch_id)` does it for an existing batch.
+A step removed by hand for a recipe line that is still there does not come
+back. Steps are also added and removed by hand on the Fermentation log
+(RLS: insert = edit, delete = delete batches). `tag_log_entry_with_lots`
+counts both links as the step's lines.
+
 ### `fermentation_log_entries` (new)
 | Column | Type | Notes |
 |---|---|---|

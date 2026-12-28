@@ -52,4 +52,19 @@ assert.strictEqual(d.stepOfLine(steps, bevasil).id, 31);
 const tags = d.stepTickTags(new Map([[501, steps[1]], [502, steps[1]]]));
 assert.strictEqual(tags.get(31), 501);
 
+// A line added on the batch: its step links the line itself
+const added = { id: 77, recipe_ingredient_id: null, addition_type: 'cellar_addition', unit: null, quantity: null };
+assert.strictEqual(d.stepOfLine([...steps, { id: 32, recipe_ingredient_ids: [], batch_ingredient_ids: [77] }], added).id, 32);
+assert.strictEqual(d.stepOfLine(steps, { id: 78, recipe_ingredient_id: null }), null);   // no step matches a missing recipe line
+
+// No amount and no unit (dose by titration): the dose entered at the tick-off, with its unit, counts
+const typed = [{ batch_ingredient_id: 77, log_entry_tag_id: 600, quantity: 450, unit: 'ml' }];
+assert.deepStrictEqual(d.dosedAmount(added, { stepTagId: 600, overrides: typed }), { q: 450, unit: 'ml' });
+assert.strictEqual(d.dosedAmount(added, { stepTagId: 600, overrides: [] }), null);
+assert.strictEqual(d.dosedAmount(added, { stepTagId: null, overrides: typed }), null);
+// a unit on the line but no amount: the entered dose counts, nothing planned
+assert.deepStrictEqual(d.dosedAmount({ ...added, unit: 'g/hl' }, { stepTagId: 600, overrides: typed, planned: null }), { q: 450, unit: 'g' });
+assert.strictEqual(d.dosedAmount({ ...added, unit: 'g/hl' }, { stepTagId: 600, overrides: [], planned: null }), null);
+assert.ok(d.DOSE_UNITS.includes('ml'));
+
 console.log('dosed-amounts: all tests passed');

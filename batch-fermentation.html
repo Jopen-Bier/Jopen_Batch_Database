@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261216b" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228b" />
 </head>
 <body class="br-page">
 
@@ -44,11 +44,11 @@
   <script src="order-picking.js"></script>
   <script src="addition-lots.js"></script>
   <script src="batch-brews.js?v=20261103"></script>
-  <script src="fermentation-log.js?v=20261030"></script>
-  <script src="dosed-amounts.js?v=20261216"></script>
+  <script src="fermentation-log.js?v=20261228"></script>
+  <script src="dosed-amounts.js?v=20261228"></script>
   <script src="splits.js"></script>
   <script src="batch-report-shell.js"></script>
-  <script src="batch-report-cards.js?v=20261216"></script>
+  <script src="batch-report-cards.js?v=20261228"></script>
   <script>
     const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h9M5.5 4V2.5h3V4M3.5 4l.6 8h5.8l.6-8"></path></svg>';
 
@@ -202,8 +202,16 @@
     async function addTag(entryId, tagId, stepId = null) {
       const added = await insertRow('fermentation_log_entry_tags', { entry_id: entryId, tag_id: tagId, batch_id: page.ctx.batch.id, batch_cellar_step_id: stepId },
         page.entryTags, { stampUpdatedBy: false, select: 'id, entry_id, tag_id, batch_id, batch_cellar_step_id, created_by' });
-      renderSoon();
+      renderSoon(added ? doseToEnter(added.id) : undefined);
       return added;
+    }
+
+    // After a tick-off: the dose field of an addition without a planned amount
+    // gets the focus (amount decided in the cellar, e.g. by titration; Jaap, 28-12).
+    function doseToEnter(tagRowId) {
+      const step = planProgress(page.steps, page.entries, page.entryTags).stepOfTag.get(tagRowId);
+      const open = step && dosingLines(step).find((r) => !plannedOf(r) && dosingOverride(page.dosings, r.id, { logEntryTagId: tagRowId }) === null);
+      return open ? `input[data-dosed-tag="${tagRowId}"][data-dosed-line="${open.id}"]` : undefined;
     }
 
     // ------------------------------------------------------------ lots of cellar additions (addition-lots.js)
@@ -211,8 +219,7 @@
     const lineName = (r) => page.names[r.ingredient_id] || r.note || '(no ingredient)';
 
     // Cellar additions (and yeast) linked to a plan step that still need their lot.
-    const stepLotLines = (step) => (step ? (step.recipe_ingredient_ids || [])
-      .map((rid) => page.ingredients.find((r) => r.recipe_ingredient_id === rid)).filter(needsAdditionLot) : []);
+    const stepLotLines = (step) => stepLines(step, page.ingredients).filter(needsAdditionLot);
 
     // The plan step a new tag on this entry would tick off (no step named).
     function stepTickedBy(entryId, tagId) {
@@ -252,7 +259,8 @@
       await loadMovements();
       for (const st of steps.filter((x) => !withLines.includes(x))) await addTag(entryId, tagId, st.id);
       page.save.saved();
-      renderSoon();
+      const firstOpen = page.entryTags.filter((t) => t.entry_id === entryId).map((t) => doseToEnter(t.id)).find(Boolean);
+      renderSoon(firstOpen);
       return true;
     }
 
@@ -602,18 +610,18 @@
 
     // Ticked-off addition step: the dosed amount per cellar addition, changeable (Jaap, 16-12).
     const plannedOf = (r) => batchAmount(r.addition_type, r.unit, r.quantity, amountCtx());
+    const dosingLines = (step) => stepLines(step, page.ingredients)
+      .filter((r) => !r.is_removed && r.addition_type === 'cellar_addition' && !calculatorKind(page.names[r.ingredient_id] || r.note));
     function dosedLines(step, tagId) {
-      const lines = (step.recipe_ingredient_ids || []).map((rid) => page.ingredients.find((r) => r.recipe_ingredient_id === rid))
-        .filter((r) => r && !r.is_removed && r.addition_type === 'cellar_addition' && !calculatorKind(page.names[r.ingredient_id] || r.note));
-      return lines.map((r) => `<div class="fl-dosed"><span class="br-note">${escapeHtml(page.names[r.ingredient_id] || r.note || '')} dosed</span>
+      return dosingLines(step).map((r) => `<div class="fl-dosed"><span class="br-note">${escapeHtml(page.names[r.ingredient_id] || r.note || '')} dosed</span>
         ${dosedFieldHtml(r, { logEntryTagId: tagId }, plannedOf(r), page.dosings, page.canEdit)}</div>`).join('');
     }
 
     function linkedLines(step) {
-      return (step.recipe_ingredient_ids || []).map((rid) => page.ingredients.find((r) => r.recipe_ingredient_id === rid)).filter(Boolean)
+      return stepLines(step, page.ingredients)
         .map((r) => {
           const amount = batchAmount(r.addition_type, r.unit, r.quantity, amountCtx());
-          return `${page.names[r.ingredient_id] || r.note || '(no ingredient)'}${amount ? ' ' + formatAmount(amount) : ''}`;
+          return `${page.names[r.ingredient_id] || r.note || '(no ingredient)'}${amount ? ' ' + formatAmount(amount) : ' · amount to enter'}`;
         });
     }
 
@@ -621,6 +629,7 @@
       const progress = planProgress(page.steps, page.entries, page.entryTags);
       const tickTags = stepTickTags(progress.stepOfTag);
       const calc = cellarCalculatorsFor(page.ingredients, page.names);
+      const planEditable = page.canEdit;
       const rows = progress.rows.map(({ step, doneBy, isNext }, i) => {
         const prev = i ? progress.rows[i - 1].step : null;
         const what = [step.description, ...linkedLines(step)].filter(Boolean).map(escapeHtml).join(' · ');
@@ -632,13 +641,14 @@
           <td class="small">${what || '—'}</td>
           <td class="small">${escapeHtml(stepWhen(step, prev, timeZero()))}</td>
           <td><span class="br-chip">${escapeHtml(tagById(step.tag_id).label)}</span></td>
-          <td class="fl-done">${done}${doneBy && tickTags.get(step.id) ? dosedLines(step, tickTags.get(step.id)) : ''}</td></tr>`;
+          <td class="fl-done">${done}${doneBy && tickTags.get(step.id) ? dosedLines(step, tickTags.get(step.id)) : ''}</td>
+          ${planEditable ? `<td style="text-align:center;">${doneBy || !page.canDelete ? '' : `<button class="br-del" type="button" data-remove-step="${step.id}" title="Remove this step from the plan of this batch" aria-label="Remove step ${escapeHtml(step.title)}">${TRASH_ICON}</button>`}</td>` : ''}</tr>`;
       }).join('');
       document.getElementById('fl-plan').innerHTML = `
         <div class="br-head" style="align-items:center;">
           <div style="display:flex; gap:12px; align-items:baseline; flex-wrap:wrap;">
-            <div class="br-label">Cellar plan · from recipe</div>
-            <span class="br-note">${progress.done} of ${progress.total} done · ticked off by the action tags in the log below</span>
+            <div class="br-label">Cellar plan</div>
+            <span class="br-note">${progress.done} of ${progress.total} done · ticked off by the action tags in the log below · copied from the recipe, follows the cellar additions of this batch</span>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <span class="br-label">Calculators</span>
@@ -649,9 +659,72 @@
           </div>
         </div>
         ${page.steps.length ? `<div class="br-table-wrap"><table class="br-ing fl-plan" style="min-width:900px;">
-          <thead><tr><th style="width:34px;"></th><th style="width:230px;">Step</th><th>What</th><th style="width:200px;">When</th><th style="width:120px;">Tag</th><th style="width:170px;">Done</th></tr></thead>
+          <thead><tr><th style="width:34px;"></th><th style="width:230px;">Step</th><th>What</th><th style="width:200px;">When</th><th style="width:120px;">Tag</th><th style="width:170px;">Done</th>${planEditable ? '<th style="width:34px;"></th>' : ''}</tr></thead>
           <tbody>${rows}</tbody></table></div>`
-          : '<div class="br-note">This batch has no cellar plan: its recipe had none when the batch was created. Log the actions with tags below.</div>'}`;
+          : '<div class="br-note">This batch has no cellar plan yet: its recipe had none when the batch was created. Add steps below, or log the actions with tags.</div>'}
+        ${planEditable ? addStepHtml() : ''}`;
+    }
+
+    // Add a step to the plan of this batch only (Jaap, 28-12): title, tag, place and timing.
+    function addStepHtml() {
+      const ordered = page.steps.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+      return `<div class="fl-addstep">
+        <span class="br-label">+ Add step</span>
+        <input class="br-in l" id="fl-step-title" placeholder="What (e.g. Addition · Super F)" aria-label="Title of the new step" style="width:240px;">
+        <select class="br-in" id="fl-step-tag" aria-label="Action tag that ticks it off" style="width:auto;">
+          ${page.tags.filter((t) => t.is_active).map((t) => `<option value="${t.id}"${t.code === 'other' ? ' selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}</select>
+        <select class="br-in" id="fl-step-after" aria-label="Place in the plan" style="width:auto; max-width:240px;">
+          <option value="">at the end</option>${ordered.map((st) => `<option value="${st.id}">after ${escapeHtml(st.title)}</option>`).join('')}</select>
+        <select class="br-in" id="fl-step-when" aria-label="When" style="width:auto;">
+          <option value="after_previous">after the previous step</option><option value="day">on day …</option></select>
+        <input class="br-in" id="fl-step-day" inputmode="decimal" placeholder="day" aria-label="Day from Time 0" style="width:60px; display:none;">
+        <button class="br-ghost" type="button" id="fl-step-add">Add step</button>
+      </div>`;
+    }
+
+    async function addStep() {
+      const title = document.getElementById('fl-step-title').value.trim();
+      const tagId = Number(document.getElementById('fl-step-tag').value);
+      const afterVal = document.getElementById('fl-step-after').value;
+      const when = document.getElementById('fl-step-when').value;
+      const day = when === 'day' ? parseNumberInput(document.getElementById('fl-step-day').value) : null;
+      if (!title) { showMessage('Give the new step a title.', true); return; }
+      if (!tagId) { showMessage('Choose the action tag that ticks the step off.', true); return; }
+      if (when === 'day' && (day === null || day === undefined || day < 0)) { showMessage('Enter the day (from Time 0) of the new step.', true); return; }
+      showMessage('');
+      const { sortOrder, shift } = insertStepOrder(page.steps, afterVal ? Number(afterVal) : null);
+      for (const m of shift) {
+        const row = page.steps.find((st) => st.id === m.id);
+        const ok = await saveRowPatch({ table: 'batch_cellar_steps', row, patch: { sort_order: m.sort_order }, saveStatus: page.save, renderSoon, userId: page.user.id });
+        if (!ok) return;
+      }
+      const added = await insertRow('batch_cellar_steps', { batch_id: page.ctx.batch.id, sort_order: sortOrder, tag_id: tagId, title,
+        trigger_type: when, planned_day: when === 'day' ? day : null }, page.steps);
+      if (!added) return;
+      page.steps.sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+      renderSoon('#fl-step-title');
+    }
+
+    // Remove a step that is not ticked off yet from this batch's plan; Undo puts it back.
+    async function removeStep(step) {
+      if (!step || !stepRemovable(step, page.entries, page.entryTags, page.steps)) {
+        showMessage('This step is ticked off in the log. Remove its tag first, then the step.', true);
+        return;
+      }
+      const ok = await confirmDialog({ title: `Remove step “${step.title}”?`, text: 'Only from the cellar plan of this batch; the recipe stays as it is. You can undo this right after removing. The removal is recorded in the audit trail.', okLabel: 'Remove' });
+      if (!ok) return;
+      page.save.saving();
+      const { error } = await supabaseClient.from('batch_cellar_steps').delete().eq('id', step.id).select('id').single();
+      if (error) { page.save.failed(error.message); return; }
+      page.steps = page.steps.filter((st) => st.id !== step.id);
+      page.save.saved();
+      renderSoon();
+      showUndoToast(`Step “${step.title}”`, async () => {
+        const { id, created_at, updated_at, updated_by, created_by, ...values } = step;
+        await insertRow('batch_cellar_steps', values, page.steps);
+        page.steps.sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+        renderSoon();
+      });
     }
 
     function tagSelect(entryId) {
@@ -808,13 +881,14 @@
     function bindEvents() {
       const main = document.querySelector('main');
       main.addEventListener('change', (e) => {
-        const dosed = e.target.closest('input[data-dosed-tag]');
+        const dosed = e.target.closest('[data-dosed-tag]');
         if (dosed) {
           const line = page.ingredients.find((r) => r.id === Number(dosed.dataset.dosedLine));
-          return saveDosedAmount({ list: page.dosings, batchId: page.ctx.batch.id, line, ref: { logEntryTagId: Number(dosed.dataset.dosedTag) }, value: dosed.value,
+          return saveDosedAmount({ list: page.dosings, batchId: page.ctx.batch.id, line, ref: { logEntryTagId: Number(dosed.dataset.dosedTag) }, ...dosedFieldValue(dosed),
             calculated: plannedOf(line), userId: page.user.id, saveStatus: page.save }).then(() => renderSoon());
         }
         const el = e.target;
+        if (el.id === 'fl-step-when') { document.getElementById('fl-step-day').style.display = el.value === 'day' ? '' : 'none'; return; }
         if (el.id === 'fl-glt') return saveBatch({ glt_tank_id: el.value ? Number(el.value) : null });
         if (el.id === 'fl-lt') return saveBatch({ lt_tank_id: el.value ? Number(el.value) : null });
         if (el.id === 'fl-t0') return setTimeZero(el.value ? new Date(el.value).toISOString() : null);
@@ -852,6 +926,9 @@
         if (gap) return addEntry({ measured_at: new Date(`${gap.dataset.gapDate}T08:00`).toISOString() });
         const editMove = e.target.closest('button[data-edit-move]');
         if (editMove) return editTankMove(page.tankMoves.find((m) => m.id === Number(editMove.dataset.editMove)));
+        if (e.target.closest('#fl-step-add')) return addStep();
+        const rmStep = e.target.closest('button[data-remove-step]');
+        if (rmStep) return removeStep(page.steps.find((st) => st.id === Number(rmStep.dataset.removeStep)));
         const rm = e.target.closest('button[data-remove-tag]');
         if (rm) return removeTag(page.entryTags.find((t) => t.id === Number(rm.dataset.removeTag)));
         const del = e.target.closest('button[data-delete-entry]');
