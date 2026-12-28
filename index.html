@@ -140,6 +140,18 @@
       </div>
     </div>
 
+    <!-- Only visible with view rights on module 'lab' (role matrix). -->
+    <div class="jopen-groep" id="group-lab" style="display:none;">
+      <h2 class="jopen-groep-titel">Lab</h2>
+      <div class="jopen-tegels">
+        <a class="jopen-tegel" href="lab.html">
+          <div class="jopen-tegel-titel">Lab results</div>
+          <p class="jopen-tegel-omschrijving">Add samples, enter results against the spec, status by tank and physical results.</p>
+          <span class="jopen-tegel-status actief">Active</span>
+        </a>
+      </div>
+    </div>
+
     <div class="jopen-groep">
       <h2 class="jopen-groep-titel">Documentation</h2>
       <div class="jopen-tegels">
@@ -171,6 +183,9 @@
 
     document.addEventListener('DOMContentLoaded', async () => {
       const gebruiker = await getCurrentUser();
+      if (gebruiker && await magBekijkenModule('lab')) {
+        document.getElementById('group-lab').style.display = '';
+      }
       if (gebruiker && await magBekijkenModule('analytics')) {
         document.getElementById('groep-analytics').style.display = '';
       }

@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Lab</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <style>
+    /* ------------------------------------------------------------------
+       Lab: physical-chemical results (step 4 of the Lab module).
+       Tabs: Result entry (Lab edit rights), Status by tank, Physical results.
+       Samples are added by hand ("Add sample"); every analysis ticked becomes
+       an empty lab_results row, whose limits the database copies from the
+       spec bible and the recipe. Typing a value colours it with judge() from
+       lab.js; on save the database stores the verdict (lab_judge()).
+       Micro (rounds, plate counts) comes in a later step.
+       ------------------------------------------------------------------ */
+    :root { --hop-dark: #33473a; --line: #e4e1d8; --paper: #f6f4ee;
+      --ok-bg: #dfeee2; --ok: #2f6b3c; --warn-bg: #fbe9d6; --warn: #a85a10; --bad-bg: #f6dedc; --bad: #a33f2c; --wait-bg: #eceae4; --wait: #66625a; }
+    main.lab-main { max-width: 1400px; margin: 0 auto; padding: 24px; }
+    .lab-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 12px; }
+    .lab-toolbar input[type=search] { flex: 1; min-width: 200px; max-width: 320px; padding: 7px 10px; border: 1px solid #ccc; border-radius: 6px; }
+    .lab-toolbar select, .lab-toolbar input[type=date] { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-family: inherit; }
+    .lab-toolbar label { font-size: 0.85em; color: #555; display: flex; gap: 6px; align-items: center; }
+    .lab-spacer { flex: 1; }
+    .lab-muted { color: #777; font-size: 0.86em; }
+    .lab-card { background: #fff; border: 1px solid #ddd; border-radius: 8px; overflow: auto; }
+    table.lab { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+    table.lab th { font-size: 0.72em; text-transform: uppercase; color: #666; text-align: left; padding: 8px; border-bottom: 2px solid var(--hop-dark); white-space: nowrap; vertical-align: bottom; }
+    table.lab th .lab-unit { text-transform: none; font-weight: 400; display: block; }
+    table.lab td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    table.lab td.n, table.lab th.n { text-align: right; white-space: nowrap; }
+    table.lab tr.lab-click { cursor: pointer; }
+    table.lab tr.lab-click:hover td { background: #faf9f5; }
+    .lab-sample b { display: block; }
+    .lab-sample span { display: block; font-size: 0.82em; color: #777; }
+    .lab-chip { display: inline-block; font-size: 0.78em; font-weight: 700; padding: 2px 9px; border-radius: 10px; white-space: nowrap; }
+    .lab-chip.in_spec { background: var(--ok-bg); color: var(--ok); }
+    .lab-chip.warning { background: var(--warn-bg); color: var(--warn); }
+    .lab-chip.out_of_spec { background: var(--bad-bg); color: var(--bad); }
+    .lab-chip.no_value, .lab-chip.no_spec { background: var(--wait-bg); color: var(--wait); }
+    .lab-val { font-weight: 700; white-space: nowrap; }
+    .lab-val.warning { color: var(--warn); } .lab-val.out_of_spec { color: var(--bad); } .lab-val.in_spec { color: var(--ok); }
+    .lab-lim { display: block; font-size: 0.76em; color: #777; white-space: nowrap; }
+    .lab-legend { display: flex; gap: 12px; flex-wrap: wrap; margin: 8px 0; font-size: 0.85em; }
+    /* Result entry */
+    .lab-input { width: 78px; box-sizing: border-box; padding: 6px 8px; border: 1px solid #cfc9bb; border-radius: 6px; font: inherit; font-weight: 600; text-align: right; }
+    .lab-input.warning { border-color: var(--warn); background: var(--warn-bg); }
+    .lab-input.out_of_spec { border-color: var(--bad); background: var(--bad-bg); }
+    .lab-input.in_spec { border-color: var(--ok); background: #f1f8f2; }
+    select.lab-input { width: 96px; text-align: left; }
+    .lab-comment { width: 100%; min-width: 160px; box-sizing: border-box; padding: 6px 8px; border: 1px solid #cfc9bb; border-radius: 6px; font: inherit; }
+    .lab-comment.required { border-color: var(--bad); }
+    .lab-row-state { font-size: 0.82em; white-space: nowrap; }
+    .lab-row-state.bad { color: var(--bad); font-weight: 600; }
+    .lab-btn { padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 0.95em; border: 1px solid #bbb; background: #fff; font-family: inherit; color: inherit; }
+    .lab-btn-primary { background: var(--hop-dark); border-color: var(--hop-dark); color: #fff; font-weight: 600; }
+    .lab-btn-small { padding: 3px 10px; font-size: 0.85em; }
+    .lab-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .lab-empty { padding: 24px; color: #777; }
+    .lab-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+    /* Add sample dialog */
+    .lab-overlay { position: fixed; inset: 0; background: rgba(28,43,38,.35); display: flex; align-items: flex-start; justify-content: center; z-index: 100; overflow-y: auto; padding: 40px 16px; }
+    .lab-dialog { background: #fff; border-radius: 10px; padding: 20px 22px; width: 100%; max-width: 760px; box-shadow: 0 12px 40px rgba(0,0,0,.2); }
+    .lab-dialog h2 { margin: 0 0 14px; font-size: 1.15em; }
+    .lab-dialog h3 { font-size: 0.9em; margin: 16px 0 6px; }
+    .lab-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; }
+    .lab-form-grid label, .lab-dialog label.lab-wide { display: flex; flex-direction: column; gap: 4px; font-size: 0.82em; color: #555; }
+    .lab-dialog input[type=text], .lab-dialog input[type=datetime-local], .lab-dialog select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 0.95em; width: 100%; box-sizing: border-box; font-family: inherit; }
+    .lab-dialog label.lab-wide { margin-top: 10px; }
+    .lab-params { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 12px; }
+    .lab-params-group { grid-column: 1 / -1; font-size: 0.78em; text-transform: uppercase; color: #666; margin-top: 6px; }
+    .lab-params label { font-size: 0.9em; display: flex; gap: 6px; align-items: center; }
+    .lab-dialog .lab-msg { color: var(--bad); font-size: 0.9em; min-height: 1.2em; margin-top: 8px; }
+    .lab-no-access { padding: 40px 0; color: #555; }
+    @media (max-width: 699px) { main.lab-main { padding: 16px; } }
+  </style>
+</head>
+<body>
+
+  <div id="jopen-nav"></div>
+
+  <main class="jopen-pagina lab-main">
+    <h1>Lab</h1>
+    <nav class="jopen-tabs" role="tablist" aria-label="Lab" id="lab-tabs">
+      <button type="button" role="tab" data-tab="entry" aria-selected="false" hidden>Result entry <span class="jopen-tab-count" id="lab-count-entry"></span></button>
+      <button type="button" role="tab" data-tab="status" aria-selected="false">Status by tank</button>
+      <button type="button" role="tab" data-tab="results" aria-selected="false">Physical results</button>
+    </nav>
+
+    <div id="lab-no-access" class="lab-no-access" style="display:none;">You do not have access to the Lab results. Ask an admin for view rights on "Lab" or "Batches &amp; batch reports".</div>
+
+    <!-- Result entry -->
+    <section id="tab-entry" hidden>
+      <div class="lab-toolbar">
+        <div class="jopen-seg" role="group" aria-label="Instrument" id="lab-groups"></div>
+        <span class="lab-spacer"></span>
+        <button type="button" class="lab-btn lab-btn-primary" id="lab-add-sample">+ Add sample</button>
+      </div>
+      <p class="lab-muted" style="margin-top:0;">Samples waiting for this instrument. Type the values in one run: Enter moves down, Tab moves right. Each value is checked against the spec as you type; the limits are stored with the result.</p>
+      <div class="lab-legend"><span class="lab-chip in_spec">In spec</span><span class="lab-chip warning">Warning: past CL</span><span class="lab-chip out_of_spec">Out of spec: past TL</span></div>
+      <div class="lab-card"><table class="lab" id="lab-entry-table"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
+      <div class="lab-actions">
+        <button type="button" class="lab-btn lab-btn-primary" id="lab-save">Save results</button>
+        <span class="lab-muted" id="lab-save-state"></span>
+      </div>
+      <p id="lab-entry-message" class="jopen-form-melding"></p>
+    </section>
+
+    <!-- Status by tank -->
+    <section id="tab-status" hidden>
+      <div class="lab-toolbar">
+        <label><input type="checkbox" id="lab-status-finished" /> Show finished batches</label>
+        <span class="lab-spacer"></span>
+        <span class="lab-muted">Samples of the last 60 days</span>
+      </div>
+      <p class="lab-muted" style="margin-top:0;">One line per tank and batch, one column per kind of analysis, from the newest sample with that analysis. Click a line to see its results.</p>
+      <div class="lab-card"><table class="lab" id="lab-status-table"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
+      <div class="lab-legend"><span class="lab-chip no_value">Waiting</span><span class="lab-chip in_spec">In spec</span><span class="lab-chip warning">Warning</span><span class="lab-chip out_of_spec">Out of spec</span></div>
+    </section>
+
+    <!-- Physical results -->
+    <section id="tab-results" hidden>
+      <div class="lab-toolbar">
+        <input type="search" id="lab-q" placeholder="Beer, batch or tank…" aria-label="Search beer, batch or tank" />
+        <select id="lab-stage" aria-label="Stage"><option value="">All stages</option></select>
+        <select id="lab-verdict" aria-label="Verdict">
+          <option value="">All verdicts</option>
+          <option value="out_of_spec">Out of spec</option>
+          <option value="warning">Warning</option>
+          <option value="in_spec">All in spec</option>
+        </select>
+        <label>From <input type="date" id="lab-from" /></label>
+        <label>To <input type="date" id="lab-to" /></label>
+        <span class="lab-spacer"></span>
+        <span class="lab-muted" id="lab-results-count"></span>
+      </div>
+      <div class="lab-legend"><span class="lab-chip in_spec">In spec</span><span class="lab-chip warning">Warning: past CL</span><span class="lab-chip out_of_spec">Out of spec: past TL</span></div>
+      <div class="lab-card"><table class="lab" id="lab-results-table"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
+      <p class="lab-muted">Each value shows target ± CL / TL. The target comes from the recipe spec, CL and TL from the spec bible. FTR = share of judged values within TL.</p>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="lab.js"></script>
+  <script src="nav.js"></script>
+  <script>
+    const page = {
+      user: null, canView: false, canEdit: false,
+      params: [], paramById: new Map(), rules: [], tanks: [],
+      samples: [], loadedFrom: null,
+      tab: 'status', group: 'anton_paar', drafts: new Map(),
+    };
+    const $ = (id) => document.getElementById(id);
+    const dayIso = (d) => d.toISOString().slice(0, 10);
+    const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return dayIso(d); };
+    const timeText = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    // Physical results columns (mockup); other physical parameters are listed per sample under "Other".
+    const RESULT_COLUMNS = ['alcohol', 'final_extract', 'original_extract', 'ph', 'turbidity_lab', 'color', 'bitterness', 'co2'];
+
+    // ---------- loading -------------------------------------------------
+    const SAMPLE_SELECT = `id, sampled_at, stage, package_type, location_note, comment, source, batch_id, tank_id, batch_hbt_id,
+      batches(batch_number, status, recipes!batches_recipe_id_fkey(name)),
+      tanks(code), batch_hbts(tanks(code)),
+      lab_results(id, parameter_id, value_number, value_bool, value_text, target, tl_low, cl_low, cl_high, tl_high, verdict, comment, measured_at)`;
+
+    async function loadReference() {
+      const [{ data: params, error: e1 }, { data: rules, error: e2 }, { data: tanks, error: e3 }] = await Promise.all([
+        supabaseClient.from('lab_parameters').select('id, code, name, unit, category, value_type, decimals, sort_order, is_active').order('sort_order'),
+        supabaseClient.from('lab_spec_rules').select('parameter_id, stage, is_active'),
+        supabaseClient.from('tanks').select('id, code, tank_type, is_active').eq('is_active', true).order('code'),
+      ]);
+      const err = e1 || e2 || e3;
+      if (err) throw err;
+      page.params = params.filter(p => p.category !== 'micro');
+      page.paramById = new Map(page.params.map(p => [p.id, p]));
+      page.rules = rules;
+      page.tanks = tanks;
+    }
+
+    // Samples from a date on (all tabs share them); reloads when an earlier date is asked for.
+    async function loadSamples(from) {
+      const { data, error } = await fetchAllRows(
+        supabaseClient.from('lab_samples').select(SAMPLE_SELECT).gte('sampled_at', from + 'T00:00:00').order('sampled_at', { ascending: false }).order('id'));
+      if (error) throw error;
+      page.samples = data.map(normalizeSample);
+      page.loadedFrom = from;
+    }
+
+    function normalizeSample(s) {
+      const tank = s.tanks?.code || s.batch_hbts?.tanks?.code || null;
+      const results = (s.lab_results || []).filter(r => page.paramById.has(r.parameter_id)).map(r => {
+        const p = page.paramById.get(r.parameter_id);
+        return { ...r, code: p.code, param: p };
+      }).sort((a, b) => a.param.sort_order - b.param.sort_order);
+      return {
+        id: s.id, sampled_at: s.sampled_at, stage: s.stage, package_type: s.package_type, comment: s.comment,
+        location: s.location_note, batch_id: s.batch_id, batch_number: s.batches?.batch_number || '',
+        batch_status: s.batches?.status || null, beer: s.batches?.recipes?.name || s.location_note || '—',
+        tank, results,
+      };
+    }
+
+    // ---------- tabs ----------------------------------------------------
+    function showTab(tab) {
+      if (tab === 'entry' && !page.canEdit) tab = 'status';
+      page.tab = tab;
+      document.querySelectorAll('#lab-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+      ['entry', 'status', 'results'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
+      if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
+      render();
+    }
+    function render() {
+      if (page.canEdit) $('lab-count-entry').textContent = `(${pendingSamples().length})`;
+      if (page.tab === 'entry') renderEntry();
+      if (page.tab === 'status') renderStatus();
+      if (page.tab === 'results') renderResults();
+    }
+
+    const chip = (verdict, text) => `<span class="lab-chip ${verdict}">${escapeHtml(text || LAB_VERDICTS[verdict] || '')}</span>`;
+    const sampleCell = (s) => `<div class="lab-sample"><b>${escapeHtml(s.tank || s.location || '—')} ${escapeHtml(s.batch_number)}</b>
+      <span>${escapeHtml(s.beer)}</span><span>${escapeHtml(labStageLabel(s.stage))}${s.package_type ? ' · ' + escapeHtml(s.package_type) : ''} · ${escapeHtml(timeText(s.sampled_at))}</span></div>`;
+
+    // ---------- Result entry --------------------------------------------
+    const pendingSamples = () => page.samples.filter(s => s.results.some(r => r.verdict === 'no_value'));
+
+    function renderGroupSwitch() {
+      const counts = {};
+      for (const s of pendingSamples()) {
+        const groups = new Set(s.results.filter(r => r.verdict === 'no_value').map(r => labGroupOf(r.code)));
+        groups.forEach(g => { counts[g] = (counts[g] || 0) + 1; });
+      }
+      $('lab-groups').innerHTML = LAB_GROUPS.map(g =>
+        `<button type="button" data-group="${g.key}" aria-pressed="${g.key === page.group}">${escapeHtml(g.label)}${counts[g.key] ? ` <span class="jopen-tab-count">(${counts[g.key]})</span>` : ''}</button>`).join('');
+      $('lab-groups').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { page.group = b.dataset.group; renderEntry(); }));
+    }
+
+    function entryRows() {
+      return pendingSamples()
+        .map(s => ({ s, open: s.results.filter(r => r.verdict === 'no_value' && labGroupOf(r.code) === page.group) }))
+        .filter(x => x.open.length)
+        .sort((a, b) => String(a.s.sampled_at).localeCompare(String(b.s.sampled_at)));
+    }
+
+    function renderEntry() {
+      renderGroupSwitch();
+      const rows = entryRows();
+      const table = $('lab-entry-table');
+      if (!rows.length) {
+        table.innerHTML = `<tbody><tr><td class="lab-empty">No samples waiting for ${escapeHtml(LAB_GROUPS.find(g => g.key === page.group).label)}. Use "+ Add sample" to add one.</td></tr></tbody>`;
+        $('lab-save').disabled = true;
+        $('lab-save-state').textContent = '';
+        return;
+      }
+      const params = page.params.filter(p => rows.some(x => x.open.some(r => r.parameter_id === p.id)));
+      const head = `<thead><tr><th>Sample</th>${params.map(p => `<th>${escapeHtml(p.name)}<span class="lab-unit">${escapeHtml(p.unit || '')}</span></th>`).join('')}<th>Comment</th><th>Result</th></tr></thead>`;
+      const body = rows.map(({ s, open }) => {
+        const cells = params.map(p => {
+          const r = open.find(x => x.parameter_id === p.id);
+          if (!r) return '<td class="lab-muted">–</td>';
+          const draft = page.drafts.get(r.id) ?? '';
+          const lim = formatLimits(r, p.decimals);
+          const input = p.value_type === 'number'
+            ? `<input type="text" inputmode="decimal" class="lab-input" data-result="${r.id}" data-col="${p.id}" value="${escapeHtml(draft)}" aria-label="${escapeHtml(p.name)} ${escapeHtml(s.batch_number)}" />`
+            : `<select class="lab-input" data-result="${r.id}" data-col="${p.id}" aria-label="${escapeHtml(p.name)} ${escapeHtml(s.batch_number)}">
+                 <option value=""></option>
+                 ${p.value_type === 'pass_fail'
+                   ? `<option value="true"${draft === 'true' ? ' selected' : ''}>Go</option><option value="false"${draft === 'false' ? ' selected' : ''}>No go</option>`
+                   : `<option value="false"${draft === 'false' ? ' selected' : ''}>Not detected</option><option value="true"${draft === 'true' ? ' selected' : ''}>Detected</option>`}
+               </select>`;
+          return `<td>${input}<span class="lab-lim">${escapeHtml(lim || 'no spec')}</span></td>`;
+        }).join('');
+        return `<tr data-sample="${s.id}"><td>${sampleCell(s)}</td>${cells}
+          <td><input type="text" class="lab-comment" data-comment="${s.id}" value="${escapeHtml(page.drafts.get('c' + s.id) ?? '')}" placeholder="Comment" aria-label="Comment ${escapeHtml(s.batch_number)}" /></td>
+          <td class="lab-row-state" data-state="${s.id}"></td></tr>`;
+      }).join('');
+      table.innerHTML = head + `<tbody>${body}</tbody>`;
+      table.querySelectorAll('[data-result]').forEach(el => {
+        el.addEventListener('input', () => { page.drafts.set(Number(el.dataset.result), el.value); updateRowStates(); });
+        el.addEventListener('change', () => { page.drafts.set(Number(el.dataset.result), el.value); updateRowStates(); });
+        el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); moveDown(el); } });
+      });
+      table.querySelectorAll('[data-comment]').forEach(el => el.addEventListener('input', () => { page.drafts.set('c' + el.dataset.comment, el.value); updateRowStates(); }));
+      updateRowStates();
+    }
+
+    function moveDown(el) {
+      const inputs = [...document.querySelectorAll(`#lab-entry-table [data-col="${el.dataset.col}"]`)];
+      const next = inputs[inputs.indexOf(el) + 1];
+      if (next) next.focus(); else el.blur();
+    }
+
+    // The typed value of a result as the database will store it.
+    function draftValue(r) {
+      const raw = page.drafts.get(r.id);
+      if (raw === undefined || String(raw).trim() === '') return null;
+      if (r.param.value_type === 'number') return { value_number: labParseNumber(raw) };
+      return { value_bool: raw === 'true' };
+    }
+    function draftVerdict(r) {
+      const v = draftValue(r);
+      if (!v) return 'no_value';
+      if (Number.isNaN(v.value_number)) return 'invalid';
+      return judge(r.param.value_type, v.value_number ?? null, v.value_bool ?? null, r);
+    }
+
+    function updateRowStates() {
+      let ready = 0, blocked = 0;
+      for (const { s, open } of entryRows()) {
+        const verdicts = open.map(r => {
+          const v = draftVerdict(r);
+          const el = document.querySelector(`#lab-entry-table [data-result="${r.id}"]`);
+          if (el) el.className = 'lab-input ' + (['in_spec', 'warning', 'out_of_spec'].includes(v) ? v : '');
+          return v;
+        });
+        const typed = verdicts.filter(v => v !== 'no_value');
+        const out = verdicts.filter(v => v === 'out_of_spec').length;
+        const invalid = verdicts.includes('invalid');
+        const comment = (page.drafts.get('c' + s.id) ?? '').trim();
+        const commentEl = document.querySelector(`#lab-entry-table [data-comment="${s.id}"]`);
+        if (commentEl) commentEl.classList.toggle('required', out > 0 && !comment);
+        const state = document.querySelector(`#lab-entry-table [data-state="${s.id}"]`);
+        let text = '', bad = false;
+        if (invalid) { text = 'Not a number'; bad = true; }
+        else if (!typed.length) text = '';
+        else if (out && !comment) { text = `${out} out of spec · comment required`; bad = true; }
+        else if (out) text = `${out} out of spec`;
+        else text = `${typed.filter(v => v === 'in_spec' || v === 'no_spec').length} of ${typed.length} in spec`;
+        if (typed.length && typed.length < open.length && !bad) text += ` · ${open.length - typed.length} to do`;
+        if (state) { state.textContent = text; state.classList.toggle('bad', bad); }
+        if (typed.length) { if (bad) blocked++; else ready++; }
+      }
+      $('lab-save').disabled = !ready;
+      $('lab-save').textContent = ready ? `Save results (${ready} sample${ready === 1 ? '' : 's'})` : 'Save results';
+      $('lab-save-state').textContent = blocked ? `${blocked} sample${blocked === 1 ? '' : 's'} not saved yet: see the red text.` : '';
+    }
+
+    async function saveResults() {
+      const msg = $('lab-entry-message');
+      const updates = [];
+      const comments = [];
+      const far = [];
+      for (const { s, open } of entryRows()) {
+        const typed = open.filter(r => draftVerdict(r) !== 'no_value');
+        if (!typed.length) continue;
+        if (typed.some(r => draftVerdict(r) === 'invalid')) continue;
+        const comment = (page.drafts.get('c' + s.id) ?? '').trim();
+        if (typed.some(r => draftVerdict(r) === 'out_of_spec') && !comment) continue;
+        for (const r of typed) {
+          const v = draftValue(r);
+          if (v.value_number != null && isFarOutside(v.value_number, r)) far.push(`${s.batch_number} ${r.param.name}: ${v.value_number} (${formatLimits(r, r.param.decimals)})`);
+          updates.push({ id: r.id, ...v });
+        }
+        if (comment) comments.push({ id: s.id, comment: s.comment ? `${s.comment}\n${comment}` : comment });
+      }
+      if (!updates.length) return;
+      if (far.length && !confirm(`These values are far outside the limits. Typing error?\n\n${far.join('\n')}\n\nSave them anyway?`)) return;
+      $('lab-save').disabled = true;
+      msg.textContent = 'Saving…'; msg.className = 'jopen-form-melding';
+      const now = new Date().toISOString();
+      for (const u of updates) {
+        const { id, ...values } = u;
+        const { error } = await supabaseClient.from('lab_results').update({ ...values, measured_at: now, measured_by: page.user.id }).eq('id', id);
+        if (error) { msg.textContent = 'Save failed: ' + error.message; msg.className = 'jopen-form-melding fout'; return reloadAll(); }
+        page.drafts.delete(id);
+      }
+      for (const c of comments) {
+        const { error } = await supabaseClient.from('lab_samples').update({ comment: c.comment }).eq('id', c.id);
+        if (error) { msg.textContent = 'Results saved, the comment failed: ' + error.message; msg.className = 'jopen-form-melding fout'; return reloadAll(); }
+        page.drafts.delete('c' + c.id);
+      }
+      msg.textContent = `Saved ${updates.length} value${updates.length === 1 ? '' : 's'}.`; msg.className = 'jopen-form-melding ok';
+      reloadAll();
+    }
+
+    // ---------- Add sample ----------------------------------------------
+    // Default stage from the batch status.
+    const STAGE_BY_STATUS = { brewing: 'fermentation', fermenting: 'fermentation', processing: 'hbt', filling: 'end_product' };
+
+    async function openAddSample() {
+      const { data: batches, error } = await supabaseClient.from('batches')
+        .select('id, batch_number, status, glt_tank_id, lt_tank_id, recipes!batches_recipe_id_fkey(name)')
+        .in('status', ['brewing', 'fermenting', 'processing', 'filling']).order('batch_number', { ascending: false });
+      if (error) { alert('Could not load the batches: ' + error.message); return; }
+      const overlay = document.createElement('div');
+      overlay.className = 'lab-overlay';
+      const nowLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      overlay.innerHTML = `<div class="lab-dialog" role="dialog" aria-modal="true" aria-labelledby="lab-add-title">
+        <h2 id="lab-add-title">Add sample</h2>
+        <div class="lab-form-grid">
+          <label>Batch
+            <input type="text" id="add-batch" list="add-batch-list" placeholder="Batch number or beer…" autocomplete="off" />
+            <datalist id="add-batch-list">${batches.map(b => `<option value="${escapeHtml(b.batch_number)} · ${escapeHtml(b.recipes?.name || '')}"></option>`).join('')}</datalist>
+          </label>
+          <label>Stage <select id="add-stage">${LAB_STAGES.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select></label>
+          <label>Tank <select id="add-tank"><option value="">—</option>${page.tanks.map(t => `<option value="${t.id}">${escapeHtml(t.code)}</option>`).join('')}</select></label>
+          <label id="add-hbt-wrap" hidden>HBT <select id="add-hbt"></select></label>
+          <label id="add-package-wrap" hidden>Package <select id="add-package"><option value="">—</option>${LAB_PACKAGES.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('')}</select></label>
+          <label>Sampled at <input type="datetime-local" id="add-at" value="${nowLocal}" /></label>
+        </div>
+        <label class="lab-wide"><span><input type="checkbox" id="add-no-batch" /> No batch: a place or other sample</span></label>
+        <label class="lab-wide">Where / note <input type="text" id="add-note" placeholder="e.g. Can 33 cl, start of filling" /></label>
+        <h3>Analyses</h3>
+        <p class="lab-muted" style="margin:0 0 6px;">Ticked: the analyses with a spec rule at this stage. Micro samples follow in the micro rounds.</p>
+        <div class="lab-params" id="add-params"></div>
+        <p class="lab-msg" id="add-msg"></p>
+        <div class="lab-actions">
+          <button type="button" class="lab-btn lab-btn-primary" id="add-save">Add sample</button>
+          <button type="button" class="lab-btn" id="add-cancel">Cancel</button>
+        </div>
+      </div>`;
+      document.body.appendChild(overlay);
+      const close = () => overlay.remove();
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+      overlay.querySelector('#add-cancel').addEventListener('click', close);
+      document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc); } });
+
+      let batch = null, hbts = [];
+      const q = (id) => overlay.querySelector('#' + id);
+      const renderParams = () => {
+        const ticked = new Set(defaultParameterIds(page.rules, q('add-stage').value));
+        q('add-params').innerHTML = LAB_GROUPS.map(g => {
+          const ps = page.params.filter(p => p.is_active && labGroupOf(p.code) === g.key);
+          if (!ps.length) return '';
+          return `<div class="lab-params-group">${escapeHtml(g.label)}</div>` + ps.map(p =>
+            `<label><input type="checkbox" value="${p.id}"${ticked.has(p.id) ? ' checked' : ''} /> ${escapeHtml(p.name)}</label>`).join('');
+        }).join('');
+      };
+      const stageChanged = () => {
+        const st = q('add-stage').value;
+        const packaged = ['processing', 'hbt', 'end_product'].includes(st);
+        q('add-hbt-wrap').hidden = !(packaged && hbts.length);
+        q('add-package-wrap').hidden = !packaged;
+        if (batch) {
+          const tankId = st === 'fermentation' ? batch.glt_tank_id : st === 'lagering' ? (batch.lt_tank_id || batch.glt_tank_id) : null;
+          if (tankId) q('add-tank').value = String(tankId);
+          if (packaged && hbts.length) { q('add-tank').value = ''; hbtChanged(); }
+        }
+        renderParams();
+      };
+      const hbtChanged = () => {
+        const h = hbts.find(x => String(x.id) === q('add-hbt').value);
+        const formats = (h?.intended_formats || []).filter(f => f !== 'tank');
+        if (formats.length === 1 && !q('add-package').value) q('add-package').value = formats[0];
+      };
+      q('add-batch').addEventListener('change', async () => {
+        const number = q('add-batch').value.split('·')[0].trim();
+        batch = batches.find(b => b.batch_number === number) || null;
+        hbts = [];
+        if (batch) {
+          const { data } = await supabaseClient.from('batch_hbts').select('id, intended_formats, tanks(code)').eq('batch_id', batch.id).order('sort_order');
+          hbts = data || [];
+          q('add-hbt').innerHTML = hbts.map(h => `<option value="${h.id}">${escapeHtml(h.tanks?.code || 'HBT')}</option>`).join('');
+          if (STAGE_BY_STATUS[batch.status]) q('add-stage').value = STAGE_BY_STATUS[batch.status];
+        }
+        stageChanged();
+      });
+      q('add-stage').addEventListener('change', stageChanged);
+      q('add-hbt').addEventListener('change', hbtChanged);
+      renderParams();
+
+      q('add-save').addEventListener('click', async () => {
+        const msg = q('add-msg');
+        const noBatch = q('add-no-batch').checked;
+        const note = q('add-note').value.trim();
+        if (!noBatch && !batch) { msg.textContent = 'Choose a batch from the list, or tick "No batch".'; return; }
+        if (noBatch && !note) { msg.textContent = 'Say where the sample comes from.'; return; }
+        const paramIds = [...q('add-params').querySelectorAll('input:checked')].map(i => Number(i.value));
+        if (!paramIds.length) { msg.textContent = 'Tick at least one analysis.'; return; }
+        const st = q('add-stage').value;
+        const usesHbt = !q('add-hbt-wrap').hidden && q('add-hbt').value;
+        const row = {
+          batch_id: noBatch ? null : batch.id,
+          stage: st,
+          tank_id: usesHbt ? null : (q('add-tank').value ? Number(q('add-tank').value) : null),
+          batch_hbt_id: usesHbt ? Number(q('add-hbt').value) : null,
+          package_type: q('add-package-wrap').hidden ? null : (q('add-package').value || null),
+          location_note: note || null,
+          sampled_at: new Date(q('add-at').value).toISOString(),
+          source: 'manual',
+        };
+        q('add-save').disabled = true;
+        const { data: sample, error } = await supabaseClient.from('lab_samples').insert(row).select('id').single();
+        if (error) { msg.textContent = 'Could not add the sample: ' + error.message; q('add-save').disabled = false; return; }
+        const { error: e2 } = await supabaseClient.from('lab_results').insert(paramIds.map(id => ({ sample_id: sample.id, parameter_id: id })));
+        if (e2) { msg.textContent = 'The sample was added, its analyses failed: ' + e2.message; q('add-save').disabled = false; return; }
+        close();
+        await reloadAll();
+        const first = page.paramById.get(paramIds[0]);
+        if (first) { page.group = labGroupOf(first.code); }
+        showTab('entry');
+      });
+      q('add-batch').focus();
+    }
+
+    // ---------- Status by tank ------------------------------------------
+    const STATUS_TEXT = { in_spec: 'In spec', warning: 'Warning', out_of_spec: 'Out of spec', no_value: 'Waiting', no_spec: 'No spec' };
+
+    function renderStatus() {
+      const since = daysAgo(60);
+      const finished = $('lab-status-finished').checked;
+      const samples = page.samples.filter(s => s.sampled_at.slice(0, 10) >= since && (finished || s.batch_status !== 'completed'));
+      const rows = statusByTank(samples);
+      const table = $('lab-status-table');
+      if (!rows.length) { table.innerHTML = '<tbody><tr><td class="lab-empty">No samples in the last 60 days.</td></tr></tbody>'; return; }
+      const groups = LAB_GROUPS.filter(g => rows.some(r => r.groups[g.key]));
+      table.innerHTML = `<thead><tr><th>Tank · batch</th><th>Beer</th><th>Stage</th>${groups.map(g => `<th>${escapeHtml(g.label)}</th>`).join('')}<th>Last sample</th></tr></thead><tbody>` +
+        rows.map(r => `<tr class="lab-click" data-batch="${escapeHtml(r.batch_number || r.tank)}">
+          <td><b>${escapeHtml(r.tank)}</b> ${escapeHtml(r.batch_number || '')}</td><td>${escapeHtml(r.beer)}</td><td>${escapeHtml(labStageLabel(r.stage))}</td>
+          ${groups.map(g => `<td>${r.groups[g.key] ? chip(r.groups[g.key].verdict, STATUS_TEXT[r.groups[g.key].verdict]) : '<span class="lab-muted">–</span>'}</td>`).join('')}
+          <td class="lab-muted">${escapeHtml(timeText(r.last_sampled_at))}</td></tr>`).join('') + '</tbody>';
+      table.querySelectorAll('tr[data-batch]').forEach(tr => tr.addEventListener('click', () => {
+        $('lab-q').value = tr.dataset.batch; showTab('results');
+      }));
+    }
+
+    // ---------- Physical results ----------------------------------------
+    function filteredSamples() {
+      const q = $('lab-q').value.trim().toLowerCase();
+      const stage = $('lab-stage').value, verdict = $('lab-verdict').value;
+      const from = $('lab-from').value, to = $('lab-to').value;
+      return page.samples.filter(s => {
+        const day = s.sampled_at.slice(0, 10);
+        if (from && day < from) return false;
+        if (to && day > to) return false;
+        if (stage && s.stage !== stage) return false;
+        if (q && !`${s.beer} ${s.batch_number} ${s.tank || ''} ${s.location || ''}`.toLowerCase().includes(q)) return false;
+        const judged = s.results.filter(r => r.verdict !== 'no_value');
+        if (!judged.length) return false;
+        if (verdict === 'in_spec') return judged.every(r => r.verdict === 'in_spec' || r.verdict === 'no_spec');
+        if (verdict) return judged.some(r => r.verdict === verdict);
+        return true;
+      });
+    }
+
+    function valueCell(r) {
+      if (!r) return '<td class="lab-muted">–</td>';
+      if (r.verdict === 'no_value') return `<td>${chip('no_value')}</td>`;
+      const p = r.param;
+      const text = p.value_type === 'number' ? formatValue(r.value_number, p.decimals)
+        : p.value_type === 'pass_fail' ? (r.value_bool ? 'Go' : 'No go') : (r.value_bool ? 'Detected' : 'Not detected');
+      return `<td><span class="lab-val ${r.verdict}">${escapeHtml(text)}</span><span class="lab-lim">${escapeHtml(formatLimits(r, p.decimals))}</span></td>`;
+    }
+
+    function renderResults() {
+      const list = filteredSamples();
+      $('lab-results-count').textContent = `${list.length} sample${list.length === 1 ? '' : 's'}`;
+      const table = $('lab-results-table');
+      if (!list.length) { table.innerHTML = '<tbody><tr><td class="lab-empty">No results for these filters.</td></tr></tbody>'; return; }
+      const cols = RESULT_COLUMNS.map(c => page.params.find(p => p.code === c)).filter(Boolean);
+      table.innerHTML = `<thead><tr><th>Sampled</th><th>Location · batch</th><th>Beer</th><th>Stage</th>
+        ${cols.map(p => `<th>${escapeHtml(p.name)}<span class="lab-unit">${escapeHtml(p.unit || '')}</span></th>`).join('')}<th>Other</th><th class="n">FTR</th></tr></thead><tbody>` +
+        list.map(s => {
+          const by = new Map(s.results.map(r => [r.code, r]));
+          const other = s.results.filter(r => !RESULT_COLUMNS.includes(r.code) && r.verdict !== 'no_value');
+          const ftr = ftrPercent(s.results);
+          return `<tr title="${escapeHtml(s.comment || '')}">
+            <td class="lab-muted">${escapeHtml(timeText(s.sampled_at))}</td>
+            <td><b>${escapeHtml(s.tank || s.location || '—')}</b> ${escapeHtml(s.batch_number)}</td>
+            <td>${escapeHtml(s.beer)}${s.comment ? `<span class="lab-lim">${escapeHtml(s.comment)}</span>` : ''}</td>
+            <td>${escapeHtml(labStageLabel(s.stage))}${s.package_type ? `<span class="lab-lim">${escapeHtml(s.package_type)}</span>` : ''}</td>
+            ${cols.map(p => valueCell(by.get(p.code))).join('')}
+            <td>${other.map(r => `<span class="lab-val ${r.verdict}">${escapeHtml(r.param.name)} ${escapeHtml(r.param.value_type === 'number' ? formatValue(r.value_number, r.param.decimals) : (r.value_bool ? (r.param.value_type === 'pass_fail' ? 'Go' : 'Detected') : (r.param.value_type === 'pass_fail' ? 'No go' : 'Not detected')))}</span>`).join('<br>') || '<span class="lab-muted">–</span>'}</td>
+            <td class="n">${ftr === null ? '–' : ftr + ' %'}</td></tr>`;
+        }).join('') + '</tbody>';
+    }
+
+    async function resultsDateChanged() {
+      const from = $('lab-from').value || daysAgo(365);
+      if (!page.loadedFrom || from < page.loadedFrom) {
+        try { await loadSamples(from); } catch (e) { $('lab-results-table').innerHTML = `<tbody><tr><td class="lab-empty">Could not load: ${escapeHtml(e.message)}</td></tr></tbody>`; return; }
+      }
+      render();
+    }
+
+    async function reloadAll() {
+      try { await loadSamples(page.loadedFrom || daysAgo(60)); } catch (e) { $('lab-entry-message').textContent = 'Could not reload: ' + e.message; }
+      render();
+    }
+
+    // ---------- start ----------------------------------------------------
+    async function initLabPage() {
+      page.user = await getCurrentUser();
+      if (!page.user) return;
+      page.canEdit = await magBewerkenModule('lab');
+      page.canView = page.canEdit || await magBekijkenModule('lab') || await magBekijkenModule('batches');
+      if (!page.canView) { $('lab-no-access').style.display = 'block'; $('lab-tabs').hidden = true; return; }
+      document.querySelector('#lab-tabs [data-tab="entry"]').hidden = !page.canEdit;
+      $('lab-stage').innerHTML += LAB_STAGES.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('');
+      $('lab-from').value = daysAgo(30);
+      try {
+        await loadReference();
+        await loadSamples(daysAgo(60));
+      } catch (e) {
+        $('lab-no-access').textContent = 'Could not load the lab data: ' + e.message;
+        $('lab-no-access').style.display = 'block';
+        return;
+      }
+      document.querySelectorAll('#lab-tabs [role=tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+      $('lab-add-sample').addEventListener('click', openAddSample);
+      $('lab-save').addEventListener('click', saveResults);
+      $('lab-status-finished').addEventListener('change', renderStatus);
+      ['lab-q', 'lab-stage', 'lab-verdict', 'lab-to'].forEach(id => $(id).addEventListener('input', renderResults));
+      $('lab-from').addEventListener('change', resultsDateChanged);
+      const hash = location.hash.slice(1);
+      showTab(['entry', 'status', 'results'].includes(hash) ? hash : (page.canEdit ? 'entry' : 'status'));
+    }
+    document.addEventListener('DOMContentLoaded', initLabPage);
+  </script>
+</body>
+</html>
