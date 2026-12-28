@@ -22,7 +22,7 @@ assert.strictEqual(t.sampleLine(can), 'Batch 26394/16 · Can · filled 22 Dec');
 assert.strictEqual(t.sampleLine({ ...can, tank_code: null, filled_on: null }), 'Batch 26394 · Can');
 assert.strictEqual(t.sampleTitle({ number: 2, sample_code: '5' }), 'Sample 5');
 assert.strictEqual(t.sampleLine({ number: 2 }), 'Blind sample');
-assert.deepStrictEqual(['Triple To The Tropics', 'Playground', '', '// Één Twee'].map(t.beerInitials), ['TT', 'PL', '?', 'ÉT']);
+assert.deepStrictEqual(['Triple To The Tropics', 'Playground', '', '// Één Twee', 'Jopen // Mooie Nel'].map(t.beerInitials), ['TT', 'PL', '?', 'ÉT', 'MN']);
 
 // Proposal: beers with a complete taste description, one HBT per batch and package
 const row = (batch_id, tank_id, package_format, has_target = true) => ({ batch_id, tank_id, package_format, has_target });
