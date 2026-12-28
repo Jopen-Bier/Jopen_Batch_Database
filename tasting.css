@@ -163,3 +163,33 @@ textarea.ta-input { min-height: 92px; resize: vertical; }
 .ta-list button:hover { background: var(--br-paper); }
 .ta-list .off { opacity: .55; }
 .ta-toast { position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%); background: var(--br-ink); color: #fff; padding: 12px 18px; border-radius: 24px; z-index: 80; font-size: 15px; width: max-content; max-width: 90vw; }
+
+/* Reports */
+.ta-result { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.ta-main .ta-batch { display: flex; padding: 0; list-style: none; font-weight: 400; }
+.ta-batch::-webkit-details-marker { display: none; }
+.ta-batch::after { content: '›'; font-size: 24px; color: var(--br-muted); padding: 0 4px; }
+details[open] > .ta-batch::after { transform: rotate(90deg); }
+.ta-pills { gap: 6px; margin-top: 6px; }
+.ta-bad { color: var(--br-alert-text); }
+.ta-scroll { overflow-x: auto; }
+.ta-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.ta-table th { text-align: left; color: var(--br-muted); font-size: 13px; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--br-line); white-space: nowrap; }
+.ta-table td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--br-line-soft); vertical-align: top; }
+.ta-table tr:last-child td { border-bottom: 0; }
+.ta-table .wide { min-width: 140px; }
+.ta-table a { color: var(--br-hop-dark); }
+.ta-table .nowrap { white-space: nowrap; }
+.ta-table .ta-link { min-height: 32px; font-size: 14px; }
+.ta-chart { position: relative; }
+.ta-svg { display: block; max-width: 100%; }
+.ta-svg text { font-size: 12px; fill: var(--br-muted); }
+.ta-svg .value { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; font-size: 13px; font-weight: 700; fill: var(--br-ink); }
+.ta-svg .grid { stroke: var(--br-line-soft); }
+.ta-svg [data-point] { cursor: pointer; }
+.ta-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; }
+.ta-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.ta-tip { position: absolute; z-index: 5; pointer-events: none; background: var(--br-ink); color: #fff; border-radius: 8px; padding: 8px 10px; font-size: 13px; width: max-content; max-width: min(320px, calc(100% - 16px)); }
+.ta-people { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr) auto; gap: 10px 12px; align-items: center; font-size: 15px; }
+.ta-people .ta-bar { height: 14px; }
+.ta-people small { font-weight: 400; color: var(--br-muted); }

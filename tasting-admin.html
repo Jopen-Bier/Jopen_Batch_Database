@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228f" />
-  <link rel="stylesheet" href="tasting.css?v=20261228f" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228g" />
+  <link rel="stylesheet" href="tasting.css?v=20261228g" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -37,7 +37,8 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="beer-color.js"></script>
-  <script src="tasting.js?v=20261228f"></script>
+  <script src="tasting.js?v=20261228g"></script>
+  <script src="tasting-reports.js?v=20261228g"></script>
   <script>
     // Test managers: tests (new, results), taste profiles, aroma list, programs.
     // Views are in the hash: #tests, #new, #edit-3, #test-3, #profiles,
@@ -100,24 +101,48 @@
     const loadTests = () => fetchAllRows(db.from('tests')
       .select('id, program_id, name, opens_on, closes_on, closed_at, is_blind, programs(name), samples(id, test_type)').order('id'));
 
+    let testList = [];           // newest first, with .beers: [{ name, code }]
+    let testProgram = '';        // '' = all
+    let testSearch = '';
+    let shownTests = 20;         // closed tests
     async function renderTests(no) {
-      const { data, error } = await loadTests();
+      const [{ data, error }, beers] = await Promise.all([loadTests(),
+        fetchAllRows(db.from('sample_results').select('id, test_id, beer_name, batch_number, tank_code').order('id'))]);
       if (no !== renderNo) return;
-      if (error) { draw(errorHtml(error)); return; }
-      data.reverse();   // newest first
+      if (error || beers.error) { draw(errorHtml(error || beers.error)); return; }
+      const byTest = new Map();
+      beers.data.forEach((b) => byTest.set(b.test_id, [...(byTest.get(b.test_id) || []), { name: b.beer_name, code: tastingBatchCode(b) }]));
+      testList = data.reverse().map((t) => ({ ...t, beers: byTest.get(t.id) || [] }));
+      draw(`<div class="ta-row between"><div class="grow"><h1>Tests</h1><p class="ta-sub">Everyone can fill in an open test.</p></div><a class="ta-btn" href="#new">New test</a></div>
+        <div class="ta-two"><label class="ta-field">Program<select class="ta-input" id="ta-test-program"><option value="">All programs</option>${programs.map((p) => `<option value="${p.id}"${String(p.id) === testProgram ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+        <label class="ta-field">Search<input class="ta-input" type="search" id="ta-test-search" placeholder="Beer, batch or test name" value="${esc(testSearch)}"></label></div><div class="ta-result" id="ta-tests"></div>`);
+      drawTests();
+    }
+    function drawTests() {
+      const isFiltered = !!(testProgram || testSearch.trim());
+      const beersLine = (t) => {
+        const names = [...new Set(t.beers.map((b) => b.name))];
+        // what was searched for comes first
+        const found = testSearch.trim() ? [...new Set(t.beers.filter((b) => matchesSearch(testSearch, [b.name, b.code])).map((b) => b.name))] : [];
+        const list = [...found.map((n) => `<b>${esc(n)}</b>`), ...names.filter((n) => !found.includes(n)).map(esc)];
+        return `${list.slice(0, 5).join(', ')}${list.length > 5 ? ` and ${list.length - 5} more` : ''}`;
+      };
       const card = (t) => {
         const state = tastingTestState(t, today);
         const types = [...new Set(t.samples.map((s) => TASTING_TYPES[s.test_type]))].join(' + ');
         return `<div class="ta-card"><div class="ta-row between"><h3 class="grow">${esc(t.name)}</h3><span class="ta-pill${state === 'open' ? ' ok' : ''}">${{ open: 'Open', planned: 'Planned', closed: 'Closed' }[state]}</span></div>
-          <p class="ta-small">${esc(t.programs.name)} · ${esc(types)} · ${t.samples.length} ${t.samples.length === 1 ? 'sample' : 'samples'} · ${tastingDay(t.opens_on)} to ${tastingDay(t.closes_on)}${t.is_blind ? ' · blind' : ''}</p>
+          <p class="ta-small">${esc(t.programs.name)} · ${esc(types)} · ${t.samples.length} ${t.samples.length === 1 ? 'sample' : 'samples'} · ${tastingDay(t.opens_on)} to ${tastingDay(t.closes_on)} ${t.closes_on.slice(0, 4)}${t.is_blind ? ' · blind' : ''}</p>
+          <p class="ta-small">${beersLine(t)}</p>
           <div class="ta-row wrap"><a class="ta-btn small" href="#test-${t.id}">Results</a><a class="ta-btn alt small" href="#edit-${t.id}">Edit</a>
           ${state === 'closed' && t.closes_on < today ? '' : `<button type="button" class="ta-btn alt small" data-act="toggle-test" data-id="${t.id}" data-close-it="${state === 'closed' ? '' : 1}">${state === 'closed' ? 'Reopen' : 'Close test'}</button>`}</div></div>`;
       };
-      const current = data.filter((t) => tastingTestState(t, today) !== 'closed');
-      const closed = data.filter((t) => tastingTestState(t, today) === 'closed');
-      draw(`<div class="ta-row between"><div class="grow"><h1>Tests</h1><p class="ta-sub">Everyone can fill in an open test.</p></div><a class="ta-btn" href="#new">New test</a></div>
-        ${current.map(card).join('') || '<div class="ta-card"><p>No open or planned tests.</p></div>'}
-        ${closed.length ? `<h2>Closed</h2>${closed.map(card).join('')}` : ''}`);
+      const rows = testList.filter((t) => (!testProgram || String(t.program_id) === testProgram) && matchesSearch(testSearch, [t.name, ...t.beers.flatMap((b) => [b.name, b.code])]));
+      const current = rows.filter((t) => tastingTestState(t, today) !== 'closed');
+      const closed = rows.filter((t) => tastingTestState(t, today) === 'closed');
+      const empty = isFiltered ? (closed.length ? '' : '<div class="ta-card"><p>No test found.</p></div>') : '<div class="ta-card"><p>No open or planned tests.</p></div>';
+      document.getElementById('ta-tests').innerHTML = `${current.map(card).join('') || empty}
+        ${closed.length ? `<h2>Closed (${closed.length})</h2>${closed.slice(0, shownTests).map(card).join('')}` : ''}
+        ${closed.length > shownTests ? `<button type="button" class="ta-btn alt" data-act="more-tests">Show more (${closed.length - shownTests})</button>` : ''}`;
     }
 
     // --------------------------------------------------------- new / edit test
@@ -330,6 +355,7 @@
     // --------------------------------------------------------- taste profiles
     let profileSearch = '';
     let profileBrewery = '';     // '' = all
+    let profileTexts = '';       // '' = all, 'missing' or 'complete'
     const PROFILE_FIELDS = TASTING_ASPECTS.slice(0, 4);
     const targetCount = (r) => PROFILE_FIELDS.filter((f) => (r[f.code] || '').trim()).length;
     async function renderProfiles(no) {
@@ -345,13 +371,13 @@
       if (!counts.has(profileBrewery)) profileBrewery = '';
       draw(`<div><h1>Taste profiles</h1><p class="ta-sub">All active recipes. The texts are what tasters compare the beer with in a True to Brand test. A beer without all four texts is flagged when you make a test.</p></div>
         <div class="ta-two"><label class="ta-field">Brewery<select class="ta-input" id="ta-profile-brewery"><option value="">All breweries (${recipeList.length})</option>${breweries.map(([name, n]) => `<option value="${esc(name)}"${name === profileBrewery ? ' selected' : ''}>${esc(name)} (${n})</option>`).join('')}</select></label>
-        <label class="ta-field">Search<input class="ta-input" type="search" id="ta-profile-search" placeholder="Recipe or style" value="${esc(profileSearch)}"></label></div><div class="ta-row wrap"><button type="button" class="ta-btn alt small" data-act="choose-pictures">Add pictures</button><span class="ta-small ta-grow">Choose many at once. A file named after the beer finds its own recipe.</span><input type="file" id="ta-pictures" accept="image/*" multiple hidden></div>
-        <div class="ta-list" id="ta-profiles"></div>`);
+        <label class="ta-field">Description<select class="ta-input" id="ta-profile-texts">${Object.entries({ '': 'All', missing: `Missing (${recipeList.filter((r) => targetCount(r) < 4).length})`, complete: `Complete (${recipeList.filter((r) => targetCount(r) === 4).length})` }).map(([k, l]) => `<option value="${k}"${k === profileTexts ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="ta-field">Search<input class="ta-input" type="search" id="ta-profile-search" placeholder="Recipe or style" value="${esc(profileSearch)}"></label></div><div class="ta-list" id="ta-profiles"></div>`);
       drawProfiles();
     }
     function drawProfiles() {
       const q = profileSearch.trim().toLowerCase();
-      const rows = recipeList.filter((r) => (!profileBrewery || r.brewery === profileBrewery) && (!q || `${r.beer_name} ${r.recipe_name} ${r.beer_style || ''}`.toLowerCase().includes(q)))
+      const rows = recipeList.filter((r) => (!profileBrewery || r.brewery === profileBrewery) && (!profileTexts || (targetCount(r) === 4) === (profileTexts === 'complete')) && (!q || `${r.beer_name} ${r.recipe_name} ${r.beer_style || ''}`.toLowerCase().includes(q)))
         .sort((a, b) => a.beer_name.localeCompare(b.beer_name));
       document.getElementById('ta-profiles').innerHTML = rows.map((r) => {
         const n = targetCount(r);
@@ -423,87 +449,6 @@
       if (old && old !== path) await storage.remove([old]);   // a failure only leaves an unused file
       toast('Taste profile saved');
       location.hash = '#profiles';
-    }
-
-    // Many pictures at once: one picture serves all recipes with that name for tasters.
-    let pictureRows = [];        // { file, url, name: chosen beer, isExact }
-    const beersByName = () => {
-      const beers = new Map();
-      recipeList.forEach((r) => beers.set(r.beer_name, [...(beers.get(r.beer_name) || []), r]));
-      return beers;
-    };
-    function clearPictures() { pictureRows.forEach((p) => URL.revokeObjectURL(p.url)); pictureRows = []; }
-    function startPictures(files) {
-      clearPictures();
-      const names = [...beersByName().keys()];
-      pictureRows = files.map((file) => {
-        const found = matchPicture(file.name, names);
-        return { file, url: URL.createObjectURL(file), name: found ? found.name : '', isExact: !!found && found.isExact, error: '' };
-      });
-      const rank = (p) => (!p.name ? 0 : p.isExact ? 2 : 1);
-      pictureRows.sort((a, b) => rank(a) - rank(b) || a.file.name.localeCompare(b.file.name));
-      drawPictures();
-    }
-    function drawPictures() {
-      const beers = beersByName();
-      const names = [...beers.keys()].sort((a, b) => a.localeCompare(b));
-      const note = (p) => {
-        if (p.error) return `<span class="ta-error">${esc(p.error)}</span>`;
-        if (!p.name) return 'No beer found. Choose one, or it is skipped.';
-        const recipes = beers.get(p.name);
-        return [!p.isExact && '<b>Check:</b> the names are not the same', recipes.length > 1 && `${recipes.length} recipes`, recipes.some((r) => r.image_path) && 'replaces the picture there now'].filter(Boolean).join(' · ');
-      };
-      draw(`<div><button type="button" class="ta-link" data-act="cancel-pictures">‹ Taste profiles</button><h1>Add pictures</h1><p class="ta-sub">Check the beer for each picture, then save.</p></div>
-        <div class="ta-list" id="ta-picture-rows">${pictureRows.map((p, i) => `<div class="ta-row" style="padding:10px 14px"><img class="ta-beer" src="${p.url}" alt=""><div class="ta-grow"><span class="ta-small">${esc(p.file.name)}</span>
-          <select class="ta-input" data-picture="${i}" aria-label="Beer for ${esc(p.file.name)}"><option value="">Skip this picture</option>${names.map((n) => `<option value="${esc(n)}"${n === p.name ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select><span class="ta-small">${note(p)}</span></div></div>`).join('')}</div>`,
-      { isNarrow: true, hasFoot: '<button type="button" class="ta-btn alt" data-act="cancel-pictures">Cancel</button><button type="button" class="ta-btn grow" data-act="save-pictures">Save pictures</button>' });
-      const chosen = pictureRows.filter((p) => p.name).length;
-      setState(`${chosen} of ${pictureRows.length} pictures have a beer`);
-    }
-    async function savePictures() {
-      const chosen = pictureRows.filter((p) => p.name);
-      const twice = chosen.find((p, i) => chosen.findIndex((x) => x.name === p.name) !== i);
-      if (!chosen.length) return setState('Choose a beer for at least one picture', true);
-      if (twice) return setState(`Two pictures for ${twice.name}. Skip one of them.`, true);
-      const no = renderNo;
-      const beers = beersByName();
-      const storage = supabaseClient.storage.from(TASTING_IMAGE_BUCKET);
-      document.querySelectorAll('.ta-foot button, [data-picture], [data-act="cancel-pictures"]').forEach((el) => { el.disabled = true; });
-      let done = 0;
-      const saveOne = async (p) => {
-        p.error = '';
-        let blob;
-        try { blob = await shrinkImage(p.file); } catch (err) { p.error = 'This file cannot be read as a picture. Use a JPG or PNG.'; return; }
-        // Every recipe gets its own file: replacing one later leaves the others alone.
-        for (const recipe of beers.get(p.name)) {
-          const path = `${recipe.recipe_group_id}/${Date.now()}.jpg`;
-          const up = await storage.upload(path, blob, { contentType: 'image/jpeg' });
-          if (up.error) { p.error = `Not saved: ${tastingErrorText(up.error)}`; return; }
-          const { error } = await db.from('taste_profiles').upsert({ recipe_group_id: recipe.recipe_group_id, image_path: path, updated_by: user.id }, { onConflict: 'recipe_group_id' });
-          if (error) { await storage.remove([path]); p.error = `Not saved: ${tastingErrorText(error)}`; return; }
-          const old = recipe.image_path;
-          recipe.image_path = path;
-          if (old) await storage.remove([old]);   // a failure only leaves an unused file
-        }
-      };
-      const queue = [...chosen];
-      const worker = async () => {
-        while (queue.length) {
-          await saveOne(queue.shift());
-          done += 1;
-          if (no === renderNo) setState(`Saving… ${done} of ${chosen.length}`);
-        }
-      };
-      await Promise.all([worker(), worker(), worker(), worker()]);
-      const failed = chosen.filter((p) => p.error);
-      const saved = chosen.length - failed.length;
-      toast(`${saved} ${saved === 1 ? 'picture' : 'pictures'} saved`);
-      if (no !== renderNo) return undefined;   // the user went to another tab
-      if (!failed.length) { clearPictures(); route(); return undefined; }
-      pictureRows = pictureRows.filter((p) => p.error);
-      drawPictures();
-      setState(`${failed.length} not saved. Try again.`, true);
-      return undefined;
     }
 
     // ----------------------------------------------------------------- aromas
@@ -640,6 +585,7 @@
     // ----------------------------------------------------------------- events
     const actions = {
       'save-test': (d, b) => saveTest(b),
+      'more-tests': () => { shownTests += 20; drawTests(); },
       'toggle-test': async (d) => {
         const { error } = await db.from('tests').update({ closed_at: d.closeIt ? new Date().toISOString() : null }).eq('id', Number(d.id));
         toast(error ? tastingErrorText(error) : d.closeIt ? 'Test closed' : 'Test open again');
@@ -687,9 +633,6 @@
       'choose-image': () => document.getElementById('ta-image').click(),
       'remove-image': () => { profile.newImage = null; profile.removeImage = true; document.getElementById('ta-picture').innerHTML = picture({ beer_name: profile.beer_name }); document.getElementById('ta-remove-image').hidden = true; },
       'save-profile': (d, b) => saveProfile(b),
-      'choose-pictures': () => document.getElementById('ta-pictures').click(),
-      'cancel-pictures': () => { clearPictures(); route(); },
-      'save-pictures': savePictures,
       'new-aroma': (d) => editAroma(null, Number(d.parent) || null),
       'edit-aroma': (d) => editAroma(Number(d.id)),
       'save-aroma': saveAroma,
@@ -723,12 +666,15 @@
       const el = e.target;
       if (el.id === 'ta-name') form.nameTouched = true;
       else if (el.id === 'ta-batch') { form.search = el.value.trim(); clearTimeout(batchTimer); batchTimer = setTimeout(() => loadFilled(), 300); }
+      else if (el.id === 'ta-test-search') { testSearch = el.value; shownTests = 20; drawTests(); }
       else if (el.id === 'ta-profile-search') { profileSearch = el.value; drawProfiles(); }
       else if (el.id === 'ta-aroma-find') { aromaSearch = el.value; drawAromaRows(); }
     });
     main.addEventListener('change', async (e) => {
       const el = e.target;
       if (el.id === 'ta-profile-brewery') { profileBrewery = el.value; drawProfiles(); }
+      else if (el.id === 'ta-profile-texts') { profileTexts = el.value; drawProfiles(); }
+      else if (el.id === 'ta-test-program') { testProgram = el.value; shownTests = 20; drawTests(); }
       else if (el.id === 'ta-week') { form.week = el.value; form.search = ''; document.getElementById('ta-batch').value = ''; if (!form.picked.size) { form.isFresh = !form.id; proposeName(); } loadFilled(); }
       else if (el.dataset.pick) {
         const key = el.dataset.pick;
@@ -739,11 +685,6 @@
       else if (el.id === 'ta-copy' && el.value) {
         const from = recipeList.find((r) => r.recipe_id === Number(el.value));
         PROFILE_FIELDS.forEach((f) => { document.getElementById(`ta-p-${f.code}`).value = from[f.code] || ''; });
-      } else if (el.id === 'ta-pictures' && el.files.length) startPictures([...el.files]);
-      else if (el.dataset.picture) {
-        const row = pictureRows[Number(el.dataset.picture)];
-        Object.assign(row, { name: el.value, isExact: true, error: '' });
-        const y = window.scrollY; drawPictures(); window.scrollTo(0, y);
       } else if (el.id === 'ta-image' && el.files[0]) {
         try {
           profile.newImage = await shrinkImage(el.files[0]);
