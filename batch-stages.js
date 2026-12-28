@@ -353,6 +353,7 @@ const BATCH_TABS = [
   { key: 'processing', label: 'Processing', page: 'batch-processing.html' },
   { key: 'filling', label: 'Filling', page: 'batch-filling.html' },
   { key: 'filling-report', label: 'Filling report', page: 'batch-filling-report.html' },
+  { key: 'quality', label: 'Quality', page: 'batch-quality.html' },
   { key: 'documentation', label: 'Documentation', page: 'batch-documentation.html' },
 ];
 

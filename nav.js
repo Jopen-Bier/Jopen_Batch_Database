@@ -72,6 +72,8 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Lab results', href: 'lab.html', moduleKey: 'lab' },
       // Micro: plating rounds, day sheet, plate counts and micro results (module lab)
       { naam: 'Micro', href: 'lab-micro.html', moduleKey: 'lab' },
+      // Control charts & weekly FTR report (view lab or batches)
+      { naam: 'Control charts & FTR', href: 'lab-charts.html', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
   ]},
   { naam: 'Configuration', items: [
       // Settings: each group has its own module (settings.html SETTINGS_GROUP_MODULES)

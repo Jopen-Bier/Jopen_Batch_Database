@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Quality</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228d" />
+  <link rel="stylesheet" href="lab.css" />
+  <style>
+    .qa-tile-v { font-size: 22px; font-weight: 700; }
+    .qa-tile-k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--br-muted); font-weight: 700; }
+    .qa-tile-s { font-size: 12px; color: var(--br-muted); }
+    .qa-tile.bad .qa-tile-v { color: var(--bad); }
+    table.lab a.lab-val { text-decoration: none; }
+    table.lab a.lab-val:hover { text-decoration: underline; }
+    .qa-wait { color: var(--wait); font-size: 0.86em; white-space: nowrap; }
+  </style>
+</head>
+<body class="br-page">
+
+  <div id="jopen-nav"></div>
+
+  <main class="br-main">
+    <div id="qa-header" style="display:flex; flex-direction:column; gap:14px;"></div>
+    <div class="br-message" id="qa-message">Loading batch…</div>
+    <div id="qa-content" style="display:none; flex-direction:column; gap:14px;">
+      <div class="br-tiles" id="qa-tiles"></div>
+      <div id="qa-stages" style="display:flex; flex-direction:column; gap:14px;"></div>
+      <section class="br-section" id="qa-micro"></section>
+      <section class="br-section" id="qa-requests"></section>
+      <p class="br-note">Click a value to open its control chart for this beer. Values are judged against the limits stored with the result (spec bible + recipe target at the time). Release / block of the batch follows in a later step.</p>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="nav.js"></script>
+  <script src="batch-stages.js?v=20261228d"></script>
+  <script src="batch-report-shell.js?v=20261228d"></script>
+  <script src="lab.js"></script>
+  <script src="lab-micro.js"></script>
+  <script src="lab-report.js"></script>
+  <script>
+    // Quality tab of the batch report (Lab module, step 8): every lab result
+    // of the batch, per stage, with the micro plates and the lab requests.
+    // Read only; results are entered on lab.html and lab-micro.html.
+    const page = { ctx: null, params: new Map(), samples: [], requests: [] };
+    const $ = (id) => document.getElementById(id);
+    const SAMPLE_SELECT = `id, sample_type, sampled_at, stage, package_type, location_note, comment, source,
+      tanks(code), batch_hbts(tanks(code)),
+      lab_micro_plates(position, volume_ml, lab_micro_rounds(plated_on, round_no, read_on)),
+      lab_results(id, parameter_id, value_number, value_bool, colony_count, target, tl_low, cl_low, cl_high, tl_high, verdict, comment)`;
+    const REQUEST_SELECT = `id, stage, package_type, sample_point, reason, due_at, status, taken_at, cancel_reason,
+      tanks(code), batch_hbts(tanks(code)), creator:users!lab_requests_created_by_fkey(name), lab_request_parameters(parameter_id)`;
+    const STAGE_ORDER = ['cellar', 'processing', 'hbt', 'end_product'];
+    const placeOf = (s) => [s.batch_hbts?.tanks?.code || s.tanks?.code, s.package_type ? labPackageLabel(s.package_type) : '', s.location_note].filter(Boolean).join(' · ');
+    const labPackageLabel = (code) => (LAB_PACKAGES.find(p => p[0] === code) || [code, code])[1];
+    const when = (iso) => `${formatDate(iso)} ${new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+
+    function showMessage(text, isError) {
+      const el = $('qa-message');
+      el.textContent = text;
+      el.className = 'br-message' + (isError ? ' error' : '');
+      el.style.display = text ? '' : 'none';
+    }
+
+    async function loadAll(batchId) {
+      const [ctx, params, samples, requests] = await Promise.all([
+        loadBatchContext(batchId),
+        supabaseClient.from('lab_parameters').select('id, code, name, unit, category, value_type, decimals, agar, organism, sort_order').order('sort_order'),
+        fetchAllRows(supabaseClient.from('lab_samples').select(SAMPLE_SELECT).eq('batch_id', batchId).order('id')),
+        supabaseClient.from('lab_requests').select(REQUEST_SELECT).eq('batch_id', batchId).order('id'),
+      ]);
+      for (const r of [params, samples, requests]) if (r.error) throw r.error;
+      page.ctx = ctx;
+      page.params = new Map(params.data.map(p => [p.id, p]));
+      page.samples = samples.data.map(s => ({ ...s, results: (s.lab_results || []).map(r => ({ ...r, param: page.params.get(r.parameter_id) })).filter(r => r.param) }))
+        .sort((a, b) => String(a.sampled_at).localeCompare(String(b.sampled_at)) || a.id - b.id);
+      page.requests = requests.data;
+    }
+
+    function valueCell(r, stage) {
+      const p = r.param, d = p.decimals ?? 2;
+      if (r.value_number === null && r.value_bool === null) return '<span class="qa-wait">pending</span>';
+      const text = p.value_type === 'pass_fail' ? (r.value_bool ? 'Go' : 'No Go') : formatValue(r.value_number, d);
+      const lim = formatLimits(r, d);
+      const title = `${LAB_VERDICTS[r.verdict] || r.verdict}${lim ? ' · ' + lim : ''}${r.comment ? ' · ' + r.comment : ''}`;
+      const chartable = p.value_type === 'number' && p.category === 'physical';
+      const href = `lab-charts.html?beer=${encodeURIComponent(page.ctx.recipe.name || '')}&param=${encodeURIComponent(p.code)}&stage=${stage}`;
+      const inner = `${escapeHtml(text)}${r.verdict === 'out_of_spec' ? ' ✕' : r.verdict === 'warning' ? ' !' : ''}`;
+      return (chartable ? `<a class="lab-val ${r.verdict}" href="${href}" title="${escapeHtml(title)}">${inner}</a>` : `<span class="lab-val ${r.verdict}" title="${escapeHtml(title)}">${inner}</span>`)
+        + (lim ? `<span class="lab-lim">${escapeHtml(lim)}</span>` : '');
+    }
+
+    function renderTiles() {
+      const all = page.samples.flatMap(s => s.results);
+      const c = LabReport.verdictCounts(all);
+      const openReq = page.requests.filter(r => r.status === 'open');
+      const overdue = openReq.filter(r => labRequestState(r) === 'overdue').length;
+      const physical = page.samples.map(s => ({ ...s, results: s.results.filter(r => r.param.category !== 'micro') }));
+      const ftr = LabReport.averageFtr(physical, 'all');
+      const tile = (k, v, s, bad) => `<div class="br-tile qa-tile${bad ? ' bad' : ''}"><span class="qa-tile-k">${escapeHtml(k)}</span><span class="qa-tile-v">${v}</span><span class="qa-tile-s">${escapeHtml(s)}</span></div>`;
+      $('qa-tiles').innerHTML = [
+        tile('Out of spec', c.out_of_spec, c.out_of_spec ? 'values past TL' : 'nothing past TL', c.out_of_spec > 0),
+        tile('Results', c.judged, `${c.in_spec} in spec · ${c.warning} warning · ${c.out_of_spec} out`),
+        tile('Pending', c.pending, 'analyses without a value yet'),
+        tile('FTR', ftr.ftr === null ? '–' : `${ftr.ftr.toFixed(1)} %`, ftr.n ? `average of ${ftr.n} sample${ftr.n === 1 ? '' : 's'}, physical` : 'no judged samples'),
+        tile('Lab requests', openReq.length, overdue ? `${overdue} overdue` : 'open', overdue > 0),
+      ].join('');
+    }
+
+    function renderStages() {
+      const html = STAGE_ORDER.map(stage => {
+        const samples = page.samples.filter(s => s.stage === stage && s.results.some(r => r.param.category !== 'micro'));
+        if (!samples.length) return '';
+        const params = [...new Map(samples.flatMap(s => s.results).filter(r => r.param.category !== 'micro').map(r => [r.param.id, r.param])).values()]
+          .sort((a, b) => a.sort_order - b.sort_order);
+        const out = samples.reduce((n, s) => n + s.results.filter(r => r.verdict === 'out_of_spec').length, 0);
+        const rows = samples.map(s => {
+          const byParam = new Map(s.results.map(r => [r.parameter_id, r]));
+          return `<tr><td class="lab-sample"><b>${escapeHtml(when(s.sampled_at))}</b><span>${escapeHtml(placeOf(s) || '—')}${s.source === 'import' ? ' · import' : ''}</span>${s.comment ? `<span>${escapeHtml(s.comment)}</span>` : ''}</td>` +
+            params.map(p => `<td class="n">${byParam.has(p.id) ? valueCell(byParam.get(p.id), stage) : ''}</td>`).join('') + '</tr>';
+        }).join('');
+        return `<section class="br-section"><div class="br-section-head"><h2>${escapeHtml(labStageLabel(stage))}</h2><span class="br-count">${samples.length}</span>${out ? `<span class="br-alert-count">${out} out of spec</span>` : ''}</div>
+          <div class="lab-card"><table class="lab"><thead><tr><th>Sampled · place</th>${params.map(p => `<th class="n">${escapeHtml(p.name)}${p.unit ? `<span class="lab-unit">${escapeHtml(p.unit)}</span>` : ''}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
+      }).join('');
+      $('qa-stages').innerHTML = html || '<section class="br-section"><div class="br-section-head"><h2>Physical results</h2></div><p class="br-empty">No lab results for this batch yet.</p></section>';
+    }
+
+    function renderMicro() {
+      const microParams = [...page.params.values()].filter(p => p.category === 'micro');
+      const samples = page.samples.filter(s => s.results.some(r => r.param.category === 'micro'));
+      const used = new Set(samples.flatMap(s => s.results.filter(r => r.param.category === 'micro').map(r => r.parameter_id)));
+      const agars = LabMicro.microAgars(microParams.filter(p => used.has(p.id)));
+      const cols = agars.flatMap(a => a.params.map(p => ({ p, label: a.params.length > 1 ? `${a.label} ${LabMicro.ORGANISM_LABELS[p.organism] || p.organism || ''}` : a.label })));
+      const today = LabReport.localDay(new Date());
+      const rows = samples.map(s => {
+        const plate = (s.lab_micro_plates || [])[0];
+        const round = plate && plate.lab_micro_rounds;
+        const byParam = new Map(s.results.map(r => [r.parameter_id, r]));
+        const status = !round ? '<span class="lab-chip no_value">In the queue</span>'
+          : s.results.filter(r => r.param.category === 'micro').every(LabMicro.hasReading) ? `<span class="lab-chip ${LabReport.verdictCounts(s.results.filter(r => r.param.category === 'micro')).out_of_spec ? 'out_of_spec">Out of spec' : 'in_spec">Read'}</span>`
+          : `<span class="lab-chip no_value">${today >= round.read_on ? 'To read' : 'Incubating'} · read ${escapeHtml(formatDate(round.read_on))}</span>`;
+        return `<tr><td class="lab-sample"><b>${escapeHtml(when(s.sampled_at))}</b><span>${escapeHtml(labStageLabel(s.stage))}${placeOf(s) ? ' · ' + escapeHtml(placeOf(s)) : ''}</span></td>
+          <td>${round ? `${escapeHtml(LabMicro.plateCode(round.round_no, plate.position))}<span class="lab-lim">${escapeHtml(formatDate(round.plated_on))} · ${plate.volume_ml ?? '–'} ml</span>` : '—'}</td>
+          ${cols.map(c => { const r = byParam.get(c.p.id); return `<td class="n">${!r ? '' : r.value_number === null ? '<span class="qa-wait">–</span>' : `<span class="lab-val ${r.verdict}" title="${escapeHtml(r.colony_count !== null ? r.colony_count + ' colonies' : '')}">${escapeHtml(formatValue(r.value_number, 0))}${r.verdict === 'out_of_spec' ? ' ✕' : ''}</span>`}</td>`; }).join('')}
+          <td>${status}</td></tr>`;
+      }).join('');
+      $('qa-micro').innerHTML = `<div class="br-section-head"><h2>Micro · all stages</h2><span class="br-count">${samples.length}</span><span class="br-rule">cfu / 100 ml</span></div>` +
+        (samples.length ? `<div class="lab-card"><table class="lab"><thead><tr><th>Sampled · place</th><th>Plate</th>${cols.map(c => `<th class="n">${escapeHtml(c.label)}</th>`).join('')}<th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="br-empty">No micro samples for this batch.</p>');
+    }
+
+    function renderRequests() {
+      const reqs = [...page.requests].sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || String(b.due_at).localeCompare(String(a.due_at)));
+      const stateChip = { overdue: 'out_of_spec">Overdue', open: 'no_value">Open', taken: 'in_spec">Taken', cancelled: 'no_spec">Cancelled' };
+      $('qa-requests').innerHTML = `<div class="br-section-head"><h2>Lab requests</h2><span class="br-count">${reqs.length}</span></div>` + (reqs.length
+        ? `<div class="lab-card"><table class="lab"><thead><tr><th>Due</th><th>Stage · place</th><th>Analyses</th><th>Reason</th><th>Status</th></tr></thead><tbody>` +
+          reqs.map(r => `<tr><td>${r.due_at ? escapeHtml(when(r.due_at)) : '—'}${r.status === 'open' ? `<span class="lab-lim">${escapeHtml(labDueText(r.due_at))}</span>` : ''}</td>
+            <td>${escapeHtml(labStageLabel(r.stage))}${placeOf(r) || r.sample_point ? ' · ' + escapeHtml([placeOf(r), r.sample_point].filter(Boolean).join(' · ')) : ''}</td>
+            <td>${escapeHtml((r.lab_request_parameters || []).map(x => page.params.get(x.parameter_id)?.name).filter(Boolean).join(', '))}</td>
+            <td>${escapeHtml(r.reason || '')}${r.cancel_reason ? `<span class="lab-lim">Cancelled: ${escapeHtml(r.cancel_reason)}</span>` : ''}</td>
+            <td><span class="lab-chip ${stateChip[labRequestState(r)]}</span></td></tr>`).join('') + '</tbody></table></div>'
+        : '<p class="br-empty">No lab requests for this batch.</p>');
+    }
+
+    async function initQualityPage() {
+      const batchId = batchIdFromUrl();
+      const loading = batchId ? loadAll(batchId).then(() => null, (err) => err) : null;
+      const user = await getCurrentUser();
+      if (!user) return; // nav.js redirects to login
+      if (!(await magBekijkenModule('batches'))) {
+        showMessage('You do not have access to batch reports. Ask an admin for view rights on "Batches & batch reports".');
+        return;
+      }
+      if (!batchId) { showMessage('No batch chosen. Open a batch from All batches or Active batches.', true); return; }
+      const loadError = await loading;
+      if (loadError) { showMessage('Could not load the batch: ' + (loadError.message || loadError), true); return; }
+      document.title = `Jopen Brouwerij — ${page.ctx.batch.batch_number} Quality`;
+      renderBatchHeader($('qa-header'), page.ctx, 'quality');
+      showMessage('');
+      $('qa-content').style.display = 'flex';
+      renderTiles();
+      renderStages();
+      renderMicro();
+      renderRequests();
+    }
+
+    document.addEventListener('DOMContentLoaded', initQualityPage);
+  </script>
+</body>
+</html>
