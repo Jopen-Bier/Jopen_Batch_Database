@@ -23,7 +23,7 @@
 begin;
 
 insert into public.permission_modules (module_key, name, sort_order)
-values ('lab', 'Lab', 17)
+values ('lab', 'Lab', 18)
 on conflict (module_key) do nothing;
 
 -- 1. Lab requests --------------------------------------------------------
