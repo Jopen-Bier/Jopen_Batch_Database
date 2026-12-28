@@ -601,3 +601,12 @@ Built 20-10 (migration `20261020151500_batch_report_splits`):
 
 Split `FOR ALL` into separate insert/update/delete policies (advisor fix of
 18-10). DELETE must be allowed wherever EDIT is, per role.
+
+### `batch_nano_runs` / `batch_nano_readings` (28-12, migration `nano_flavor_runs`)
+Nano Flavor de-alcoholisation. `batch_nano_runs`: one per batch (`batch_id`
+unique): `initial_extract` (°P), `initial_volume_hl`, `target_extract` (°P),
+`target_alcohol` (%), `ogw_added_hl` (OGW added so far), `permeate_flow_hl_h`.
+`batch_nano_readings`: `batch_id`, `measured_at`, `ogw_added_hl`,
+`alcohol_pct` (Anton Paar). Both with created/updated by/at, RLS as the other
+batch tables (`can_view`/`can_edit('batches')`), audit via `log_batch_change()`.
+Tag function `nano_flavor` (on "Nano started") decides which batches get it.

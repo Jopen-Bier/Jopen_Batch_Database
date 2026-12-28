@@ -125,4 +125,34 @@ assert.strictEqual(f.coolingStepFor(cools, 0).id, 2);          // no match: the 
 assert.strictEqual(f.coolingStepFor([cools[0]], 0), null);      // no match and none without a temperature
 assert.strictEqual(f.coolingStepFor(cools, ''), null);
 
+// Nano Flavor (Excel "Nano calculations", Jaap 28-12)
+assert.ok(Math.abs(f.nanoVolumeRemoved(4.5, 9.5, 6.8) - 3.2132352941176467) < 1e-12);   // Excel C18
+assert.ok(Math.abs(f.nanoVolumeRemoved(3, 80, 7.5) - 48) < 1e-12);
+assert.strictEqual(f.nanoVolumeRemoved('', 80, 7.5), null);
+assert.strictEqual(f.nanoVolumeRemoved(3, 80, 0), null);
+{
+  const readings = [{ ogw_added_hl: 0, alcohol_pct: 6.4 }, { ogw_added_hl: 20, alcohol_pct: 4.1 }, { ogw_added_hl: 40, alcohol_pct: 2.6 }, { ogw_added_hl: 60, alcohol_pct: 1.7 }];
+  // reference: LINEST(LN(y), x) by hand
+  const xs = [0, 20, 40, 60], ys = [6.4, 4.1, 2.6, 1.7].map(Math.log);
+  const mx = 30, my = ys.reduce((a, b) => a + b) / 4;
+  const k = xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / xs.reduce((a, x) => a + (x - mx) ** 2, 0);
+  const b = my - k * mx, total = Math.log(0.5 / Math.exp(b)) / k;
+  const d = f.nanoDialysis({ readings, targetAlcohol: 0.5, ogwAddedHl: 62, permeateFlowHlH: 12, now: '2026-12-28T10:00:00Z' });
+  assert.ok(Math.abs(d.slope - k) < 1e-12 && Math.abs(d.totalHl - total) < 1e-9);
+  assert.ok(Math.abs(d.remainingHl - (total - 62)) < 1e-9);
+  assert.ok(Math.abs(d.hours - (total - 62) / 12) < 1e-9);
+  assert.strictEqual(d.finish.toISOString(), new Date(Date.parse('2026-12-28T10:00:00Z') + d.hours * 3600000).toISOString());
+  assert.strictEqual(d.currentAlcohol, 1.7);
+  assert.strictEqual(d.reached, false);
+  // without OGW added: the highest reading
+  assert.ok(Math.abs(f.nanoDialysis({ readings, targetAlcohol: 0.5 }).remainingHl - (total - 60)) < 1e-9);
+  // one reading: no estimate
+  const one = f.nanoDialysis({ readings: readings.slice(0, 1), targetAlcohol: 0.5 });
+  assert.strictEqual(one.totalHl, null); assert.strictEqual(one.currentAlcohol, 6.4);
+  // reached
+  assert.strictEqual(f.nanoDialysis({ readings: [{ ogw_added_hl: 0, alcohol_pct: 0.4 }], targetAlcohol: 0.5 }).reached, true);
+  // rising alcohol: no estimate
+  assert.strictEqual(f.nanoDialysis({ readings: [{ ogw_added_hl: 0, alcohol_pct: 1 }, { ogw_added_hl: 5, alcohol_pct: 2 }], targetAlcohol: 0.5 }).totalHl, null);
+}
+
 console.log('fermentation-log: all tests passed');

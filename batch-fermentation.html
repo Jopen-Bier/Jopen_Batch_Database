@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228c" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228e" />
 </head>
 <body class="br-page">
 
@@ -44,11 +44,11 @@
   <script src="order-picking.js"></script>
   <script src="addition-lots.js?v=20261228"></script>
   <script src="batch-brews.js?v=20261103"></script>
-  <script src="fermentation-log.js?v=20261228d"></script>
+  <script src="fermentation-log.js?v=20261228e"></script>
   <script src="dosed-amounts.js?v=20261228"></script>
   <script src="splits.js"></script>
   <script src="batch-report-shell.js?v=20261228c"></script>
-  <script src="batch-report-cards.js?v=20261228c"></script>
+  <script src="batch-report-cards.js?v=20261228e"></script>
   <script>
     const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h9M5.5 4V2.5h3V4M3.5 4l.6 8h5.8l.6-8"></path></svg>';
 
@@ -289,6 +289,12 @@
       const fn = fnOf(tagId);
       if (fn === 'transfer' || fn === 'transport' || fn === 'processing_glt') return addTransferTag(entryId, tagId, fn);
       if (fn === 'cooling') return addCoolingTag(entryId, tagId);
+      if (fn === 'nano_flavor') {
+        // Nano started: add the tag, then open the Nano Flavor calculator.
+        const added = await addTag(entryId, tagId);
+        if (added) openNano();
+        return added;
+      }
       const open = CHOOSE_STEP_FUNCTIONS.includes(fn) ? openStepsForTag(page.steps, page.entries, page.entryTags, tagId) : [];
       if (open.length < 2) {
         const step = anyStockLots() ? stepTickedBy(entryId, tagId) : null;
@@ -457,6 +463,17 @@
         temp.focus();
         temp.select();
       });
+    }
+
+    // Nano Flavor de-alcoholisation (Jaap, 28-12): for batches with a plan
+    // step whose tag has the function nano_flavor ("Nano started").
+    function hasNanoFlavor() {
+      return page.steps.some((st) => fnOf(st.tag_id) === 'nano_flavor');
+    }
+
+    function openNano() {
+      return openNanoCalculator({ batchId: page.ctx.batch.id, specs: page.specs, canEdit: page.canEdit,
+        userId: page.user && page.user.id, initialsOf: page.initialsOf });
     }
 
     function chooseStepsDialog(tagLabel, steps) {
@@ -698,6 +715,7 @@
       const progress = planProgress(page.steps, page.entries, page.entryTags);
       const tickTags = stepTickTags(progress.stepOfTag);
       const calc = cellarCalculatorsFor(page.ingredients, page.names);
+      calc.nano = hasNanoFlavor();
       const planEditable = page.canEdit;
       const rows = progress.rows.map(({ step, doneBy, isNext }, i) => {
         const prev = i ? progress.rows[i - 1].step : null;
@@ -723,7 +741,8 @@
             <span class="br-label">Calculators</span>
             ${calc.nagardo ? '<button class="br-ghost" type="button" data-calc="nagardo">Nagardo</button>' : ''}
             ${calc.alginate ? '<button class="br-ghost" type="button" data-calc="alginate">PGA / alginate</button>' : ''}
-            ${!calc.nagardo && !calc.alginate ? '<span class="br-note">none for this recipe</span>' : ''}
+            ${calc.nano ? '<button class="br-ghost" type="button" data-calc="nano">Nano Flavor</button>' : ''}
+            ${!calc.nagardo && !calc.alginate && !calc.nano ? '<span class="br-note">none for this recipe</span>' : ''}
             <a href="settings.html#action-tags" class="br-note" style="margin-left:8px;">Manage action tags</a>
           </div>
         </div>
@@ -1005,6 +1024,7 @@
         if (del) return deleteEntry(page.entries.find((x) => x.id === Number(del.dataset.deleteEntry)));
         if (transfersCard.handleClick(e.target)) return;
         const calc = e.target.closest('button[data-calc]');
+        if (calc && calc.dataset.calc === 'nano') return openNano();
         if (calc) {
           openCellarCalculator({
             kind: calc.dataset.calc, volumeL: batchVolumeL(), onSave: page.canEdit ? async (text) => {

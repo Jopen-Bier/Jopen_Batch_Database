@@ -198,6 +198,56 @@ function coolingStepFor(openSteps, temperature) {
     || openSteps.find((s) => stepTemperature(s) === null) || null;
 }
 
+/**
+ * Nano Flavor pre-concentration (Excel "Nano calculations", C18): the volume
+ * (hl) to remove through the permeate line to concentrate the beer from the
+ * initial rest extract to the target rest extract:
+ * volume − (rest extract × volume) / target. null when an input is missing.
+ */
+function nanoVolumeRemoved(initialExtract, initialVolumeHl, targetExtract) {
+  const e = Number(initialExtract), v = Number(initialVolumeHl), t = Number(targetExtract);
+  if ([initialExtract, initialVolumeHl, targetExtract].some((x) => x === null || x === undefined || x === '')) return null;
+  if (!Number.isFinite(e) || !Number.isFinite(v) || !Number.isFinite(t) || t <= 0 || v <= 0) return null;
+  return v - (e * v) / t;
+}
+
+/**
+ * Nano Flavor dialysis (Excel G20:I29). readings: [{ ogw_added_hl, alcohol_pct }]
+ * (OGW = deaerated water added at the reading). A line through
+ * ln(alcohol) against OGW (LINEST) gives the total OGW needed to reach the
+ * target alcohol: ln(target / e^intercept) / slope. Remaining = that − OGW
+ * added so far (ogwAddedHl, else the highest reading); hours = remaining /
+ * permeate flow; finish = now + hours. Needs two readings with different OGW
+ * and falling alcohol; otherwise only currentAlcohol is filled.
+ */
+function nanoDialysis({ readings, targetAlcohol, ogwAddedHl, permeateFlowHlH, now = new Date() }) {
+  const num = (x) => (x === null || x === undefined || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
+  const pts = (readings || []).map((r) => [num(r.ogw_added_hl), num(r.alcohol_pct)]).filter(([x, y]) => x !== null && y !== null && y > 0);
+  const out = { points: pts.length, currentAlcohol: pts.length ? Math.min(...pts.map((p) => p[1])) : null,
+    slope: null, intercept: null, totalHl: null, remainingHl: null, hours: null, finish: null, reached: false };
+  const target = num(targetAlcohol);
+  if (out.currentAlcohol !== null && target !== null && out.currentAlcohol <= target) out.reached = true;
+  if (pts.length < 2) return out;
+  const n = pts.length;
+  const mx = pts.reduce((a, p) => a + p[0], 0) / n;
+  const my = pts.reduce((a, p) => a + Math.log(p[1]), 0) / n;
+  let sxy = 0, sxx = 0;
+  pts.forEach(([x, y]) => { sxy += (x - mx) * (Math.log(y) - my); sxx += (x - mx) ** 2; });
+  if (!sxx) return out;
+  out.slope = sxy / sxx;
+  out.intercept = my - out.slope * mx;
+  if (out.slope >= 0 || target === null || target <= 0) return out;
+  out.totalHl = Math.log(target / Math.exp(out.intercept)) / out.slope;
+  const added = num(ogwAddedHl) ?? Math.max(...pts.map((p) => p[0]));
+  out.remainingHl = Math.max(0, out.totalHl - added);
+  const flow = num(permeateFlowHlH);
+  if (flow && flow > 0) {
+    out.hours = out.remainingHl / flow;
+    out.finish = new Date(new Date(now).getTime() + out.hours * 3600000);
+  }
+  return out;
+}
+
 /** ADF % and theoretical ABV from the first and last extract in the log. */
 function attenuation(entries) {
   const withExtract = sortLogEntries(entries).filter((e) => logNumber(e.extract) !== null);
@@ -244,6 +294,6 @@ function alginateDose(volumeL, rateLPerHl) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     effectiveTimeZero, brewingComplete, isTimeZeroEntry, daysSince, localDate, logLines, planProgress, openStepsForTag, attenuation, stepWhen,
-    stepLines, insertStepOrder, stepRemovable, stepTemperature, coolingStepFor, nagardoDose, alginateDose,
+    stepLines, insertStepOrder, stepRemovable, stepTemperature, coolingStepFor, nagardoDose, alginateDose, nanoVolumeRemoved, nanoDialysis,
   };
 }
