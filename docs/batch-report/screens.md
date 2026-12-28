@@ -146,7 +146,7 @@ their own screen). Filters: search, status, year (default all years), WP/JK.
   GLT/LT, To batch by batch number or Discard with a required reason) and are
   deleted / re-added rather than edited; the plan on the batch is read-only
   (it is the snapshot of the recipe plan). Calculators: Nagardo and PGA /
-  alginate (Nano Flavor is not built: concept only).
+  alginate, Nano Flavor (batches with the "Nano started" tag in the plan).
 
 ## Settings · action tags (`mockup/Settings.dc.html`)
 CRUD of `cellar_action_tags` (label, milestone yes/no, order, active).
@@ -266,8 +266,8 @@ window).
 ## Popups
 - Calculators (`mockup/Calculators.dc.html`): Nagardo, PGA/alginate; "Save
   to log".
-- Nano Flavor (`mockup/NanoFlavor.dc.html`): concept only — do not build
-  without Jaap.
+- Nano Flavor (`mockup/NanoFlavor.dc.html`, built 28-12 after the Excel):
+  pre-concentration, Anton Paar readings, estimate; Save stores the run.
 - Split / transfer (`mockup/SplitBatch.dc.html`): transfer moment, volume,
   from tank, destination New batch / Existing batch / Discard; new batch:
   recipe (existing only), next batch number, 0 brews; preview of the

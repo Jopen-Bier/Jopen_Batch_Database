@@ -961,6 +961,7 @@
       { code: 'transport', label: 'Transport TT60', text: 'Tank move by the TT60 truck: asks the tank, O2 and CO2 on arrival, no volume.' },
       { code: 'processing_glt', label: 'Processing GLT', text: 'Tank move over the processing street into another cellar tank: asks the tank, O2, CO2, turbidity and PU.' },
       { code: 'to_barrels', label: 'To barrels', text: 'Moves the batch to "On barrels" on Active batches until Processing has a date.' },
+      { code: 'nano_flavor', label: 'Nano Flavor', text: 'Batches with this tag in their plan get the Nano Flavor de-alcoholisation calculator on the Fermentation log; adding the tag opens it.' },
     ];
     const tagFunctionLabel = (code) => (TAG_FUNCTIONS.find((f) => f.code === code) || {}).label || '';
 

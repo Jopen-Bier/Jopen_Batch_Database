@@ -323,7 +323,17 @@ against the sheet), card `recipe-brewhouse-design.js`.
 - PGA/alginate: recipe cellar addition PGA/alginate. Volume before centrifuge
   l = rate l/hl × volume l / 100; alginate g = that × 0.02 × 1000; hot water l
   = same volume.
-- Nano Flavor: recipe is dealcoholised (concept, mockup only).
+- Nano Flavor de-alcoholisation (Jaap, 28-12; Excel "Nano calculations"):
+  for batches whose plan has a step with the tag with function `nano_flavor`
+  ("Nano started"); adding that tag opens it. One run per batch
+  (`batch_nano_runs`, readings in `batch_nano_readings`).
+  Pre-concentration: volume to remove hl = volume − (rest extract × volume)
+  / target rest extract. Dialysis: LINEST of ln(alcohol) against OGW added
+  over all readings gives slope k and intercept b; total OGW = ln(target
+  alcohol / e^b) / k; remaining = total − OGW added now; hours = remaining /
+  permeate flow; finish = now + hours. Target rest extract and target alcohol
+  default to the specification (final extract, alcohol).
+  (`nanoVolumeRemoved`, `nanoDialysis` in fermentation-log.js.)
 - "Save to log" adds a log entry with tag Addition and the calculated text.
 
 ## Dosed amounts of cellar additions (Jaap, 16-12; `dosed-amounts.js`)

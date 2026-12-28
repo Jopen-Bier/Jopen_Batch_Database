@@ -594,6 +594,152 @@ function openCellarCalculator({ kind, volumeL, saveLabel = 'Save to log', onSave
 }
 
 /**
+ * Nano Flavor de-alcoholisation (Jaap, 28-12; Excel "Nano calculations").
+ * One run per batch (batch_nano_runs) with its Anton Paar readings
+ * (batch_nano_readings). Step 1 pre-concentration: volume to remove
+ * (nanoVolumeRemoved). Step 2 dialysis: total OGW, remaining, time and finish
+ * (nanoDialysis). Targets default to the specification (final extract,
+ * alcohol). canEdit false: read only. onSaved(run) after a save.
+ */
+async function openNanoCalculator({ batchId, specs = {}, canEdit, userId, initialsOf = () => '', onSaved }) {
+  document.getElementById('fl-calc')?.remove();
+  const [runRes, readRes] = await Promise.all([
+    supabaseClient.from('batch_nano_runs').select('*').eq('batch_id', batchId).maybeSingle(),
+    supabaseClient.from('batch_nano_readings').select('*').eq('batch_id', batchId).order('measured_at').order('id'),
+  ]);
+  if (runRes.error || readRes.error) { alert('Could not load the Nano Flavor run: ' + (runRes.error || readRes.error).message); return; }
+  const run = runRes.data || null;
+  const str = (v) => (v === null || v === undefined ? '' : String(v));
+  const pad = (n) => String(n).padStart(2, '0');
+  const localInput = (at) => { const d = new Date(at); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const nowInput = () => { const d = new Date(); d.setSeconds(0, 0); return localInput(d); };
+  const state = {
+    initialExtract: str(run && run.initial_extract), initialVolume: str(run && run.initial_volume_hl),
+    targetExtract: str(run ? run.target_extract : specs.final_extract),
+    targetAlcohol: str(run ? run.target_alcohol : specs.alcohol),
+    ogwAdded: str(run && run.ogw_added_hl), flow: str(run && run.permeate_flow_hl_h),
+    readings: (readRes.data || []).map((r) => ({ id: r.id, when: localInput(r.measured_at), ogw: str(r.ogw_added_hl), alc: str(r.alcohol_pct), by: r.created_by })),
+    removed: [],
+  };
+  const num = (t) => { const v = parseNumberInput(t); return v === undefined ? NaN : v; };
+  const f1 = (x) => (x === null || x === undefined || !Number.isFinite(x) ? '—' : x.toFixed(1));
+  const f2 = (x) => (x === null || x === undefined || !Number.isFinite(x) ? '—' : x.toFixed(2));
+  const ro = canEdit ? '' : ' disabled';
+  const field = (key, label, unit) => `<label class="nf-field"><span class="br-label">${label}</span>
+    <span><input class="br-input nf-in" data-k="${key}" inputmode="decimal" value="${escapeHtml(state[key])}"${ro}> ${unit}</span></label>`;
+  const readingRows = () => state.readings.map((r, i) => `<tr>
+      <td><input type="datetime-local" class="br-input" data-r="${i}" data-rk="when" value="${escapeHtml(r.when)}"${ro}></td>
+      <td><input class="br-input nf-num" data-r="${i}" data-rk="ogw" inputmode="decimal" value="${escapeHtml(r.ogw)}" aria-label="OGW added (hl)"${ro}></td>
+      <td><input class="br-input nf-num" data-r="${i}" data-rk="alc" inputmode="decimal" value="${escapeHtml(r.alc)}" aria-label="Alcohol (%)"${ro}></td>
+      <td class="br-note">${escapeHtml(r.id ? initialsOf(r.by) : '')}</td>
+      <td>${canEdit ? `<button type="button" class="br-ghost nf-del" data-del="${i}" aria-label="Remove reading">×</button>` : ''}</td></tr>`).join('');
+  const results = () => {
+    const removed = nanoVolumeRemoved(num(state.initialExtract), num(state.initialVolume), num(state.targetExtract));
+    const d = nanoDialysis({ readings: state.readings.map((r) => ({ ogw_added_hl: parseNumberInput(r.ogw), alcohol_pct: parseNumberInput(r.alc) })),
+      targetAlcohol: parseNumberInput(state.targetAlcohol), ogwAddedHl: parseNumberInput(state.ogwAdded), permeateFlowHlH: parseNumberInput(state.flow) });
+    const finish = d.finish ? `${pad(d.finish.getDate())}-${pad(d.finish.getMonth() + 1)} ${pad(d.finish.getHours())}:${pad(d.finish.getMinutes())}` : '—';
+    return { pre: `<div><span>Volume to remove (permeate line)</span><b>${f1(removed)} hl</b></div>`,
+      dia: d.reached ? `<div><span>Current alcohol</span><b>${f2(d.currentAlcohol)} % · target reached</b></div>`
+        : d.totalHl === null ? `<div><span>Current alcohol</span><b>${d.currentAlcohol === null ? '—' : f2(d.currentAlcohol) + ' %'}</b></div><span class="br-note">${d.points < 2 ? 'Two readings are needed for an estimate.' : 'No estimate: the alcohol does not fall with the OGW added.'}</span>`
+        : `<div><span>Total OGW needed</span><b>${f1(d.totalHl)} hl</b></div><div><span>OGW remaining</span><b>${f1(d.remainingHl)} hl</b></div>
+           <div><span>Current alcohol</span><b>${f2(d.currentAlcohol)} %</b></div><div><span>Time remaining</span><b>${d.hours === null ? 'fill in the permeate flow' : f1(d.hours) + ' h'}</b></div>
+           <div><span>Expected finish</span><b>${finish}</b></div>` };
+  };
+  const overlay = document.createElement('div');
+  overlay.className = 'br-dialog-overlay';
+  overlay.id = 'fl-calc';
+  overlay.innerHTML = `<div class="br-dialog nf-dialog" role="dialog" aria-modal="true" aria-labelledby="fl-calc-title">
+    <div class="br-dialog-title" id="fl-calc-title">Nano Flavor de-alcoholisation</div>
+    <div class="nf-step"><span class="nf-num-badge">1</span><b>Pre-concentration</b></div>
+    <div class="nf-grid">${field('initialExtract', 'Initial rest extract', '°P')}${field('initialVolume', 'Initial volume', 'hl')}${field('targetExtract', 'Target rest extract', '°P')}</div>
+    <div class="br-note">Rest extract from the Anton Paar result, volume from the tank overview, target from the specification (final extract). Enter the volume to remove at the pre-concentration step of the Nano Flavor order start; when it is removed, Nano Flavor goes to dialysis.</div>
+    <div class="fl-calc-out nf-pre"></div>
+    <div class="nf-step"><span class="nf-num-badge">2</span><b>Dialysis</b></div>
+    <table class="nf-readings"><thead><tr><th>Anton Paar sample</th><th>OGW added (hl)</th><th>Alcohol (%)</th><th>By</th><th></th></tr></thead><tbody></tbody></table>
+    ${canEdit ? '<button type="button" class="br-ghost" id="nf-add">+ Add reading</button>' : ''}
+    <div class="br-note">First reading: the initial alcohol at 0 hl OGW. Then each Anton Paar sample with the OGW added from the Nano Flavor screen.</div>
+    <div class="nf-grid">${field('targetAlcohol', 'Target alcohol', '%')}${field('ogwAdded', 'OGW added now', 'hl')}${field('flow', 'Permeate flow now', 'hl/h')}</div>
+    <div class="fl-calc-out nf-dia"></div>
+    <div class="br-note">Estimate from a line through ln(alcohol) against OGW added over all readings (LINEST, as in the Excel). Finish = now + time remaining.</div>
+    <div class="pk-msg err" id="nf-msg" role="alert" style="display:none;"></div>
+    <div class="br-dialog-buttons"><button type="button" class="br-ghost" id="fl-calc-close">Close</button>
+      ${canEdit ? '<button type="button" class="br-primary" id="nf-save">Save</button>' : ''}</div></div>`;
+  const tbody = overlay.querySelector('.nf-readings tbody');
+  const refresh = () => { const r = results(); overlay.querySelector('.nf-pre').innerHTML = r.pre; overlay.querySelector('.nf-dia').innerHTML = r.dia; };
+  const renderReadings = () => { tbody.innerHTML = readingRows() || '<tr><td colspan="5" class="br-note">No readings yet.</td></tr>'; refresh(); };
+  let dirty = false;
+  const close = () => {
+    if (dirty && canEdit && !confirm('Close without saving the changes?')) return;
+    overlay.remove(); document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const msg = (text) => { const el = overlay.querySelector('#nf-msg'); el.textContent = text || ''; el.style.display = text ? '' : 'none'; };
+  overlay.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.dataset.k) state[t.dataset.k] = t.value;
+    if (t.dataset.rk) state.readings[Number(t.dataset.r)][t.dataset.rk] = t.value;
+    dirty = true;
+    refresh();
+  });
+  overlay.addEventListener('click', async (e) => {
+    if (e.target === overlay || e.target.id === 'fl-calc-close') return close();
+    const del = e.target.closest('[data-del]');
+    if (del) {
+      const [r] = state.readings.splice(Number(del.dataset.del), 1);
+      if (r.id) state.removed.push(r.id);
+      dirty = true;
+      return renderReadings();
+    }
+    if (e.target.id === 'nf-add') {
+      const last = state.readings[state.readings.length - 1];
+      state.readings.push({ id: null, when: nowInput(), ogw: last ? '' : '0', alc: '', by: userId });
+      dirty = true;
+      renderReadings();
+      tbody.querySelector(`[data-r="${state.readings.length - 1}"][data-rk="${last ? 'ogw' : 'alc'}"]`).focus();
+      return;
+    }
+    if (e.target.id === 'nf-save') {
+      msg('');
+      const bad = ['initialExtract', 'initialVolume', 'targetExtract', 'targetAlcohol', 'ogwAdded', 'flow'].find((k) => parseNumberInput(state[k]) === undefined);
+      if (bad) return msg('A field holds something that is not a number.');
+      const rows = state.readings.map((r) => ({ ...r, ogwN: parseNumberInput(r.ogw), alcN: parseNumberInput(r.alc) }));
+      if (rows.some((r) => !r.when || r.ogwN === null || r.ogwN === undefined || r.ogwN < 0 || !(r.alcN > 0))) {
+        return msg('Each reading needs a moment, the OGW added (0 or more) and an alcohol above 0 %. Remove empty readings with ×.');
+      }
+      const v = (k) => parseNumberInput(state[k]);
+      if ([v('initialVolume'), v('targetExtract'), v('targetAlcohol'), v('flow')].some((x) => x !== null && x <= 0)) return msg('Volume, targets and flow must be above 0.');
+      const btn = e.target; btn.disabled = true; btn.textContent = 'Saving…';
+      const payload = { batch_id: batchId, initial_extract: v('initialExtract'), initial_volume_hl: v('initialVolume'), target_extract: v('targetExtract'),
+        target_alcohol: v('targetAlcohol'), ogw_added_hl: v('ogwAdded'), permeate_flow_hl_h: v('flow'), updated_by: userId };
+      const steps = [
+        supabaseClient.from('batch_nano_runs').upsert(run ? payload : { ...payload, created_by: userId }, { onConflict: 'batch_id' }).select().single(),
+        ...state.removed.map((id) => supabaseClient.from('batch_nano_readings').delete().eq('id', id)),
+      ];
+      const saved = await Promise.all(steps);
+      let failed = saved.find((r) => r.error);
+      if (!failed) {
+        for (const r of rows) {
+          const row = { measured_at: new Date(r.when).toISOString(), ogw_added_hl: r.ogwN, alcohol_pct: r.alcN };
+          const res = r.id
+            ? await supabaseClient.from('batch_nano_readings').update({ ...row, updated_by: userId }).eq('id', r.id)
+            : await supabaseClient.from('batch_nano_readings').insert({ ...row, batch_id: batchId, created_by: userId, updated_by: userId });
+          if (res.error) { failed = res; break; }
+        }
+      }
+      btn.disabled = false; btn.textContent = 'Save';
+      if (failed) return msg('Save failed: ' + failed.error.message);
+      dirty = false;
+      overlay.remove(); document.removeEventListener('keydown', onKey);
+      if (onSaved) onSaved(saved[0].data);
+    }
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(overlay);
+  renderReadings();
+  (overlay.querySelector('.nf-in:not([disabled])') || overlay.querySelector('#fl-calc-close')).focus();
+}
+
+/**
  * Zinc sulphate calculator (Brewing, Additions brewers; Jaap, 23-10):
  * 4 ml solution × hl per brew × brews on the first day (typed in), all added
  * in the first brew of that day. onApply(dose) gets zincSulphateDose().

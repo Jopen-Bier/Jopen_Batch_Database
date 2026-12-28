@@ -333,6 +333,21 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .fl-calc-out { display: flex; flex-direction: column; gap: 6px; background: #eef0e6; border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
 .fl-calc-out div { display: flex; justify-content: space-between; gap: 12px; }
 .fl-calc-out b { color: var(--br-hop-dark); font-variant-numeric: tabular-nums; }
+/* Nano Flavor calculator (28-12) */
+.br-dialog.nf-dialog { max-width: 660px; max-height: 92vh; overflow-y: auto; }
+.nf-dialog #nf-add { align-self: flex-start; }
+.nf-readings input[type="datetime-local"] { width: 210px; }
+.nf-step { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; }
+.nf-num-badge { width: 24px; height: 24px; border-radius: 12px; background: var(--br-hop-dark, #33473a); color: #fff; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
+.nf-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 6px 0; }
+.nf-field { display: flex; flex-direction: column; gap: 3px; }
+.nf-field .br-input { width: 90px; text-align: right; }
+.nf-readings { width: 100%; border-collapse: collapse; font-size: 13px; margin: 4px 0 6px; }
+.nf-readings th { text-align: left; font-weight: 600; font-size: 12px; color: #6b6355; padding: 4px; }
+.nf-readings td { padding: 3px 4px; }
+.nf-readings .nf-num { width: 80px; text-align: right; }
+.nf-readings .nf-del { padding: 2px 8px; }
+@media (max-width: 560px) { .nf-grid { grid-template-columns: 1fr 1fr; } }
 
 /* Processing (batch-processing.html) */
 .br-seg button.go { background: var(--br-hop); color: #fff; font-weight: 700; }
