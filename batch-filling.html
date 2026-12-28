@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228e" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228f" />
 </head>
 <body class="br-page">
 
@@ -36,12 +36,13 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="recipe-values.js"></script>
-  <script src="batch-stages.js?v=20261228c"></script>
+  <script src="batch-stages.js?v=20261228f"></script>
   <script src="processing.js?v=20261215b"></script>
   <script src="filling.js"></script>
   <script src="pallet-labels.js"></script>
-  <script src="batch-report-shell.js?v=20261228c"></script>
-  <script src="batch-report-cards.js?v=20261228e"></script>
+  <script src="batch-report-shell.js?v=20261228f"></script>
+  <script src="batch-report-cards.js?v=20261228f"></script>
+  <script src="lab-release.js"></script>
   <script>
     const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h9M5.5 4V2.5h3V4M3.5 4l.6 8h5.8l.6-8"></path></svg>';
     const UNDO_TEXT = 'You can undo this right after deleting. The deletion is recorded in the audit trail.';
@@ -62,8 +63,10 @@
     const page = {
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
       sessions: [], measurements: [], hbts: [], readings: [], processingSessions: [], tanks: [], users: [], initialsOf: () => '',
-      packaging: {}, ferm: {},
+      packaging: {}, ferm: {}, labDecisions: [],
     };
+    // Lab release / block (step 9): a blocked HBT cannot start a filling session (the database refuses it too).
+    const hbtBlocked = (h) => !!h && hbtReleaseState(h, page.labDecisions).state === 'blocked';
     const fmt = (v, digits) => (v === null || v === undefined || v === '' ? '—'
       : Number(v).toLocaleString('en-GB', { maximumFractionDigits: digits ?? 2 }));
     const dis = () => (page.canEdit ? '' : ' disabled');
@@ -89,7 +92,7 @@
       const recipeId = page.ctx.batch.recipe_id;
       const byBatch = (table) => supabaseClient.from(table).select('*').eq('batch_id', batchId);
       const one = (table) => supabaseClient.from(table).select('*').eq('recipe_id', recipeId).maybeSingle();
-      const [sessions, measurements, hbts, readings, processingSessions, tanks, users, packaging, ferm, specs] = await Promise.all([
+      const [sessions, measurements, hbts, readings, processingSessions, tanks, users, packaging, ferm, specs, labDecisions] = await Promise.all([
         byBatch('filling_sessions').order('session_number'),
         byBatch('filling_measurements').order('measured_time', { nullsFirst: false }).order('id'),
         byBatch('batch_hbts').order('sort_order').order('id'),
@@ -99,8 +102,10 @@
         loadUserInitials(),
         one('recipe_packaging'), one('recipe_fermentation'),
         one('recipe_specs'),   // CO2 specs bottle / can / keg (Recipe › Specifications)
+        supabaseClient.from('lab_hbt_decisions').select('id, batch_hbt_id, decision, reason, decided_at, decided_by').eq('batch_id', batchId).order('id'),
       ]);
       for (const res of [sessions, measurements, hbts, readings, processingSessions, tanks]) if (res.error) throw res.error;
+      page.labDecisions = labDecisions.error ? [] : labDecisions.data;
       Object.assign(page, {
         sessions: sessions.data, measurements: measurements.data, hbts: hbts.data, readings: readings.data, processingSessions: processingSessions.data, tanks: tanks.data,
         users: users.users.filter((u) => u.is_active), initialsOf: users.initialsOf,
@@ -212,9 +217,9 @@
 
     async function addSession() {
       const last = page.sessions[page.sessions.length - 1];
-      const openHbt = page.hbts.find((h) => !onTransportTank(h) && hbtFillStatus(h, page.sessions) !== 'finished');
+      const fillable = (h) => h && !onTransportTank(h) && !hbtBlocked(h) && hbtFillStatus(h, page.sessions) !== 'finished';
       const lastHbt = last && hbtById(last.batch_hbt_id);
-      const hbt = lastHbt && !onTransportTank(lastHbt) && hbtFillStatus(lastHbt, page.sessions) !== 'finished' ? lastHbt : openHbt;
+      const hbt = fillable(lastHbt) ? lastHbt : page.hbts.find(fillable);
       const session = await insertRow('filling_sessions', {
         batch_id: page.ctx.batch.id, session_number: last ? last.session_number + 1 : 1,
         filling_date: toDateTimeLocal(new Date()).slice(0, 10), batch_hbt_id: hbt ? hbt.id : null,
@@ -384,7 +389,7 @@
           <div class="pr-grid">
             ${field(`fi-date-${s.id}`, `Date${s.filling_date ? ` <span class="br-note">· day ${dayNumber(s.filling_date)}</span>` : ''}`, `<input class="br-input" id="fi-date-${s.id}" type="date" data-session="${s.id}" data-field="filling_date" value="${val(s.filling_date)}"${dis()}>`)}
             ${field(`fi-hbt-${s.id}`, 'HBT', `<select class="br-input" id="fi-hbt-${s.id}" data-session="${s.id}" data-field="batch_hbt_id"${dis()}><option value="">Choose HBT</option>
-              ${page.hbts.filter((h) => h.id === s.batch_hbt_id || !onTransportTank(h)).map((h) => `<option value="${h.id}"${h.id === s.batch_hbt_id ? ' selected' : ''}>${escapeHtml(hbtName(h))} · ${fmt(hbtEndHl(h), 1)} hl</option>`).join('')}</select>`)}
+              ${page.hbts.filter((h) => h.id === s.batch_hbt_id || !onTransportTank(h)).map((h) => `<option value="${h.id}"${h.id === s.batch_hbt_id ? ' selected' : ''}${h.id !== s.batch_hbt_id && hbtBlocked(h) ? ' disabled' : ''}>${escapeHtml(hbtName(h))} · ${fmt(hbtEndHl(h), 1)} hl${hbtBlocked(h) ? ' · blocked by Lab' : ''}</option>`).join('')}</select>`)}
             ${field(`fi-pkg-${s.id}`, 'Package', `<select class="br-input" id="fi-pkg-${s.id}" data-session="${s.id}" data-field="package_format"${dis()}><option value="">Choose</option>
               ${hbtFormatChoices(PACKAGE_FORMATS, [s.package_format]).map(({ code: c }) => `<option value="${c}"${c === s.package_format ? ' selected' : ''}>${formatLabel(c)}${planned.includes(c) ? ' (planned)' : ''}</option>`).join('')}</select>`)}
             ${field(`fi-vol-${s.id}`, 'Volume (hl)', `<input class="br-input" id="fi-vol-${s.id}" inputmode="decimal" data-session="${s.id}" data-field="volume_hl" value="${val(s.volume_hl)}"${dis()}>`)}
@@ -406,6 +411,11 @@
           ${page.hbts.length ? '<button class="br-ghost" type="button" id="fi-pallet-labels" style="margin-left:auto;">Print pallet label</button>' : ''}
           ${page.canEdit ? `<button class="br-primary" type="button" id="fi-add-session"${page.hbts.length ? '' : ' disabled title="Add the HBTs on Processing first"'}>+ Add filling session</button>` : ''}
         </div>
+        ${(() => {
+          const blocked = page.hbts.filter(hbtBlocked);
+          return blocked.length ? `<div class="fi-blocked" role="alert">${blocked.map((h) => `<div>⛔ <b>HBT ${escapeHtml(hbtName(h))}</b> · ${escapeHtml(hbtReleaseLabel(hbtReleaseState(h, page.labDecisions)))}. Filling cannot start on it.</div>`).join('')}
+            <a href="batch-quality.html?id=${page.ctx.batch.id}">See the Quality tab</a></div>` : '';
+        })()}
         ${blocks || `<div class="br-note">No filling session yet.${page.hbts.length ? ' The first filling date moves the batch to Filling; when every HBT is finished the batch is Filled.' : ' The HBTs come from Processing.'}</div>`}`;
     }
 

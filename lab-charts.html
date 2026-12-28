@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Control charts &amp; FTR</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <link rel="stylesheet" href="lab.css" />
+  <style>
+    /* Control charts and the weekly FTR report (step 8 of the Lab module).
+       Chart colours (checked with the dataviz palette validator): points one
+       blue, out of spec red squares, a warning a hollow ring; FTR lines
+       blue / orange / aqua, named at their ends. Limit lines stay grey. */
+    .viz-root { --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+      --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --critical: #dc3c3d; --limit: #8a8a8a; --target: #4a4a4a; }
+    .ch-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 0 0 12px; }
+    .ch-tile { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; }
+    .ch-tile .k { font-size: 0.74em; text-transform: uppercase; letter-spacing: .05em; color: #666; }
+    .ch-tile .v { font-size: 1.5em; font-weight: 700; margin-top: 2px; }
+    .ch-tile .s { font-size: 0.8em; color: #777; }
+    .ch-card { background: var(--surface-1); border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; position: relative; }
+    .ch-title { font-weight: 700; margin: 0 0 4px; }
+    .ch-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.84em; color: var(--text-secondary); margin: 0 0 4px; }
+    .ch-legend span { display: inline-flex; gap: 6px; align-items: center; }
+    .ch-svg { display: block; width: 100%; height: auto; }
+    .ch-svg text { font-family: inherit; font-size: 11px; fill: var(--text-secondary); }
+    .ch-svg .lbl { fill: var(--text-primary); font-weight: 600; }
+    .ch-tip { position: absolute; pointer-events: none; background: #191919; color: #fff; font-size: 12px; padding: 6px 9px; border-radius: 6px; white-space: nowrap; z-index: 5; display: none; }
+    .ch-tip b { font-weight: 700; }
+    .ch-empty { padding: 30px; color: #777; }
+    .ch-row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+    table.lab td.out, .ch-off b { color: var(--bad); font-weight: 700; }
+    .ch-off { display: block; }
+  </style>
+</head>
+<body>
+
+  <div id="jopen-nav"></div>
+
+  <main class="jopen-pagina lab-main viz-root">
+    <h1>Control charts &amp; FTR</h1>
+    <nav class="jopen-tabs" role="tablist" aria-label="Reports" id="ch-tabs">
+      <button type="button" role="tab" data-tab="chart" aria-selected="false">Control charts</button>
+      <button type="button" role="tab" data-tab="ftr" aria-selected="false">FTR report</button>
+    </nav>
+    <div id="ch-no-access" class="lab-no-access" style="display:none;">You do not have access to the lab results. Ask an admin for view rights on "Lab" or "Batches &amp; batch reports".</div>
+
+    <!-- Control charts: one beer, one parameter -->
+    <section id="tab-chart" hidden>
+      <div class="lab-toolbar">
+        <label>Parameter <select id="cc-param"></select></label>
+        <label>Beer <select id="cc-beer"></select></label>
+        <div class="jopen-seg" role="group" aria-label="Place" id="cc-place">
+          <button type="button" data-place="" aria-pressed="true">All</button>
+          <button type="button" data-place="cellar" aria-pressed="false">Cellar</button>
+          <button type="button" data-place="hbt" aria-pressed="false">HBT</button>
+          <button type="button" data-place="end_product" aria-pressed="false">End product</button>
+        </div>
+        <label>Period <select id="cc-period">
+          <option value="year">This year</option><option value="13">Last 13 weeks</option><option value="52">Last 52 weeks</option><option value="lastyear">Last year</option>
+        </select></label>
+        <span class="lab-spacer"></span>
+        <div class="jopen-seg" role="group" aria-label="View" id="cc-view">
+          <button type="button" data-view="chart" aria-pressed="true">Chart</button>
+          <button type="button" data-view="table" aria-pressed="false">Table view</button>
+        </div>
+      </div>
+      <div class="ch-tiles" id="cc-tiles"></div>
+      <div class="ch-card" id="cc-card"><div class="ch-empty">Loading…</div></div>
+      <p class="lab-muted">Each point keeps the limits it was judged against, so the lines step where a spec or recipe target changed. Cpk is against the newest TL; 1.33 is the usual aim.</p>
+    </section>
+
+    <!-- Weekly FTR report -->
+    <section id="tab-ftr" hidden>
+      <div class="lab-toolbar">
+        <label>Year <select id="ftr-year"></select></label>
+        <label>Week <select id="ftr-week"></select></label>
+        <div class="jopen-seg" role="group" aria-label="Parameters" id="ftr-set">
+          <button type="button" data-set="all" aria-pressed="true">All physical</button>
+          <button type="button" data-set="no_oxygen" aria-pressed="false">Without oxygen</button>
+          <button type="button" data-set="oxygen" aria-pressed="false">Oxygen only</button>
+        </div>
+        <span class="lab-spacer"></span>
+        <div class="jopen-seg" role="group" aria-label="View" id="ftr-view">
+          <button type="button" data-view="chart" aria-pressed="true">Chart</button>
+          <button type="button" data-view="table" aria-pressed="false">Table view</button>
+        </div>
+      </div>
+      <div class="ch-tiles" id="ftr-tiles"></div>
+      <div class="ch-card" id="ftr-card"><div class="ch-empty">Loading…</div></div>
+      <p class="lab-muted">FTR per sample: the share of its values within TL (a warning still counts as right; taste is left out, as in the control charts workbook). FTR per week: the average over the samples. HBT = HBT stage, filling = end product. Click a week in the chart to see its off-spec samples.</p>
+      <h2 style="font-size:1.02em; margin:18px 0 8px;" id="ftr-off-title">Off-spec samples</h2>
+      <div class="lab-card"><table class="lab" id="ftr-off"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="lab.js"></script>
+  <script src="lab-report.js"></script>
+  <script src="nav.js"></script>
+  <script>
+    const LR = LabReport;
+    const page = { tab: 'chart', params: [], paramById: new Map(), cc: { place: '', view: 'chart', points: [], loaded: null }, ftr: { set: 'all', view: 'chart', samples: [], year: null, week: null } };
+    const $ = (id) => document.getElementById(id);
+    const NS = 'http://www.w3.org/2000/svg';
+    const PLACE_SELECT = 'id, sampled_at, stage, package_type, sample_type, location_note, batch_id, batches(batch_number, recipes!batches_recipe_id_fkey(name)), tanks(code), batch_hbts(tanks(code))';
+    const placeOf = (s) => [s.batch_hbts?.tanks?.code || s.tanks?.code, s.package_type, s.location_note].filter(Boolean).join(' · ') || labStageLabel(s.stage);
+    const dayText = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const fmt = (v, d) => v === null || v === undefined || !Number.isFinite(Number(v)) ? '–' : Number(v).toFixed(d);
+
+    function periodRange(kind, now = new Date()) {
+      const iso = (d) => LR.localDay(d);
+      const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
+      if (kind === 'year') return { from: `${now.getFullYear()}-01-01`, to: iso(tomorrow) };
+      if (kind === 'lastyear') return { from: `${now.getFullYear() - 1}-01-01`, to: `${now.getFullYear()}-01-01` };
+      const from = new Date(now); from.setDate(now.getDate() - 7 * Number(kind));
+      return { from: iso(from), to: iso(tomorrow) };
+    }
+
+    // ---------- tabs ----------------------------------------------------
+    function showTab(tab) {
+      page.tab = tab;
+      document.querySelectorAll('#ch-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+      ['chart', 'ftr'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
+      if (tab === 'chart') loadChart();
+      if (tab === 'ftr') loadFtr();
+    }
+    function bindSeg(id, attr, fn) {
+      $(id).querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+        $(id).querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        fn(b.dataset[attr]);
+      }));
+    }
+    function setSeg(id, attr, value) {
+      $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === value)));
+    }
+
+    // ---------- Control charts --------------------------------------------
+    async function loadChart() {
+      const paramId = Number($('cc-param').value);
+      const { from, to } = periodRange($('cc-period').value);
+      const key = `${paramId}|${from}|${to}`;
+      if (page.cc.loaded !== key) {
+        $('cc-card').innerHTML = '<div class="ch-empty">Loading…</div>';
+        const { data, error } = await fetchAllRows(supabaseClient.from('lab_results')
+          .select(`id, value_number, verdict, target, tl_low, cl_low, cl_high, tl_high, lab_samples!inner(${PLACE_SELECT})`)
+          .eq('parameter_id', paramId).not('value_number', 'is', null)
+          .gte('lab_samples.sampled_at', from + 'T00:00:00').lt('lab_samples.sampled_at', to + 'T00:00:00').order('id'));
+        if (error) { $('cc-card').innerHTML = `<div class="ch-empty">Could not load: ${escapeHtml(error.message)}</div>`; return; }
+        page.cc.points = data.filter(r => r.lab_samples.sample_type === 'beer').map(r => ({
+          id: r.id, value: Number(r.value_number), verdict: r.verdict,
+          target: r.target, tl_low: r.tl_low, cl_low: r.cl_low, cl_high: r.cl_high, tl_high: r.tl_high,
+          at: r.lab_samples.sampled_at, t: Date.parse(r.lab_samples.sampled_at), stage: r.lab_samples.stage,
+          batch: r.lab_samples.batches?.batch_number || '', beer: r.lab_samples.batches?.recipes?.name || '', place: placeOf(r.lab_samples),
+        })).sort((a, b) => a.t - b.t || a.id - b.id);
+        page.cc.loaded = key;
+        fillBeers();
+      }
+      renderChart();
+    }
+
+    // Beers measured on this parameter in the period, most samples first.
+    function fillBeers() {
+      const counts = new Map();
+      page.cc.points.forEach(p => { if (p.beer) counts.set(p.beer, (counts.get(p.beer) || 0) + 1); });
+      const sel = $('cc-beer');
+      const want = page.cc.wantBeer || sel.value;
+      const beers = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      sel.innerHTML = beers.map(([b, n]) => `<option value="${escapeHtml(b)}">${escapeHtml(b)} (${n})</option>`).join('') || '<option value="">No beers measured</option>';
+      if (beers.some(([b]) => b === want)) sel.value = want;
+      page.cc.wantBeer = null;
+    }
+
+    function chartPoints() {
+      const beer = $('cc-beer').value;
+      return page.cc.points.filter(p => p.beer === beer && (!page.cc.place || p.stage === page.cc.place));
+    }
+
+    function renderChart() {
+      const param = page.paramById.get(Number($('cc-param').value));
+      const pts = chartPoints();
+      const d = param ? (param.decimals ?? 2) : 2;
+      const unit = param && param.unit ? ' ' + param.unit : '';
+      const st = LR.controlStats(pts);
+      const tile = (k, v, s) => `<div class="ch-tile"><div class="k">${escapeHtml(k)}</div><div class="v">${v}</div><div class="s">${escapeHtml(s)}</div></div>`;
+      $('cc-tiles').innerHTML = st.n ? [
+        tile('Samples', st.n, `${dayText(pts[0].at)} – ${dayText(pts[pts.length - 1].at)}`),
+        tile('In spec', `${fmt(st.inSpecPct, 1)} %`, `${st.inSpec} within CL · ${st.warnings} between CL and TL`),
+        tile('Out of spec', st.out, 'outside TL'),
+        tile('Mean · SD', escapeHtml(fmt(st.mean, d) + unit), st.sd === null ? 'one sample' : `SD ${fmt(st.sd, d)}`),
+        tile('Cpk', st.cpk === null ? '–' : fmt(st.cpk, 2), st.cpk === null ? 'needs limits and 2+ samples' : 'against TL'),
+      ].join('') : '';
+      const title = `${$('cc-beer').value || '—'} · ${param ? param.name : ''}${page.cc.place ? ' · ' + labStageLabel(page.cc.place) : ''}`;
+      if (!pts.length) { $('cc-card').innerHTML = `<div class="ch-title">${escapeHtml(title)}</div><div class="ch-empty">No results for this choice.</div>`; return; }
+      if (page.cc.view === 'table') {
+        $('cc-card').innerHTML = `<div class="ch-title">${escapeHtml(title)}</div><div style="overflow:auto;"><table class="lab"><thead><tr><th>Sampled</th><th>Batch</th><th>Place</th><th class="n">Value</th><th class="n">TL−</th><th class="n">CL−</th><th class="n">Target</th><th class="n">CL+</th><th class="n">TL+</th><th>Verdict</th></tr></thead><tbody>` +
+          [...pts].reverse().map(p => `<tr><td>${escapeHtml(dayText(p.at))}</td><td>${escapeHtml(p.batch)}</td><td>${escapeHtml(p.place)}</td><td class="n${p.verdict === 'out_of_spec' ? ' out' : ''}">${fmt(p.value, d)}</td>
+            ${['tl_low', 'cl_low', 'target', 'cl_high', 'tl_high'].map(k => `<td class="n">${p[k] === null ? '' : fmt(p[k], d)}</td>`).join('')}<td><span class="lab-chip ${p.verdict}">${escapeHtml(LAB_VERDICTS[p.verdict] || p.verdict)}</span></td></tr>`).join('') + '</tbody></table></div>';
+        return;
+      }
+      $('cc-card').innerHTML = `<div class="ch-title">${escapeHtml(title)}</div>
+        <div class="ch-legend"><span><svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="var(--series-1)"/></svg>In spec</span>
+          <span><svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#fff" stroke="var(--series-1)" stroke-width="2"/></svg>Warning: past CL</span>
+          <span><svg width="12" height="12"><rect x="2" y="2" width="8" height="8" fill="var(--critical)"/></svg>Out of spec: past TL</span>
+          <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(--limit)" stroke-width="1.5"/></svg>TL</span>
+          <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(--limit)" stroke-width="1.5" stroke-dasharray="4 3"/></svg>CL</span>
+          <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(--target)" stroke-width="1.5"/></svg>Target</span></div>
+        <div id="cc-plot"></div><div class="ch-tip" id="cc-tip"></div>`;
+      drawControlChart($('cc-plot'), pts, d, unit);
+    }
+
+    function drawControlChart(host, pts, d, unit) {
+      const W = Math.max(640, host.clientWidth || 1100), H = 380, m = { l: 52, r: 86, t: 12, b: 30 };
+      const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+      const span = Math.max(t1 - t0, 86400e3), pad = span * 0.02;
+      const x = (t) => m.l + (t - (t0 - pad)) / (span + 2 * pad) * (W - m.l - m.r);
+      const ys = pts.flatMap(p => [p.value, p.tl_low, p.tl_high, p.cl_low, p.cl_high, p.target]).filter(v => v !== null && Number.isFinite(Number(v))).map(Number);
+      let lo = Math.min(...ys), hi = Math.max(...ys);
+      const ypad = (hi - lo || Math.abs(hi) || 1) * 0.06; lo -= ypad; hi += ypad;
+      const ticks = LR.niceTicks(lo, hi, 6);
+      lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+      const y = (v) => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
+      const parts = [];
+      // grid + y axis
+      ticks.forEach(v => parts.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, Math.max(0, Math.min(d, 3)))}</text>`));
+      // month ticks
+      const first = new Date(t0 - pad); first.setDate(1); first.setHours(0, 0, 0, 0);
+      for (let dt = new Date(first); dt.getTime() <= t1 + pad; dt.setMonth(dt.getMonth() + 1)) {
+        if (dt.getTime() < t0 - pad) continue;
+        const xx = x(dt.getTime());
+        parts.push(`<line x1="${xx}" x2="${xx}" y1="${H - m.b}" y2="${H - m.b + 4}" stroke="#bbb"/><text x="${xx + 3}" y="${H - m.b + 16}">${dt.toLocaleDateString('en-GB', { month: 'short' })}${dt.getMonth() === 0 ? ' ' + dt.getFullYear() : ''}</text>`);
+      }
+      // limit lines: step paths through each point's own limits
+      const LINES = [['tl_high', 'TL+', 'var(--limit)', ''], ['cl_high', 'CL+', 'var(--limit)', '4 3'], ['target', 'Target', 'var(--target)', ''], ['cl_low', 'CL−', 'var(--limit)', '4 3'], ['tl_low', 'TL−', 'var(--limit)', '']];
+      const ends = [];
+      for (const [k, label, color, dash] of LINES) {
+        let path = '', prev = null;
+        pts.forEach((p, i) => {
+          const v = p[k] === null || p[k] === undefined ? null : Number(p[k]);
+          const xa = i === 0 ? m.l : (x(pts[i - 1].t) + x(p.t)) / 2;
+          if (v === null) { prev = null; return; }
+          path += prev === null ? `M${xa},${y(v)}` : (prev !== v ? `L${xa},${y(prev)}L${xa},${y(v)}` : '');
+          prev = v;
+          if (i === pts.length - 1 || pts[i + 1][k] === null) path += `L${i === pts.length - 1 ? W - m.r : (x(p.t) + x(pts[i + 1].t)) / 2},${y(v)}`;
+        });
+        if (!path) continue;
+        parts.push(`<path d="${path}" fill="none" stroke="${color}" stroke-width="1.5"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`);
+        const lastV = [...pts].reverse().find(p => p[k] !== null && p[k] !== undefined);
+        if (lastV && pts[pts.length - 1][k] !== null) ends.push({ y: y(Number(lastV[k])), text: `${label} ${fmt(lastV[k], d)}` });
+      }
+      LR.spreadLabels(ends.map(e => e.y), 13, m.t + 4, H - m.b).forEach((yy, i) => parts.push(`<text x="${W - m.r + 6}" y="${yy + 4}">${escapeHtml(ends[i].text)}</text>`));
+      // points: blue dots, a hollow ring past CL, a red square past TL; a 2px surface ring
+      pts.forEach((p) => {
+        const cx = x(p.t), cy = y(p.value);
+        if (p.verdict === 'out_of_spec') parts.push(`<rect x="${cx - 4.5}" y="${cy - 4.5}" width="9" height="9" fill="var(--critical)" stroke="var(--surface-1)" stroke-width="1.5"/>`);
+        else if (p.verdict === 'warning') parts.push(`<circle cx="${cx}" cy="${cy}" r="4.5" fill="var(--surface-1)" stroke="var(--series-1)" stroke-width="2"/>`);
+        else parts.push(`<circle cx="${cx}" cy="${cy}" r="4" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="1.5"/>`);
+      });
+      // out-of-spec points named (selective labels: at most 6)
+      pts.filter(p => p.verdict === 'out_of_spec').slice(-6).forEach(p => parts.push(`<text class="lbl" x="${x(p.t) + 7}" y="${y(p.value) - 6}">${fmt(p.value, d)}</text>`));
+      // hit targets, larger than the marks
+      pts.forEach((p, i) => parts.push(`<circle cx="${x(p.t)}" cy="${y(p.value)}" r="9" fill="transparent" data-i="${i}" style="cursor:pointer"/>`));
+      host.innerHTML = `<svg class="ch-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Control chart">${parts.join('')}</svg>`;
+      const tip = $('cc-tip');
+      host.querySelectorAll('[data-i]').forEach(el => {
+        el.addEventListener('mouseenter', () => {
+          const p = pts[Number(el.dataset.i)];
+          tip.innerHTML = `<b>${escapeHtml(fmt(p.value, d) + unit)}</b> · ${escapeHtml(LAB_VERDICTS[p.verdict] || p.verdict)}<br>${escapeHtml(dayText(p.at))} · batch ${escapeHtml(p.batch)} · ${escapeHtml(p.place)}`;
+          const box = host.getBoundingClientRect(), r = el.getBoundingClientRect(), card = $('cc-card').getBoundingClientRect();
+          tip.style.display = 'block';
+          tip.style.left = Math.min(r.left - card.left + 12, card.width - tip.offsetWidth - 8) + 'px';
+          tip.style.top = (r.top - card.top - tip.offsetHeight - 6) + 'px';
+        });
+        el.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+      });
+    }
+
+    // ---------- FTR report ------------------------------------------------
+    async function loadFtr() {
+      const year = Number($('ftr-year').value);
+      if (page.ftr.year !== year) {
+        $('ftr-card').innerHTML = '<div class="ch-empty">Loading…</div>';
+        const { data, error } = await fetchAllRows(supabaseClient.from('lab_samples')
+          .select(`${PLACE_SELECT}, lab_results(parameter_id, value_number, value_bool, verdict, target, tl_low, tl_high)`)
+          .eq('sample_type', 'beer').gte('sampled_at', `${year - 1}-12-28T00:00:00`).lt('sampled_at', `${year + 1}-01-05T00:00:00`).order('id'));
+        if (error) { $('ftr-card').innerHTML = `<div class="ch-empty">Could not load: ${escapeHtml(error.message)}</div>`; return; }
+        page.ftr.samples = data.map(s => ({ ...s, results: (s.lab_results || []).map(r => ({ ...r, param: page.paramById.get(r.parameter_id) }))
+          .filter(r => r.param && r.param.category !== 'micro').map(r => ({ ...r, code: r.param.code })) }));
+        page.ftr.year = year;
+        page.ftr.week = null;
+      }
+      renderFtr();
+    }
+
+    const weekOf = (at) => isoWeek(LR.localDay(at));
+
+    function renderFtr() {
+      const year = page.ftr.year;
+      const weeks = LR.weeklyFtr(page.ftr.samples, weekOf, page.ftr.set).filter(w => w.year === year);
+      const sel = $('ftr-week');
+      if (!weeks.some(w => w.week === page.ftr.week)) page.ftr.week = weeks.length ? weeks[weeks.length - 1].week : null;
+      sel.innerHTML = [...weeks].reverse().map(w => `<option value="${w.week}"${w.week === page.ftr.week ? ' selected' : ''}>Week ${w.week}</option>`).join('') || '<option value="">No weeks</option>';
+      const cur = weeks.find(w => w.week === page.ftr.week);
+      const prev = cur ? weeks[weeks.indexOf(cur) - 1] : null;
+      const pct = (x) => x && x.ftr !== null ? `${fmt(x.ftr, 1)} %` : '–';
+      const tile = (k, key) => `<div class="ch-tile"><div class="k">${escapeHtml(k)}</div><div class="v">${cur ? pct(cur[key]) : '–'}</div>
+        <div class="s">${cur ? `${cur[key].n} sample${cur[key].n === 1 ? '' : 's'}` : ''}${prev ? ` · week ${prev.week} ${pct(prev[key])}` : ''}</div></div>`;
+      const weekSamples = page.ftr.samples.filter(s => { const w = weekOf(s.sampled_at); return w.year === year && w.week === page.ftr.week; });
+      const judged = weekSamples.filter(s => LR.sampleFtr(LR.pickResults(s.results, page.ftr.set)) !== null);
+      const off = LR.offSpec(judged, page.ftr.set);
+      $('ftr-tiles').innerHTML = tile('FTR total', 'total') + tile('FTR HBT', 'hbt') + tile('FTR filling', 'filling') +
+        `<div class="ch-tile"><div class="k">Off-spec samples</div><div class="v">${off.length} of ${judged.length}</div><div class="s">with at least one value past TL</div></div>`;
+      if (!weeks.length) { $('ftr-card').innerHTML = '<div class="ch-empty">No judged samples in this year.</div>'; }
+      else if (page.ftr.view === 'table') {
+        $('ftr-card').innerHTML = `<div class="ch-title">FTR % per week, ${year}</div><div style="overflow:auto;"><table class="lab"><thead><tr><th>Week</th><th class="n">Total</th><th class="n">n</th><th class="n">HBT</th><th class="n">n</th><th class="n">Filling</th><th class="n">n</th></tr></thead><tbody>` +
+          [...weeks].reverse().map(w => `<tr><td>${w.week}</td><td class="n">${pct(w.total)}</td><td class="n">${w.total.n}</td><td class="n">${pct(w.hbt)}</td><td class="n">${w.hbt.n}</td><td class="n">${pct(w.filling)}</td><td class="n">${w.filling.n}</td></tr>`).join('') + '</tbody></table></div>';
+      } else {
+        $('ftr-card').innerHTML = `<div class="ch-title">FTR % per week, ${year}</div>
+          <div class="ch-legend"><span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(--series-1)" stroke-width="2"/></svg>Total</span>
+            <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(--series-2)" stroke-width="2"/></svg>HBT</span>
+            <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(--series-3)" stroke-width="2"/></svg>Filling</span></div>
+          <div id="ftr-plot"></div><div class="ch-tip" id="ftr-tip"></div>`;
+        drawFtrChart($('ftr-plot'), weeks);
+      }
+      $('ftr-off-title').textContent = cur ? `Off-spec samples · week ${cur.week}` : 'Off-spec samples';
+      const decOf = (r) => r.param.decimals ?? 2;
+      const limitText = (r) => [r.tl_low !== null ? `TL− ${fmt(r.tl_low, decOf(r))}` : '', r.tl_high !== null ? `TL+ ${fmt(r.tl_high, decOf(r))}` : ''].filter(Boolean).join(' · ');
+      $('ftr-off').innerHTML = off.length ? `<thead><tr><th>Sampled</th><th>Batch</th><th>Beer</th><th>Place</th><th>Out of spec</th><th class="n">Sample FTR</th></tr></thead><tbody>` +
+        off.sort((a, b) => String(a.sample.sampled_at).localeCompare(String(b.sample.sampled_at))).map(({ sample: s, results }) => `<tr>
+          <td>${escapeHtml(dayText(s.sampled_at))}</td><td><b>${escapeHtml(s.batches?.batch_number || '')}</b></td><td>${escapeHtml(s.batches?.recipes?.name || '')}</td>
+          <td>${escapeHtml(labStageLabel(s.stage))} · ${escapeHtml(placeOf(s))}</td>
+          <td>${results.map(r => `<span class="ch-off">${escapeHtml(r.param.name)} <b>${r.value_bool !== null && r.value_number === null ? (r.value_bool ? 'Go' : 'No Go') : fmt(r.value_number, decOf(r))}</b> <span class="lab-lim" style="display:inline">${escapeHtml(limitText(r))}</span></span>`).join('')}</td>
+          <td class="n">${fmt(100 * LR.sampleFtr(LR.pickResults(s.results, page.ftr.set)), 0)} %</td></tr>`).join('') + '</tbody>'
+        : `<tbody><tr><td class="lab-empty">${cur ? 'No off-spec samples in this week.' : 'Choose a week.'}</td></tr></tbody>`;
+    }
+
+    function drawFtrChart(host, weeks) {
+      const W = Math.max(640, host.clientWidth || 1100), H = 320, m = { l: 44, r: 110, t: 12, b: 30 };
+      const maxWeek = Math.max(52, ...weeks.map(w => w.week));
+      const x = (wk) => m.l + (wk - 1) / (maxWeek - 1) * (W - m.l - m.r);
+      const vals = weeks.flatMap(w => [w.total.ftr, w.hbt.ftr, w.filling.ftr]).filter(v => v !== null);
+      const lo = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10), hi = 100;
+      const y = (v) => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
+      const parts = [];
+      for (let v = lo; v <= hi; v += 10) parts.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${v} %</text>`);
+      [1, 10, 20, 30, 40, 50].filter(wk => wk <= maxWeek).forEach(wk => parts.push(`<text x="${x(wk)}" y="${H - m.b + 16}" text-anchor="middle">wk ${wk}</text>`));
+      if (page.ftr.week) parts.push(`<rect x="${x(page.ftr.week) - 5}" y="${m.t}" width="10" height="${H - m.t - m.b}" fill="#f1efe8"/>`);
+      const SERIES = [['total', 'Total', 'var(--series-1)'], ['hbt', 'HBT', 'var(--series-2)'], ['filling', 'Filling', 'var(--series-3)']];
+      const ends = [];
+      for (const [k, label, color] of SERIES) {
+        let path = '', lastWeek = null;
+        weeks.forEach(w => {
+          if (w[k].ftr === null) return;
+          path += `${lastWeek !== null && w.week === lastWeek + 1 ? 'L' : 'M'}${x(w.week)},${y(w[k].ftr)}`;
+          lastWeek = w.week;
+        });
+        parts.push(`<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+        // lone weeks (no neighbour) still show as a dot
+        weeks.forEach((w, i) => {
+          if (w[k].ftr === null) return;
+          const nb = weeks.filter(o => Math.abs(o.week - w.week) === 1 && o[k].ftr !== null).length;
+          if (!nb) parts.push(`<circle cx="${x(w.week)}" cy="${y(w[k].ftr)}" r="3" fill="${color}"/>`);
+        });
+        const last = [...weeks].reverse().find(w => w[k].ftr !== null);
+        if (last) ends.push({ y: y(last[k].ftr), text: `${label} ${fmt(last[k].ftr, 1)} %`, x: x(last.week) });
+      }
+      LR.spreadLabels(ends.map(e => e.y), 14, m.t + 4, H - m.b).forEach((yy, i) => parts.push(`<text class="lbl" x="${Math.max(...ends.map(e => e.x)) + 8}" y="${yy + 4}">${escapeHtml(ends[i].text)}</text>`));
+      parts.push(`<line id="ftr-cross" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" stroke="#999" stroke-width="1" visibility="hidden"/>`);
+      parts.push(`<rect x="${m.l}" y="${m.t}" width="${W - m.l - m.r}" height="${H - m.t - m.b}" fill="transparent" id="ftr-hit" style="cursor:pointer"/>`);
+      host.innerHTML = `<svg class="ch-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="FTR per week">${parts.join('')}</svg>`;
+      const svg = host.querySelector('svg'), hit = host.querySelector('#ftr-hit'), cross = host.querySelector('#ftr-cross'), tip = $('ftr-tip');
+      const nearest = (evt) => {
+        const r = svg.getBoundingClientRect();
+        const wk = Math.round(((evt.clientX - r.left) * W / r.width - m.l) / (W - m.l - m.r) * (maxWeek - 1) + 1);
+        return weeks.reduce((best, w) => Math.abs(w.week - wk) < Math.abs(best.week - wk) ? w : best, weeks[0]);
+      };
+      hit.addEventListener('mousemove', (evt) => {
+        const w = nearest(evt);
+        cross.setAttribute('x1', x(w.week)); cross.setAttribute('x2', x(w.week)); cross.setAttribute('visibility', 'visible');
+        const pc = (s) => s.ftr === null ? '–' : `${fmt(s.ftr, 1)} % (n ${s.n})`;
+        tip.innerHTML = `<b>Week ${w.week}</b><br>Total ${pc(w.total)}<br>HBT ${pc(w.hbt)}<br>Filling ${pc(w.filling)}`;
+        const r = svg.getBoundingClientRect(), card = $('ftr-card').getBoundingClientRect();
+        const px = r.left - card.left + x(w.week) * r.width / W;
+        tip.style.display = 'block';
+        tip.style.left = (px + tip.offsetWidth + 16 > card.width ? px - tip.offsetWidth - 10 : px + 10) + 'px';
+        tip.style.top = (r.top - card.top + 20) + 'px';
+      });
+      hit.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; });
+      hit.addEventListener('click', (evt) => { page.ftr.week = nearest(evt).week; renderFtr(); });
+    }
+
+    // ---------- init ----------------------------------------------------
+    async function initChartsPage() {
+      const user = await getCurrentUser();
+      if (!user) return;
+      const canView = await magBekijkenModule('lab') || await magBekijkenModule('batches');
+      if (!canView) { $('ch-no-access').style.display = 'block'; $('ch-tabs').hidden = true; return; }
+      const { data: params, error } = await supabaseClient.from('lab_parameters').select('id, code, name, unit, category, value_type, decimals, sort_order, is_active').order('sort_order');
+      if (error) { $('ch-no-access').textContent = 'Could not load: ' + error.message; $('ch-no-access').style.display = 'block'; return; }
+      page.params = params;
+      page.paramById = new Map(params.map(p => [p.id, p]));
+      const chartable = params.filter(p => p.is_active && p.category === 'physical' && p.value_type === 'number');
+      $('cc-param').innerHTML = chartable.map(p => `<option value="${p.id}">${escapeHtml(p.name)}${p.unit ? ' (' + escapeHtml(p.unit) + ')' : ''}</option>`).join('');
+      const year = new Date().getFullYear();
+      $('ftr-year').innerHTML = [year, year - 1].map(y => `<option value="${y}">${y}</option>`).join('');
+      // A link from the batch report: ?beer=…&param=code&stage=…
+      const q = new URLSearchParams(location.search);
+      const wanted = chartable.find(p => p.code === q.get('param'));
+      if (wanted) $('cc-param').value = String(wanted.id);
+      if (q.get('beer')) page.cc.wantBeer = q.get('beer');
+      if (['cellar', 'hbt', 'end_product'].includes(q.get('stage'))) { page.cc.place = q.get('stage'); setSeg('cc-place', 'place', page.cc.place); }
+      $('cc-param').addEventListener('change', loadChart);
+      $('cc-period').addEventListener('change', loadChart);
+      $('cc-beer').addEventListener('change', renderChart);
+      bindSeg('cc-place', 'place', (v) => { page.cc.place = v; renderChart(); });
+      bindSeg('cc-view', 'view', (v) => { page.cc.view = v; renderChart(); });
+      $('ftr-year').addEventListener('change', loadFtr);
+      $('ftr-week').addEventListener('change', () => { page.ftr.week = Number($('ftr-week').value); renderFtr(); });
+      bindSeg('ftr-set', 'set', (v) => { page.ftr.set = v; renderFtr(); });
+      bindSeg('ftr-view', 'view', (v) => { page.ftr.view = v; renderFtr(); });
+      document.querySelectorAll('#ch-tabs [role=tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+      window.addEventListener('resize', () => { if (page.tab === 'chart') renderChart(); else renderFtr(); });
+      showTab(location.hash === '#ftr' ? 'ftr' : 'chart');
+    }
+    document.addEventListener('DOMContentLoaded', initChartsPage);
+  </script>
+</body>
+</html>

@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228e" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228f" />
 </head>
 <body class="br-page">
 
@@ -46,19 +46,20 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="recipe-values.js"></script>
-  <script src="batch-stages.js?v=20261228c"></script>
+  <script src="batch-stages.js?v=20261228f"></script>
   <script src="batch-ingredients.js"></script>
   <script src="stock-units.js"></script>
   <script src="order-picking.js"></script>
-  <script src="addition-lots.js?v=20261228"></script>
+  <script src="addition-lots.js?v=20261228f"></script>
   <script src="batch-brews.js?v=20261103"></script>
-  <script src="fermentation-log.js?v=20261228e"></script>
+  <script src="fermentation-log.js?v=20261228f"></script>
   <script src="processing.js?v=20261215b"></script>
-  <script src="dosed-amounts.js?v=20261228"></script>
+  <script src="dosed-amounts.js?v=20261228f"></script>
   <script src="splits.js"></script>
   <script src="dosing-checks.js"></script>
-  <script src="batch-report-shell.js?v=20261228c"></script>
-  <script src="batch-report-cards.js?v=20261228e"></script>
+  <script src="batch-report-shell.js?v=20261228f"></script>
+  <script src="batch-report-cards.js?v=20261228f"></script>
+  <script src="lab-release.js"></script>
   <script>
     const TRASH_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2.5 4h9M5.5 4V2.5h3V4M3.5 4l.6 8h5.8l.6-8"></path></svg>';
     const UNDO_TEXT = 'You can undo this right after deleting. The deletion is recorded in the audit trail.';
@@ -67,7 +68,7 @@
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
       sessions: [], comments: [], hbts: [], dosings: [], readings: [], transfers: [], incoming: [], brews: [], tanks: [],
       users: [], initialsOf: () => '', ferm: {}, packaging: {}, specs: {}, processSteps: {}, ingredients: [], names: {}, timings: [],
-      activeSessionId: null, commentDraft: false, movements: [],
+      activeSessionId: null, commentDraft: false, movements: [], labDecisions: [],
     };
     const fmt = (v, digits) => (v === null || v === undefined || v === '' ? '—'
       : Number(v).toLocaleString('en-GB', { maximumFractionDigits: digits ?? 2 }));
@@ -94,7 +95,7 @@
       const recipeId = page.ctx.batch.recipe_id;
       const one = (table) => supabaseClient.from(table).select('*').eq('recipe_id', recipeId).maybeSingle();
       const byBatch = (table) => supabaseClient.from(table).select('*').eq('batch_id', batchId);
-      const [sessions, comments, hbts, readings, transfers, brews, tanks, users, ferm, packaging, processSteps, ingredients, timings, fills, incoming, dosingChecks, specs, dosings] = await Promise.all([
+      const [sessions, comments, hbts, readings, transfers, brews, tanks, users, ferm, packaging, processSteps, ingredients, timings, fills, incoming, dosingChecks, specs, dosings, labDecisions] = await Promise.all([
         byBatch('processing_sessions').order('session_number'),
         byBatch('processing_comments').order('comment_time', { nullsFirst: false }).order('id'),
         byBatch('batch_hbts').order('sort_order').order('id'),
@@ -111,7 +112,9 @@
         supabaseClient.from('batch_dosing_checks').select('*').eq('batch_id', batchId).not('batch_hbt_id', 'is', null),
         one('recipe_specs'),   // CO2 specs bottle / can / keg (Recipe › Specifications)
         byBatch('batch_ingredient_dosings'),   // changed dosed amounts (dosed-amounts.js)
+        supabaseClient.from('lab_hbt_decisions').select('id, batch_hbt_id, decision, reason, decided_at, decided_by').eq('batch_id', batchId).order('id'),   // Lab release / block (lab-release.js)
       ]);
+      page.labDecisions = labDecisions.error ? [] : labDecisions.data;
       page.fills = fills.error ? [] : fills.data;
       page.dosings = dosings.error ? [] : dosings.data;
       for (const res of [sessions, comments, hbts, readings, transfers, brews, tanks, ingredients, dosingChecks]) if (res.error) throw res.error;
@@ -304,15 +307,6 @@
         co2_target: last ? last.co2_target : (hbt.intended_formats[0] || null),
       }, page.readings);
       if (reading) renderSoon(`[data-reading="${reading.id}"][data-field="level_hl"]`);
-    }
-
-    async function toggleRelease(hbt) {
-      if (hbt.released_at) {
-        const ok = await confirmDialog({ title: `Undo the release of HBT ${hbtName(hbt)}?`, text: 'The HBT is then no longer released. This is recorded in the audit trail.', okLabel: 'Undo release' });
-        if (!ok) return;
-        return saveRow('batch_hbts', hbt, { released_at: null, released_by: null });
-      }
-      return saveRow('batch_hbts', hbt, { released_at: new Date().toISOString(), released_by: page.user.id });
     }
 
     async function saveDraftComment() {
@@ -805,9 +799,14 @@
             ${transport ? `<div class="br-field pr-field"><span class="br-label">For</span><div class="pr-text"><b>Tank beer</b> <span class="pr-transport-badge">transport tank</span></div></div>`
             : `<div class="br-field pr-field"><span class="br-label">Intended for</span><div class="br-seg" role="group">
               ${hbtFormatChoices(PACKAGE_FORMATS, h.intended_formats).map((f) => `<button type="button" data-format="${f.code}" data-hbt="${h.id}" class="${h.intended_formats.includes(f.code) ? 'on' : ''}"${dis()}>${f.label}</button>`).join('')}</div></div>`}
-            <div class="br-field pr-field"><span class="br-label">Release</span>
-              <button type="button" class="pr-release${h.released_at ? ' on' : ''}" data-release="${h.id}" aria-pressed="${h.released_at ? 'true' : 'false'}"${dis()}>
-                ${h.released_at ? `✓ Released · ${escapeHtml(page.initialsOf(h.released_by))} ${stamp(h.released_at)}` : 'Mark as released'}</button></div>
+            <div class="br-field pr-field"><span class="br-label">Release (Lab)</span>
+              ${(() => {   // Lab releases or blocks in the Quality tab (step 9); a blocked HBT cannot start filling
+                const rel = hbtReleaseState(h, page.labDecisions);
+                const at = rel.last ? rel.last.decided_at : h.released_at;
+                const cls = rel.state === 'released' ? ' on' : rel.state === 'blocked' ? ' blocked' : '';
+                return `<a class="pr-release${cls}" data-release-state="${rel.state}" href="batch-quality.html?id=${page.ctx.batch.id}" title="Lab releases or blocks this HBT in the Quality tab">
+                  ${rel.state === 'released' ? '✓ ' : rel.state === 'blocked' ? '⛔ ' : ''}${escapeHtml(hbtReleaseLabel(rel, page.initialsOf))}${rel.state !== 'waiting' && at ? ' · ' + stamp(at) : ''}</a>`;
+              })()}</div>
             <div class="pr-endval"><div class="br-label">End value</div>
               <b>${end && end.level_hl !== null ? `${fmt(end.level_hl, 1)} hl · ${fmt(end.o2_ppb)} ppb · ${fmt(end.co2_gl)} g/l` : '—'}</b></div>
             ${page.canDelete ? `<button class="br-del" type="button" data-delete-hbt="${h.id}" aria-label="Delete HBT">${TRASH_ICON}</button>` : ''}
@@ -1003,8 +1002,6 @@
           const next = h.intended_formats.includes(code) ? h.intended_formats.filter((x) => x !== code) : [...h.intended_formats, code];
           return saveRow('batch_hbts', h, { intended_formats: PACKAGE_FORMATS.map((f) => f.code).filter((c) => next.includes(c)) });
         }
-        const rel = t.closest('button[data-release]');
-        if (rel) return toggleRelease(page.hbts.find((x) => x.id === Number(rel.dataset.release)));
         const addR = t.closest('button[data-add-reading]');
         if (addR) return addReading(page.hbts.find((x) => x.id === Number(addR.dataset.addReading)));
         const delR = t.closest('button[data-delete-reading]');

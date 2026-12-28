@@ -191,8 +191,10 @@ window).
 - Comments processing (rows) with the recipe processing note; Tasting
   (comment, Go / Not go).
 - **Bright beer tanks (HBT)**, blocks stacked full width ("Add HBT"): HBT,
-  filled in session(s), Intended for (Bottle/Can/Keg), **Release** button
-  ("Mark as released" → "Released · <initials> <date time>"), end value;
+  filled in session(s), Intended for (Bottle/Can/Keg), **Release (Lab)**:
+  read-only since Lab step 9 ("Waiting for Lab" / "Released by Lab · <initials>
+  <date time>" / "Blocked by Lab: <reason>"), set by Lab in the Quality tab
+  and linked there; end value;
   readings table: #, Session, HL, O2, CO2, CO2 target, Spec status, Comments.
 - **Total measured volumes**: per HBT: intended for, end HL/O2/CO2 +
   operator inputs Avg. in-line O2, Avg. PU, Avg. turbidity, Avg. flow; total

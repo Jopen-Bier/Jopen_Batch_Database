@@ -12,7 +12,24 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228e" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228f" />
+  <style>
+    /* Lab requests: button in the section head, LAB badge on the tile, the list dialog */
+    .ac-lab-btn { border: 1px solid var(--br-line); background: #fff; color: var(--br-hop-dark); border-radius: 14px; padding: 3px 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; min-height: 28px; }
+    .ac-lab-btn b { margin-left: 4px; }
+    .ac-lab-btn.overdue { background: var(--br-alert); border-color: var(--br-alert); color: #fff; }
+    .ac-lab { font-size: 10px; font-weight: 800; letter-spacing: .04em; color: #fff; background: #4a6b8a; border-radius: 6px; padding: 0 5px; margin-left: 6px; }
+    .ac-lab.overdue { background: var(--br-alert); }
+    .ac-blocked { font-size: 10px; font-weight: 800; letter-spacing: .04em; color: #fff; background: #a33f2c; border-radius: 6px; padding: 0 5px; margin-left: 6px; white-space: nowrap; }
+    .br-dialog.ac-lab-dialog { max-width: 560px; max-height: 85vh; overflow: auto; }
+    .ac-req { border: 1px solid var(--br-line-soft); border-radius: 8px; padding: 10px 12px; display: flex; gap: 12px; align-items: flex-start; }
+    .ac-req.overdue { border-color: var(--br-alert); background: #fdf3f0; }
+    .ac-req-main { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+    .ac-req-main .muted { color: var(--br-muted); font-size: 12px; }
+    .ac-req-due { font-weight: 700; font-size: 12px; }
+    .ac-req.overdue .ac-req-due { color: var(--br-alert-text); }
+    .ac-req .br-primary { margin-left: 0; white-space: nowrap; }
+  </style>
 </head>
 <body class="br-page">
 
@@ -47,10 +64,16 @@
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
-  <script src="batch-stages.js?v=20261228c"></script>
-  <script src="batch-report-shell.js?v=20261228c"></script>
+  <script src="batch-stages.js?v=20261228f"></script>
+  <script src="batch-report-shell.js?v=20261228f"></script>
+  <script src="lab.js"></script>
+  <script src="lab-release.js"></script>
   <script>
     let allRows = [];
+    // Open lab requests (Lab asks the floor for a sample); empty when the Lab module is not there.
+    let labRequests = [];
+    let blockedHbts = [];   // Lab blocks (step 9): [{ batch_id, code, reason }] of HBTs whose newest decision is a block
+    let canTakeSamples = false;
     const view = { q: '', location: '', attentionOnly: false, stages: [] };
 
     function showMessage(text, isError) {
@@ -76,6 +99,23 @@
       return batches.data.filter((b) => stageById.has(b.id)).map((b) => toBatchRow(b, stageById.get(b.id)));
     }
 
+    async function loadLabRequests() {
+      const { data, error } = await supabaseClient.from('lab_requests')
+        .select('id, batch_id, stage, sample_point, package_type, reason, due_at, status, created_at, tanks(code), batch_hbts(tanks(code)), lab_request_parameters(lab_parameters(name, sort_order))')
+        .eq('status', 'open').order('id');
+      labRequests = error ? [] : data;   // no Lab tables or no rights: no requests shown
+    }
+
+    async function loadBlockedHbts() {
+      const since = new Date(Date.now() - 180 * 86400e3).toISOString();
+      const { data, error } = await fetchAllRows(supabaseClient.from('lab_hbt_decisions')
+        .select('id, batch_id, batch_hbt_id, decision, reason, batch_hbts(tanks(code))').gte('decided_at', since).order('id'));
+      if (error) { blockedHbts = []; return; }
+      const hbtIds = [...new Set(data.map((d) => d.batch_hbt_id))];
+      blockedHbts = hbtIds.map((id) => ({ id, rel: hbtReleaseState({ id }, data) })).filter((x) => x.rel.state === 'blocked')
+        .map((x) => ({ batch_id: x.rel.last.batch_id, code: x.rel.last.batch_hbts?.tanks?.code || 'HBT', reason: x.rel.last.reason }));
+    }
+
     function tileHtml(row) {
       const lines = tileLines(row);
       const issue = row.attention[0] || '';
@@ -90,6 +130,8 @@
           <span class="br-tile-no">${escapeHtml(row.batchNumber)}</span>
           ${row.alsoIn ? `<span class="br-also" title="Also in ${escapeHtml(stageInfo(row.stage).label)}">also ${escapeHtml(stageInfo(row.stage).short)}</span>` : ''}
           ${row.location === 'jk' ? '<span class="br-jk">JK</span>' : ''}
+          ${((bl) => bl.length ? `<span class="ac-blocked" title="${escapeHtml(bl.map((b) => `${b.code} blocked by Lab: ${b.reason}`).join(' · '))}">⛔ BLOCKED</span>` : '')(blockedHbts.filter((b) => b.batch_id === row.id))}
+          ${((reqs) => reqs.length ? `<span class="ac-lab${reqs.some(r => labRequestState(r) === 'overdue') ? ' overdue' : ''}" title="${reqs.length} lab request${reqs.length === 1 ? '' : 's'}">LAB</span>` : '')(row.alsoIn ? [] : labRequests.filter(r => r.batch_id === row.id))}
         </div>
         <div class="br-tile-name">${escapeHtml(row.name)}</div>
         <div class="br-tile-line">${escapeHtml(lines.line1)}</div>
@@ -110,7 +152,9 @@
       document.getElementById('ac-attention-text').textContent = `Needs attention · ${result.attentionTotal}`;
       document.getElementById('ac-attention').classList.toggle('on', view.attentionOnly);
 
+      const labBySection = labRequestsBySection(result.sections, labRequests);
       document.getElementById('ac-sections').innerHTML = result.sections.map((sec) => {
+        const lab = labBySection.get(sec.key);
         const groupsHtml = sec.groups.map((g) => `
           ${g.label ? `<div class="br-group-label">${escapeHtml(g.label)} · ${g.items.length}</div>` : ''}
           ${g.items.length
@@ -121,6 +165,7 @@
             <h2>${escapeHtml(sec.title)}</h2>
             <span class="br-count">${sec.count}</span>
             ${sec.attentionCount ? `<span class="br-alert-count">! ${sec.attentionCount}</span>` : ''}
+            ${lab && lab.requests.length ? `<button type="button" class="ac-lab-btn${lab.overdue ? ' overdue' : ''}" data-lab-section="${escapeHtml(sec.key)}">Lab requests<b>${lab.requests.length}</b></button>` : ''}
             <span class="br-rule">${escapeHtml(sec.rule)}</span>
           </div>
           ${groupsHtml}
@@ -128,7 +173,60 @@
       }).join('');
     }
 
+    // The open requests of one section, oldest due first; "Sample taken" registers the sample for Lab.
+    function openLabRequests(sectionKey) {
+      const result = groupActiveBatches(allRows, view);
+      const sec = result.sections.find((s) => s.key === sectionKey);
+      const lab = labRequestsBySection(result.sections, labRequests).get(sectionKey);
+      if (!sec || !lab) return;
+      const rowById = new Map(sec.groups.flatMap((g) => g.items).map((r) => [r.id, r]));
+      const overlay = document.createElement('div');
+      overlay.className = 'br-dialog-overlay';
+      const reqHtml = (r) => {
+        const row = rowById.get(r.batch_id) || {};
+        const state = labRequestState(r);
+        const tank = r.batch_hbts?.tanks?.code || r.tanks?.code || '';
+        const analyses = (r.lab_request_parameters || []).map((x) => x.lab_parameters).filter(Boolean)
+          .sort((a, b) => a.sort_order - b.sort_order).map((p) => p.name).join(', ');
+        return `<div class="ac-req${state === 'overdue' ? ' overdue' : ''}" data-req="${r.id}">
+          <div class="ac-req-main">
+            <div><b>${escapeHtml(row.batchNumber || '')}</b> ${escapeHtml(row.name || '')}${tank ? ' · ' + escapeHtml(tank) : ''} · ${escapeHtml(labStageLabel(r.stage))}${r.package_type ? ' · ' + escapeHtml(r.package_type) : ''}</div>
+            ${r.sample_point ? `<div>Sample point: ${escapeHtml(r.sample_point)}</div>` : ''}
+            <div class="muted">${escapeHtml(analyses || 'Analyses: see Lab')}${r.reason ? ' · ' + escapeHtml(r.reason) : ''}</div>
+            <div class="ac-req-due">${state === 'overdue' ? 'Overdue · ' : 'Due '}${escapeHtml(labDueText(r.due_at))}</div>
+          </div>
+          ${canTakeSamples ? `<button type="button" class="br-primary" data-take="${r.id}">Sample taken</button>` : ''}
+        </div>`;
+      };
+      overlay.innerHTML = `<div class="br-dialog ac-lab-dialog" role="dialog" aria-modal="true" aria-labelledby="ac-lab-title">
+        <div class="br-dialog-title" id="ac-lab-title">Lab requests · ${escapeHtml(sec.title)}</div>
+        <div class="br-dialog-text">Lab asks for these samples. Take the sample, bring it to the lab and mark it here: Lab then sees it in its result entry.</div>
+        ${lab.requests.map(reqHtml).join('')}
+        <p class="br-save" id="ac-lab-msg"></p>
+        <div class="br-dialog-buttons"><button type="button" class="br-ghost" id="ac-lab-close">Close</button></div>
+      </div>`;
+      document.body.appendChild(overlay);
+      const close = () => overlay.remove();
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+      overlay.querySelector('#ac-lab-close').addEventListener('click', close);
+      overlay.querySelectorAll('[data-take]').forEach((btn) => btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        const { error } = await supabaseClient.rpc('lab_request_taken', { p_request_id: Number(btn.dataset.take) });
+        const msg = overlay.querySelector('#ac-lab-msg');
+        if (error) { msg.textContent = 'Could not save: ' + error.message; msg.className = 'br-save error'; btn.disabled = false; return; }
+        labRequests = labRequests.filter((r) => r.id !== Number(btn.dataset.take));
+        btn.closest('.ac-req').remove();
+        msg.textContent = 'Saved: Lab sees the sample now.'; msg.className = 'br-save ok';
+        render();
+        if (!overlay.querySelector('.ac-req')) setTimeout(close, 900);
+      }));
+    }
+
     function bindControls() {
+      document.getElementById('ac-sections').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-lab-section]');
+        if (btn) openLabRequests(btn.dataset.labSection);
+      });
       document.getElementById('ac-search').addEventListener('input', (e) => { view.q = e.target.value; render(); });
       document.getElementById('ac-attention').addEventListener('click', () => { view.attentionOnly = !view.attentionOnly; render(); });
       document.getElementById('ac-summary').addEventListener('click', (e) => {
@@ -150,6 +248,7 @@
     async function initActiveBatchesPage() {
       // The batches load while the user and rights load (RLS guards the data).
       const loading = loadActiveBatches().then((rows) => ({ rows }), (err) => ({ err }));
+      const labLoading = Promise.all([loadLabRequests(), loadBlockedHbts()]).catch(() => {});
       const user = await getCurrentUser();
       if (!user) return; // nav.js redirects to login
       if (!(await magBekijkenModule('batches'))) {
@@ -162,6 +261,8 @@
         return;
       }
       allRows = loaded.rows;
+      canTakeSamples = (await magBewerkenModule('batches')) || (await magBewerkenModule('lab'));
+      await labLoading;
       showMessage('');
       document.getElementById('ac-toolbar').style.display = '';
       bindControls();

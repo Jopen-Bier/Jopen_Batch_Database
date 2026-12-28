@@ -57,6 +57,18 @@
     .vital-tabel input[type=text] { width: 100%; box-sizing: border-box; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.92em; }
     .vital-tabel input[type=text].vital-num { width: 80px; text-align: right; }
     #vital-consumption { max-width: 120px; }
+    /* Spec bible (lab-spec-admin.js) */
+    table.cat-tabel.spec-tabel { min-width: 1060px; }
+    .spec-tabel th, .spec-tabel td { padding: 6px 5px; }
+    .spec-tabel input[type=text] { width: 100%; min-width: 96px; box-sizing: border-box; padding: 4px 6px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.92em; }
+    .spec-tabel input.spec-num { width: 58px; min-width: 58px; text-align: right; }
+    .spec-tabel tr.spec-inactive td { color: #999; }
+    .spec-unit { color: #888; font-size: 0.85em; }
+    .spec-add { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; margin: 8px 0 12px; }
+    .spec-add label { display: flex; flex-direction: column; gap: 3px; font-size: 0.82em; color: #555; }
+    .spec-add input, .spec-add select { padding: 5px 7px; border: 1px solid #ccc; border-radius: 4px; font-size: 0.95em; }
+    .spec-add-wide { grid-column: span 2; }
+    #spec-stages { margin: 6px 0 4px; }
     table.cat-tabel th, table.cat-tabel td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #eee; font-size: 0.9em; }
     table.cat-tabel td.cat-check { text-align: center; }
     /* Cellar action tags: fold-out for tags with a function */
@@ -159,6 +171,14 @@
           <p class="uitleg">Values for the VITAL calculation of possible cross-contamination (allergen, may contain, reference dose). Action limit (mg/kg beer) = reference dose (mg allergen protein, ED05) ÷ consumption size (kg beer per occasion). Sulphites are not VITAL: they have a fixed legal limit (10 mg/kg as SO₂). Every change is logged (who and when).</p>
           <div id="vital-content"><p class="jopen-subtitel">Loading…</p></div>
           <p id="vital-message" class="jopen-form-melding"></p>
+        </div>
+
+        <!-- Section: Spec bible (Quality Assurance, module settings_qa; lab-spec-admin.js) -->
+        <div class="settings-sectie" id="sectie-spec-bible" data-titel="Spec bible">
+          <h2>Spec bible</h2>
+          <p class="uitleg">The allowed deviation (TL−, CL−, CL+, TL+) per lab parameter and stage, optionally per band of the beer's own target, oxygen group or package. The target of a beer comes from its recipe spec and is changed only in the recipe. Every change is logged (who and when).</p>
+          <div id="spec-bible-content"><p class="jopen-subtitel">Loading…</p></div>
+          <p id="spec-bible-message" class="jopen-form-melding"></p>
         </div>
 
         <!-- Sectie: Water -->
@@ -270,6 +290,8 @@
   <script src="nav.js"></script>
   <script src="water-salts.js"></script>
   <script src="allergens.js"></script>
+  <script src="lab.js"></script>
+  <script src="lab-spec-admin.js"></script>
   <script>
     // Adding a section: add an entry here (id must match the element id in
     // the HTML, without the 'sectie-' prefix), give it a group from
@@ -293,6 +315,7 @@
       { id: 'cellar-plan', group: 'Cellar & fermentation', titel: 'Cellar plan', laadFn: loadCellarPlanSection },
       { id: 'action-tags', group: 'Cellar & fermentation', titel: 'Cellar action tags', laadFn: loadActionTagsSection },
       { id: 'vital', group: 'Quality Assurance', titel: 'VITAL calculation', laadFn: loadVitalSection },
+      { id: 'spec-bible', group: 'Quality Assurance', titel: 'Spec bible', laadFn: loadSpecBibleSection },
       { id: 'eenheden', group: 'General', titel: 'Units', laadFn: laadEenhedenSectie },
       // Breweries and Suppliers: only a link to suppliers.html now (nothing to load).
       { id: 'breweries', group: 'General', titel: 'Breweries', laadFn: () => {} },
