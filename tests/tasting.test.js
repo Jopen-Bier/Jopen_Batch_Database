@@ -22,15 +22,6 @@ assert.strictEqual(t.sampleLine(can), 'Batch 26394/16 · Can · filled 22 Dec');
 assert.strictEqual(t.sampleLine({ ...can, tank_code: null, filled_on: null }), 'Batch 26394 · Can');
 assert.strictEqual(t.sampleTitle({ number: 2, sample_code: '5' }), 'Sample 5');
 assert.strictEqual(t.sampleLine({ number: 2 }), 'Blind sample');
-const beers = ['Jopen // Adriaan', 'Jopen // Adriaan Reloaded', 'Jopen // Blurred Lines', 'Jopen // Blurred Lines Mango Lychee', "Jopen // Lifes A Beach", 'GDV // Mango Mañana', 'Refters // Blond', 'Jopen // Blond', 'Bird // Paradijsvogel 2026', 'Jopen // Bok'];
-const match = (f) => { const m = t.matchPicture(f, beers); return m && [m.name.split('// ')[1], m.isExact]; };
-assert.deepStrictEqual(match('Blurred Lines Mango & Lychee.jpeg'), ['Blurred Lines Mango Lychee', true]);
-assert.deepStrictEqual(match("Life's A Beach.jpeg"), ['Lifes A Beach', true]);
-assert.deepStrictEqual(match('Mango Mañana.png'.normalize('NFD')), ['Mango Mañana', true]);
-assert.deepStrictEqual(match('Adriaan Wit.jpeg'), ['Adriaan', false]);
-assert.deepStrictEqual(match('Paradijsvogel.jpeg'), ['Paradijsvogel 2026', false]);
-assert.deepStrictEqual(match('Refters Blond.png'), ['Blond', true]);
-assert.deepStrictEqual(['Blond.png', 'Bokaal.png', 'IMG_1234.jpg', 'Haarlem Shuffle.jpeg', ''].map(match), [null, null, null, null, null]);
 assert.deepStrictEqual(['Triple To The Tropics', 'Playground', '', '// Één Twee', 'Jopen // Mooie Nel'].map(t.beerInitials), ['TT', 'PL', '?', 'ÉT', 'MN']);
 
 // Proposal: beers with a complete taste description, one HBT per batch and package

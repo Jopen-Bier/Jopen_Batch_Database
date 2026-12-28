@@ -66,6 +66,7 @@ const JOPEN_MODULE_GROEPEN = [
   { naam: 'Sensory', items: [
       { naam: 'Tasting', href: 'tasting.html', moduleKey: 'tasting' },
       { naam: 'Manage tests', href: 'tasting-admin.html', moduleKey: 'tasting', needsEdit: true },
+      { naam: 'Reports', href: 'tasting-reports.html', moduleKey: 'tasting', needsEdit: true },
   ]},
   { naam: 'Lab', items: [
       // Lab: result entry, status by tank and physical results (module lab)

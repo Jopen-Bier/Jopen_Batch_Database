@@ -56,6 +56,11 @@
           <p class="jopen-tegel-omschrijving">New tests, results, taste profiles and the aroma list.</p>
           <span class="jopen-tegel-status actief">Active</span>
         </a>
+        <a class="jopen-tegel" href="tasting-reports.html" id="tile-tasting-reports" style="display:none;">
+          <div class="jopen-tegel-titel">Reports</div>
+          <p class="jopen-tegel-omschrijving">Results per batch, scores over time and attendance.</p>
+          <span class="jopen-tegel-status actief">Active</span>
+        </a>
       </div>
     </div>
 
@@ -206,7 +211,7 @@
       }
       if (gebruiker && await magBekijkenModule('tasting')) {
         document.getElementById('group-tasting').style.display = '';
-        if (await magBewerkenModule('tasting')) document.getElementById('tile-tasting-admin').style.display = '';
+        if (await magBewerkenModule('tasting')) ['tile-tasting-admin', 'tile-tasting-reports'].forEach((id) => { document.getElementById(id).style.display = ''; });
       }
       if (gebruiker && (await magBekijkenModule('products') || await magBekijkenModule('packaging'))) {
         document.getElementById('tile-packaged-goods').style.display = '';
