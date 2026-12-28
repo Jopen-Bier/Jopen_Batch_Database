@@ -137,7 +137,7 @@
     async function loadMovements() {
       if (!fromStock() && !page.ingredients.some((r) => asksStockLot(page.ctx, r))) { page.movements = []; return; }
       const { data, error } = await supabaseClient.from('stock_movements')
-        .select('id, lot_id, quantity, batch_ingredient_id, source, dosing_check_id, lots(lot_code)')
+        .select('id, lot_id, quantity, batch_ingredient_id, source, dosing_check_id, log_entry_tag_id, lots(lot_code)')
         .eq('batch_id', page.ctx.batch.id).eq('source', 'addition').order('id');
       page.movements = error ? [] : data || [];
     }
@@ -148,7 +148,8 @@
       batchId: page.ctx.batch.id, checks: page.dosingChecks, userId: page.user.id, canEdit: page.canEdit,
       saveStatus: page.save, initialsOf: page.initialsOf,
       // batch from stock, or an older active batch with an empty lot (asksStockLot, Jaap 28-12)
-      withLots: (lineId) => asksStockLot(page.ctx, page.ingredients.find((r) => r.id === lineId)),
+      // a line booked by hand on the Overview asks no lot again at the tick
+      withLots: (lineId) => asksStockLot(page.ctx, page.ingredients.find((r) => r.id === lineId)) && !bookedByHand(page.movements, lineId),
       tickWithLots, untickWithLots,
     }), renderSoon);
 
