@@ -76,6 +76,11 @@
     .lab-dialog input[type=text], .lab-dialog input[type=datetime-local], .lab-dialog select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 0.95em; width: 100%; box-sizing: border-box; font-family: inherit; }
     .lab-dialog label.lab-wide { margin-top: 10px; }
     .lab-dialog [hidden] { display: none !important; }
+    .lab-imp { padding: 14px 18px; }
+    .lab-imp h3 { margin: 0 0 4px; font-size: 1.05em; }
+    .lab-imp details { margin: 8px 0; font-size: 0.9em; }
+    .lab-imp summary { cursor: pointer; color: #444; }
+    .lab-imp-list { margin: 6px 0 0; padding-left: 20px; max-height: 260px; overflow: auto; color: #555; }
     .lab-params { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 12px; }
     .lab-params-group { grid-column: 1 / -1; font-size: 0.78em; text-transform: uppercase; color: #666; margin-top: 6px; }
     .lab-params label { font-size: 0.9em; display: flex; gap: 6px; align-items: center; }
@@ -94,6 +99,7 @@
       <button type="button" role="tab" data-tab="entry" aria-selected="false" hidden>Result entry <span class="jopen-tab-count" id="lab-count-entry"></span></button>
       <button type="button" role="tab" data-tab="status" aria-selected="false">Status by tank</button>
       <button type="button" role="tab" data-tab="results" aria-selected="false">Physical results</button>
+      <button type="button" role="tab" data-tab="import" aria-selected="false" hidden>Excel import</button>
     </nav>
 
     <div id="lab-no-access" class="lab-no-access" style="display:none;">You do not have access to the Lab results. Ask an admin for view rights on "Lab" or "Batches &amp; batch reports".</div>
@@ -147,12 +153,24 @@
       <div class="lab-card"><table class="lab" id="lab-results-table"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
       <p class="lab-muted">Each value shows target ± CL / TL. The target comes from the recipe spec, CL and TL from the spec bible. FTR = share of judged values within TL.</p>
     </section>
+
+    <!-- Excel import (Lab edit rights): the Metingen sheet of the control charts workbook -->
+    <section id="tab-import" hidden>
+      <p class="lab-muted" style="margin-top:14px;">Reads the <b>Metingen</b> sheet of the control charts workbook (.xlsm or .xlsx). Only rows of batches that are in JERP are imported, with the limits they had in Excel. Rows that are already in are skipped, so the same (longer) file can be imported again until the switch to JERP.</p>
+      <div class="lab-toolbar">
+        <input type="file" id="imp-file" accept=".xlsx,.xlsm" aria-label="Control charts workbook" />
+        <span class="lab-muted" id="imp-state"></span>
+      </div>
+      <div id="imp-preview"></div>
+    </section>
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <script src="lab.js"></script>
+  <script src="lab-import.js"></script>
   <script src="nav.js"></script>
   <script>
     const page = {
@@ -226,10 +244,10 @@
 
     // ---------- tabs ----------------------------------------------------
     function showTab(tab) {
-      if (tab === 'entry' && !page.canEdit) tab = 'status';
+      if ((tab === 'entry' || tab === 'import') && !page.canEdit) tab = 'status';
       page.tab = tab;
       document.querySelectorAll('#lab-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-      ['entry', 'status', 'results'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
+      ['entry', 'status', 'results', 'import'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
       if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
       render();
     }
@@ -615,6 +633,110 @@
       render();
     }
 
+    // ---------- Excel import ----------------------------------------------
+    // A cell as a plain value: formulas give their result, rich text its text.
+    function cellValue(v) {
+      if (v === null || v === undefined) return null;
+      if (v instanceof Date || typeof v !== 'object') return v;
+      if ('result' in v) return cellValue(v.result);
+      if (Array.isArray(v.richText)) return v.richText.map(t => t.text).join('');
+      if ('text' in v) return v.text;
+      if ('error' in v) return null;
+      return null;
+    }
+
+    async function readMetingen(file) {
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(await file.arrayBuffer());
+      const ws = wb.getWorksheet('Metingen');
+      if (!ws) throw new Error('This file has no sheet "Metingen".');
+      const rows = [];
+      ws.eachRow({ includeEmpty: true }, (row, n) => {
+        // ExcelJS rows are 1-based: index 1 is column A.
+        rows[n - 1] = row.values.slice(1).map(cellValue);
+      });
+      return rows;
+    }
+
+    async function importFileChosen() {
+      const file = $('imp-file').files[0];
+      const preview = $('imp-preview');
+      preview.innerHTML = '';
+      if (!file) return;
+      $('imp-state').textContent = 'Reading the workbook… (a large file takes a few seconds)';
+      try {
+        const [rows, batches, tanks, existing] = await Promise.all([
+          readMetingen(file),
+          fetchAllRows(supabaseClient.from('batches').select('id, batch_number').order('id')),
+          supabaseClient.from('tanks').select('id, code'),
+          fetchAllRows(supabaseClient.from('lab_samples').select('import_ref').eq('source', 'import').order('id')),
+        ]);
+        for (const r of [batches, tanks, existing]) if (r.error) throw r.error;
+        const ctx = {
+          batchIdByNumber: new Map(batches.data.map(b => [String(b.batch_number), b.id])),
+          tankIdByCode: new Map(tanks.data.map(t => [String(t.code).replace(/\s+/g, '').toUpperCase(), t.id])),
+          parameterIdByCode: new Map([...page.paramById.values()].map(p => [p.code, p.id])),
+        };
+        const out = LabImport.metingenToSamples(rows, ctx);
+        const have = new Set(existing.data.map(e => e.import_ref));
+        page.importNew = out.samples.filter(s => !have.has(s.import_ref));
+        $('imp-state').textContent = '';
+        renderImportPreview(out, out.samples.length - page.importNew.length);
+      } catch (e) {
+        $('imp-state').textContent = '';
+        preview.innerHTML = `<p class="jopen-form-melding fout">Could not read the file: ${escapeHtml(e.message || String(e))}</p>`;
+      }
+    }
+
+    function renderImportPreview(out, already) {
+      const todo = page.importNew;
+      const results = todo.reduce((a, s) => a + s.results.length, 0);
+      const stages = {};
+      todo.forEach(s => { stages[s.sample.stage] = (stages[s.sample.stage] || 0) + 1; });
+      const reasons = LabImport.countReasons(out.skipped);
+      const list = (items, fn) => `<ul class="lab-imp-list">${items.slice(0, 200).map(fn).join('')}${items.length > 200 ? `<li>… and ${items.length - 200} more</li>` : ''}</ul>`;
+      $('imp-preview').innerHTML = `<div class="lab-card lab-imp">
+        <h3>To import: ${todo.length} sample${todo.length === 1 ? '' : 's'}, ${results} value${results === 1 ? '' : 's'}</h3>
+        <p class="lab-muted">${LAB_STAGES.filter(([k]) => stages[k]).map(([k, l]) => `${escapeHtml(l)} ${stages[k]}`).join(' · ') || 'Nothing new.'}
+          ${already ? ` · ${already} already imported (skipped)` : ''}</p>
+        ${reasons.length ? `<details><summary>${out.skipped.length} rows not imported: ${reasons.map(([r, n]) => `${escapeHtml(r)} ${n}`).join(' · ')}</summary>
+          ${list(out.skipped, s => `<li>Row ${s.rowNumber}: ${escapeHtml(s.beer)} ${escapeHtml(s.batch)} — ${escapeHtml(s.reason)}</li>`)}</details>` : ''}
+        ${out.warnings.length ? `<details><summary>${out.warnings.length} note${out.warnings.length === 1 ? '' : 's'} (imported anyway)</summary>
+          ${list(out.warnings, w => `<li>Row ${w.rowNumber}: ${escapeHtml(w.text)}</li>`)}</details>` : ''}
+        <div class="lab-actions"><button type="button" class="lab-btn lab-btn-primary" id="imp-go"${todo.length ? '' : ' disabled'}>Import ${todo.length} samples</button></div>
+        <p class="lab-msg" id="imp-msg"></p>
+      </div>`;
+      $('imp-go').addEventListener('click', runImport);
+    }
+
+    // Samples in chunks of 100.
+    async function runImport() {
+      const todo = page.importNew || [];
+      const msg = $('imp-msg');
+      $('imp-go').disabled = true;
+      $('imp-file').disabled = true;
+      let done = 0;
+      try {
+        for (let i = 0; i < todo.length; i += 100) {
+          const chunk = todo.slice(i, i + 100);
+          // One call per chunk: a sample and its results go in together (lab_import_samples).
+          const { error } = await supabaseClient.rpc('lab_import_samples', { p_samples: chunk.map(s => ({ sample: s.sample, results: s.results })) });
+          if (error) throw error;
+          done += chunk.length;
+          msg.textContent = `Imported ${done} of ${todo.length}…`;
+        }
+        msg.className = 'jopen-form-melding ok';
+        msg.textContent = `Imported ${done} samples.`;
+        page.importNew = [];
+        await reloadAll();
+      } catch (e) {
+        msg.className = 'jopen-form-melding fout';
+        msg.textContent = `Stopped after ${done} samples: ${e.message || e}. Choose the file again to import the rest.`;
+      } finally {
+        $('imp-file').disabled = false;
+      }
+    }
+
     // ---------- start ----------------------------------------------------
     async function initLabPage() {
       page.user = await getCurrentUser();
@@ -623,6 +745,7 @@
       page.canView = page.canEdit || await magBekijkenModule('lab') || await magBekijkenModule('batches');
       if (!page.canView) { $('lab-no-access').style.display = 'block'; $('lab-tabs').hidden = true; return; }
       document.querySelector('#lab-tabs [data-tab="entry"]').hidden = !page.canEdit;
+      document.querySelector('#lab-tabs [data-tab="import"]').hidden = !page.canEdit;
       $('lab-stage').innerHTML += LAB_STAGES.map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join('');
       $('lab-from').value = daysAgo(30);
       try {
@@ -639,8 +762,9 @@
       $('lab-status-finished').addEventListener('change', renderStatus);
       ['lab-q', 'lab-stage', 'lab-verdict', 'lab-to'].forEach(id => $(id).addEventListener('input', renderResults));
       $('lab-from').addEventListener('change', resultsDateChanged);
+      $('imp-file').addEventListener('change', importFileChosen);
       const hash = location.hash.slice(1);
-      showTab(['entry', 'status', 'results'].includes(hash) ? hash : (page.canEdit ? 'entry' : 'status'));
+      showTab(['entry', 'status', 'results', 'import'].includes(hash) ? hash : (page.canEdit ? 'entry' : 'status'));
     }
     document.addEventListener('DOMContentLoaded', initLabPage);
   </script>

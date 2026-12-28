@@ -97,6 +97,9 @@ create table public.lab_samples (
   sampled_at timestamptz not null default now(),
   lab_request_id bigint references public.lab_requests(id),
   source text not null default 'manual' check (source in ('manual', 'request', 'import')),
+  -- Imports: the key of the source row (e.g. the Excel Metingen row), so a
+  -- second import of the same file skips what is already in.
+  import_ref text unique,
   comment text,
   created_at timestamptz not null default now(),
   created_by uuid default auth.uid() references public.users(id),
@@ -104,7 +107,8 @@ create table public.lab_samples (
   updated_by uuid references public.users(id),
   check (batch_id is not null or btrim(coalesce(location_note, '')) <> ''),
   check ((sample_type = 'beer') = (stage is not null)),
-  check ((source = 'request') = (lab_request_id is not null))
+  check ((source = 'request') = (lab_request_id is not null)),
+  check ((source = 'import') = (import_ref is not null))
 );
 create index lab_samples_batch_idx on public.lab_samples (batch_id, sampled_at);
 create index lab_samples_sampled_at_idx on public.lab_samples (sampled_at);
@@ -196,8 +200,10 @@ begin
     raise exception 'This analysis is not set up for sample type %', v_sample.sample_type;
   end if;
   -- Only beer (a sample with a stage) is judged against the spec bible.
+  -- Imports bring the limits they were judged against (or none).
   if tg_op = 'INSERT'
      and v_sample.stage is not null
+     and v_sample.source <> 'import'
      and new.spec_rule_id is null
      and coalesce(new.target, new.tl_low, new.cl_low, new.cl_high, new.tl_high) is null then
     select recipe_id into v_recipe_id from public.batches where id = v_sample.batch_id;
@@ -277,6 +283,35 @@ revoke execute on function public.lab_results_audit() from public, anon;
 
 create trigger trg_lab_results_audit after insert or update or delete on public.lab_results
   for each row execute function public.lab_results_audit();
+
+-- Import (Lab › Excel import): samples with their results in one go, so a
+-- failed call leaves nothing half done. Rows already in (same import_ref)
+-- are skipped. Runs with the caller's rights: RLS applies as usual.
+-- p_samples: [{ sample: {...lab_samples}, results: [{...lab_results}] }]
+create or replace function public.lab_import_samples(p_samples jsonb)
+returns integer language plpgsql set search_path = public, pg_temp as $$
+declare
+  s jsonb;
+  v_id bigint;
+  n integer := 0;
+begin
+  for s in select value from jsonb_array_elements(p_samples) loop
+    v_id := null;
+    insert into public.lab_samples (sample_type, batch_id, stage, tank_id, package_type, location_note, sampled_at, source, import_ref)
+    select x.sample_type, x.batch_id, x.stage, x.tank_id, x.package_type, x.location_note, x.sampled_at, 'import', x.import_ref
+    from jsonb_populate_record(null::public.lab_samples, s->'sample') x
+    on conflict (import_ref) do nothing
+    returning id into v_id;
+    if v_id is null then continue; end if;
+    insert into public.lab_results (sample_id, parameter_id, value_number, value_bool, target, tl_low, cl_low, cl_high, tl_high, comment, measured_at)
+    select v_id, r.parameter_id, r.value_number, r.value_bool, r.target, r.tl_low, r.cl_low, r.cl_high, r.tl_high, r.comment, r.measured_at
+    from jsonb_populate_recordset(null::public.lab_results, s->'results') r;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+revoke execute on function public.lab_import_samples(jsonb) from public, anon;
+grant execute on function public.lab_import_samples(jsonb) to authenticated;
 
 -- 7. RLS -----------------------------------------------------------------
 
