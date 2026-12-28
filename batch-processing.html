@@ -50,7 +50,7 @@
   <script src="batch-ingredients.js"></script>
   <script src="stock-units.js"></script>
   <script src="order-picking.js"></script>
-  <script src="addition-lots.js"></script>
+  <script src="addition-lots.js?v=20261228"></script>
   <script src="batch-brews.js?v=20261103"></script>
   <script src="fermentation-log.js?v=20261228"></script>
   <script src="processing.js?v=20261215b"></script>
@@ -104,7 +104,7 @@
         supabaseClient.from('tanks').select('id, code, tank_type, number, location, volume_hl, is_active, transport_article_id').order('number'),
         loadUserInitials(),
         one('recipe_fermentation'), one('recipe_packaging'), one('recipe_process_steps'),
-        supabaseClient.from('batch_ingredients').select('id, ingredient_id, addition_type, unit, quantity, timing, note, is_removed').eq('batch_id', batchId),
+        supabaseClient.from('batch_ingredients').select('id, ingredient_id, addition_type, unit, quantity, timing, note, is_removed, lot_number').eq('batch_id', batchId),
         supabaseClient.from('cellar_plan_parts').select('code, label, shows_on').eq('kind', 'addition_timing'),
         supabaseClient.from('filling_sessions').select('id, batch_hbt_id, is_hbt_finished').eq('batch_id', batchId),
         supabaseClient.from('batch_transfers').select(INCOMING_SELECT).eq('to_batch_id', batchId).order('transferred_at').order('id'),
@@ -135,7 +135,7 @@
 
     // Addition book-outs of this batch (lots per processing tick); batches picked from stock only.
     async function loadMovements() {
-      if (!fromStock()) { page.movements = []; return; }
+      if (!fromStock() && !page.ingredients.some((r) => asksStockLot(page.ctx, r))) { page.movements = []; return; }
       const { data, error } = await supabaseClient.from('stock_movements')
         .select('id, lot_id, quantity, batch_ingredient_id, source, dosing_check_id, lots(lot_code)')
         .eq('batch_id', page.ctx.batch.id).eq('source', 'addition').order('id');
@@ -147,7 +147,8 @@
     const dosing = createDosingChecks(() => ({
       batchId: page.ctx.batch.id, checks: page.dosingChecks, userId: page.user.id, canEdit: page.canEdit,
       saveStatus: page.save, initialsOf: page.initialsOf,
-      withLots: (lineId) => fromStock() && needsAdditionLot(page.ingredients.find((r) => r.id === lineId)),
+      // batch from stock, or an older active batch with an empty lot (asksStockLot, Jaap 28-12)
+      withLots: (lineId) => asksStockLot(page.ctx, page.ingredients.find((r) => r.id === lineId)),
       tickWithLots, untickWithLots,
     }), renderSoon);
 
@@ -176,7 +177,7 @@
       const h = page.hbts.find((x) => x.id === hbtId);
       let row = null;
       await openAdditionLotsDialog({
-        title: `${lineName(r)} · ${hbtName(h)}`, okLabel: 'Book out and tick',
+        title: `${lineName(r)} · ${hbtName(h)}`, okLabel: 'Book out and tick', allowSkip: !fromStock(),
         lines: [{ id: r.id, name: lineName(r), ingredientId: r.ingredient_id, need: hbtNeed(r, h), sub: 'into ' + hbtName(h) }],
         save: async (lots) => {
           const { data, error } = await supabaseClient.rpc('tick_addition_with_lots',
@@ -585,7 +586,7 @@
       }).join('');
       el.innerHTML = `
         <div class="br-head" style="align-items:baseline;"><div class="br-label">Additions processing · per HBT</div>
-          <span class="br-note${progress.total && progress.done === progress.total ? ' bd-done' : ''}">${progress.total ? `${progress.done}/${progress.total} added · ` : ''}tick when it is added to the HBT${fromStock() ? ' · the tick asks which lot you used' : ''}</span></div>
+          <span class="br-note${progress.total && progress.done === progress.total ? ' bd-done' : ''}">${progress.total ? `${progress.done}/${progress.total} added · ` : ''}tick when it is added to the HBT${page.ingredients.some((r) => asksStockLot(page.ctx, r)) ? ' · the tick asks which lot you used' : ''}</span></div>
         <div class="br-table-wrap"><table class="br-ing" style="min-width:${360 + hbts.length * 80}px;">
           <thead><tr><th>Addition</th><th style="width:110px;">Timing</th><th class="r" style="width:160px;">Dosing</th>
             ${hbts.map((h) => `<th class="bd-check">${escapeHtml(hbtName(h))}</th>`).join('')}</tr></thead>

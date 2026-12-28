@@ -43,6 +43,31 @@ function requiresAdditionLot(row) {
   return needsAdditionLot(row) && row.quantity !== null && row.quantity !== undefined;
 }
 
+/**
+ * Batches made before stock (lots_from_stock false, Jaap 28-12): on an
+ * active batch an empty lot of a cellar addition, yeast or dry hop is chosen
+ * from stock too, because those are still added from now on. A typed lot
+ * number stays as it is. Malt, boil hops and brewing additions of those
+ * batches were used before the stock count and keep the typed field.
+ * active = the batch is not completed and its stage is not closed.
+ */
+const LATE_STOCK_TYPES = ['cellar_addition', 'yeast', 'dry_hop'];
+function lateStockLine(batch, active, row) {
+  return !!batch && !batch.lots_from_stock && !!active && !!row && !row.is_removed
+    && LATE_STOCK_TYPES.includes(row.addition_type) && !String(row.lot_number || '').trim();
+}
+
+/** Active = not completed and not closed (as on Active batches). ctx = loadBatchContext result. */
+function batchIsActive(ctx) {
+  return !!ctx && !!ctx.batch && ctx.batch.status !== 'completed' && ctx.stage !== 'closed';
+}
+
+/** Whether the tick / tag of this line asks for its lot from stock. */
+function asksStockLot(ctx, row) {
+  if (!ctx || !ctx.batch || !needsAdditionLot(row)) return false;
+  return ctx.batch.lots_from_stock ? true : lateStockLine(ctx.batch, batchIsActive(ctx), row);
+}
+
 const roundQ = (q) => Math.round(q * 1000) / 1000;
 
 /**
@@ -196,6 +221,7 @@ async function showAdditionLotsDialog(opts) {
         <div style="display:flex; flex-direction:column; gap:8px;">${lines}</div>
         ${message ? `<div class="pk-msg err" role="alert">${escapeHtml(message)}</div>` : ''}
         <div class="br-dialog-buttons"><button type="button" class="br-ghost" data-al-btn="cancel">Cancel</button>
+          ${opts.allowSkip ? `<button type="button" class="br-ghost" data-al-btn="skip"${busy ? ' disabled' : ''} title="The material was not booked into stock: save without a lot">No lot from stock</button>` : ''}
           <button type="button" class="br-primary" data-al-btn="ok"${busy ? ' disabled' : ''}>${escapeHtml(opts.okLabel || 'Book out lots')}</button></div></div>`;
     };
     const at = (key) => { const [lineId, i] = key.split(':').map(Number); return { rows: rowsByLine[lineId], i, lineId }; };
@@ -223,6 +249,14 @@ async function showAdditionLotsDialog(opts) {
       const btn = e.target.closest('[data-al-btn]');
       if (!btn) return;
       if (btn.dataset.alBtn === 'cancel') return close(false);
+      if (btn.dataset.alBtn === 'skip') {
+        // batches made before stock: save the tick without a lot (opts.save with no lots)
+        busy = true; render();
+        const skipError = await opts.save([]);
+        busy = false;
+        if (skipError) { message = skipError; return render(); }
+        return close(true);
+      }
       // read amounts typed but not yet "changed"
       overlay.querySelectorAll('[data-al-q]').forEach((el) => { const { rows, i } = at(el.dataset.alQ); const t = el.value.trim().replace(',', '.'); rows[i].quantity = t === '' ? null : Number(t); });
       message = lotRowsError(opts.lines, rowsByLine, lotsById) || '';
@@ -242,5 +276,5 @@ async function showAdditionLotsDialog(opts) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { ADDITION_LOT_TYPES, needsAdditionLot, requiresAdditionLot, proposeLots, lotRowsError, toLotBookings, additionLotsOf };
+  module.exports = { ADDITION_LOT_TYPES, LATE_STOCK_TYPES, lateStockLine, batchIsActive, asksStockLot, needsAdditionLot, requiresAdditionLot, proposeLots, lotRowsError, toLotBookings, additionLotsOf };
 }

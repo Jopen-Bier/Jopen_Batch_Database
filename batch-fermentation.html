@@ -42,7 +42,7 @@
   <script src="batch-ingredients.js"></script>
   <script src="stock-units.js"></script>
   <script src="order-picking.js"></script>
-  <script src="addition-lots.js"></script>
+  <script src="addition-lots.js?v=20261228"></script>
   <script src="batch-brews.js?v=20261103"></script>
   <script src="fermentation-log.js?v=20261228"></script>
   <script src="dosed-amounts.js?v=20261228"></script>
@@ -95,7 +95,7 @@
         supabaseClient.from('tanks').select('id, code, tank_type, number, location, volume_hl, is_active').in('tank_type', ['glt', 'ckt', 'lt']).order('number'),
         loadUserInitials(),
         one('recipe_fermentation'), one('recipe_specs'),
-        supabaseClient.from('batch_ingredients').select('id, recipe_ingredient_id, ingredient_id, addition_type, unit, quantity, note, is_removed').eq('batch_id', batchId),
+        supabaseClient.from('batch_ingredients').select('id, recipe_ingredient_id, ingredient_id, addition_type, unit, quantity, note, is_removed, lot_number').eq('batch_id', batchId),
         supabaseClient.from('batch_tank_moves').select('*').eq('batch_id', batchId).order('id'),
         supabaseClient.from('batch_transfers').select(INCOMING_SELECT).eq('to_batch_id', batchId).order('transferred_at').order('id'),
         supabaseClient.from('batch_ingredient_dosings').select('*').eq('batch_id', batchId),   // changed dosed amounts (dosed-amounts.js)
@@ -126,7 +126,7 @@
 
     // Addition book-outs of this batch (lots per log tag); batches picked from stock only.
     async function loadMovements() {
-      if (!fromStock()) { page.movements = []; return; }
+      if (!anyStockLots()) { page.movements = []; return; }
       const { data, error } = await supabaseClient.from('stock_movements')
         .select('id, lot_id, quantity, batch_ingredient_id, source, log_entry_tag_id, lots(lot_code)')
         .eq('batch_id', page.ctx.batch.id).eq('source', 'addition').order('id');
@@ -216,10 +216,14 @@
 
     // ------------------------------------------------------------ lots of cellar additions (addition-lots.js)
     const fromStock = () => !!(page.ctx && page.ctx.batch.lots_from_stock);
+    // A line whose tick asks the lot: every addition on a batch from stock; on an older
+    // active batch the ones whose lot is still empty (asksStockLot, addition-lots.js; Jaap 28-12).
+    const asksLot = (r) => asksStockLot(page.ctx, r);
+    const anyStockLots = () => fromStock() || (page.ingredients || []).some(asksLot);
     const lineName = (r) => page.names[r.ingredient_id] || r.note || '(no ingredient)';
 
     // Cellar additions (and yeast) linked to a plan step that still need their lot.
-    const stepLotLines = (step) => stepLines(step, page.ingredients).filter(needsAdditionLot);
+    const stepLotLines = (step) => stepLines(step, page.ingredients).filter(asksLot);
 
     // The plan step a new tag on this entry would tick off (no step named).
     function stepTickedBy(entryId, tagId) {
@@ -242,7 +246,7 @@
         need: batchAmount(r.addition_type, r.unit, r.quantity, amountCtx()),
       })));
       const saved = await openAdditionLotsDialog({
-        title: `${tagById(tagId).label} · which lot did you use?`, okLabel: 'Book out and tag', lines,
+        title: `${tagById(tagId).label} · which lot did you use?`, okLabel: 'Book out and tag', lines, allowSkip: !fromStock(),
         save: async (lots) => {
           for (const st of withLines) {
             if (page.entryTags.some((t) => t.entry_id === entryId && t.batch_cellar_step_id === st.id)) continue;   // done in an earlier try
@@ -279,14 +283,14 @@
       if (tagById(tagId).code === 'processing_glt') return addTransferTag(entryId, tagId, 'processing_glt');
       const open = CHOOSE_STEP_TAGS.includes(tagById(tagId).code) ? openStepsForTag(page.steps, page.entries, page.entryTags, tagId) : [];
       if (open.length < 2) {
-        const step = fromStock() ? stepTickedBy(entryId, tagId) : null;
+        const step = anyStockLots() ? stepTickedBy(entryId, tagId) : null;
         if (stepLotLines(step).length) return addTagsWithLots(entryId, tagId, [step]);
         return addTag(entryId, tagId);
       }
       const chosen = await chooseStepsDialog(tagById(tagId).label, open);
       if (!chosen) return renderSoon();   // cancelled
       const chosenSteps = chosen.map((id) => page.steps.find((st) => st.id === id));
-      if (fromStock() && chosenSteps.some((st) => stepLotLines(st).length)) return addTagsWithLots(entryId, tagId, chosenSteps);
+      if (anyStockLots() && chosenSteps.some((st) => stepLotLines(st).length)) return addTagsWithLots(entryId, tagId, chosenSteps);
       // One at a time: each insert lands in page.entryTags before the next.
       for (const stepId of chosen) {
         if (!(await addTag(entryId, tagId, stepId))) break;
