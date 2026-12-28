@@ -207,6 +207,29 @@ function descriptionSummary(ratings, attributes, colorStops) {
   };
 }
 
+// ---------------------------------------------------------------- pictures
+const pictureKey = (text) => String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+/**
+ * The beer a picture belongs to, by file name: { name, isExact } or null.
+ * beerNames are names for tasters ("Brewery // Beer"). Exact = the file is
+ * named after the beer. Otherwise one name may be the start of the other
+ * ("Adriaan Wit" and Adriaan); the longest wins, a tie gives nothing.
+ */
+function matchPicture(fileName, beerNames) {
+  const file = pictureKey(String(fileName || '').replace(/\.[a-z0-9]+$/i, ''));
+  if (!file) return null;
+  const beers = beerNames.map((name) => ({ name, full: pictureKey(name), beer: pictureKey(String(name).split('//').pop()) }));
+  const only = (list) => (list.length === 1 ? list[0].name : null);
+  const exact = only(beers.filter((b) => b.full === file)) || only(beers.filter((b) => b.beer === file));
+  if (exact) return { name: exact, isExact: true };
+  if (beers.some((b) => b.beer === file)) return null;   // same beer name at two breweries
+  const near = beers.filter((b) => Math.min(b.beer.length, file.length) >= 5 && (b.beer.startsWith(file) || file.startsWith(b.beer)));
+  const shared = (b) => Math.min(b.beer.length, file.length);
+  const longest = Math.max(0, ...near.map(shared));
+  const name = only(near.filter((b) => shared(b) === longest));
+  return name ? { name, isExact: false } : null;
+}
+
 // ------------------------------------------------------------ page helpers
 /** Signed links for the pictures: Map path -> url. A missing picture shows the initials. */
 async function loadTastingImages(client, paths) {
@@ -225,7 +248,7 @@ function tastingErrorText(error) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { TASTING_TYPES, HEDONIC_LABELS, TASTING_ASPECTS, tastingAddDays, tastingWeekStart, tastingToday, tastingTestState, tastingTestName,
-    filledSampleKey, tastingBatchCode, sampleTitle, sampleLine, beerInitials, proposedSampleKeys, emptyRating, ratingMissing,
+    filledSampleKey, tastingBatchCode, sampleTitle, sampleLine, beerInitials, matchPicture, proposedSampleKeys, emptyRating, ratingMissing,
     buildAromaTree, recipeFlavorTree, compoundAromas, searchAromas, tastingMean, tastingMedian, trueToBrandSummary, hedonicSummary,
     descriptionSummary, tastingErrorText };
 }

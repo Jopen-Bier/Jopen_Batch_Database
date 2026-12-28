@@ -310,6 +310,8 @@ Replaces DraughtLab. Must be under *Exposed schemas* (§3.1).
   with a trial number. `ratings.submitted_at` empty = draft.
 - **Taste profile** (targets, picture, name for tasters) belongs to
   the recipe *group* (`recipe_group_id`), so it holds for every version.
+  *Add pictures* saves many at once: `matchPicture()` finds the beer by file
+  name, and all recipes with that name for tasters get their own copy.
 - A beer without all four target texts (`filled_samples.has_target` false) is
   flagged in a new test: it may need a Description test first. The column
   `taste_profiles.is_core` is no longer used.
