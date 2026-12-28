@@ -111,4 +111,18 @@ assert.ok(!f.stepRemovable(rmSteps[0], rmEntries, [{ id: 5, entry_id: 1, tag_id:
 assert.ok(f.stepRemovable(rmSteps[1], rmEntries, [{ id: 5, entry_id: 1, tag_id: 1, batch_cellar_step_id: null }], rmSteps));
 assert.ok(!f.stepRemovable(rmSteps[1], rmEntries, [{ id: 5, entry_id: 1, tag_id: 1, batch_cellar_step_id: 11 }], rmSteps));
 
+// One Cooling tag with a temperature (Jaap, 28-12)
+assert.strictEqual(f.stepTemperature({ title: 'Cooling to 16 °C' }), 16);
+assert.strictEqual(f.stepTemperature({ title: 'Cool to 4 C' }), 4);
+assert.strictEqual(f.stepTemperature({ title: 'Cooling to -1 °C' }), -1);
+assert.strictEqual(f.stepTemperature({ title: 'Cooling to 0,5 °C' }), 0.5);
+assert.strictEqual(f.stepTemperature({ title: 'Cooling to lagering temperature' }), null);
+assert.strictEqual(f.stepTemperature({ title: 'Dryhopping @12 °C' }), 12);
+const cools = [{ id: 1, title: 'Cooling to 16 °C' }, { id: 2, title: 'Cooling to lagering temperature' }, { id: 3, title: 'Cooling to 2 °C' }];
+assert.strictEqual(f.coolingStepFor(cools, 2).id, 3);
+assert.strictEqual(f.coolingStepFor(cools, '16').id, 1);
+assert.strictEqual(f.coolingStepFor(cools, 0).id, 2);          // no match: the step without a temperature
+assert.strictEqual(f.coolingStepFor([cools[0]], 0), null);      // no match and none without a temperature
+assert.strictEqual(f.coolingStepFor(cools, ''), null);
+
 console.log('fermentation-log: all tests passed');

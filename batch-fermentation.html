@@ -44,7 +44,7 @@
   <script src="order-picking.js"></script>
   <script src="addition-lots.js?v=20261228"></script>
   <script src="batch-brews.js?v=20261103"></script>
-  <script src="fermentation-log.js?v=20261228"></script>
+  <script src="fermentation-log.js?v=20261228d"></script>
   <script src="dosed-amounts.js?v=20261228"></script>
   <script src="splits.js"></script>
   <script src="batch-report-shell.js"></script>
@@ -65,6 +65,11 @@
     const dayText = (d) => (d === null ? '—' : (Math.abs(d) < 0.05 ? 0 : d).toFixed(1));
     const timeZero = () => effectiveTimeZero(page.ctx.batch, page.ctx.stageRow);
     const tagById = (id) => page.tags.find((t) => t.id === id) || { label: '?', code: '' };
+    // What a tag does besides ticking off a step (Settings › Cellar action tags; Jaap, 28-12):
+    // 'addition' | 'transfer' | 'transport' | 'processing_glt' | 'to_barrels' | 'cooling' | null.
+    const fnOf = (tagId) => tagById(tagId).special_function || null;
+    const tagWithFunction = (fn) => page.tags.find((t) => t.special_function === fn) || null;
+    const TAG_COLS = 'id, entry_id, tag_id, batch_id, batch_cellar_step_id, created_by, temperature_c';
     const pad = (n) => String(n).padStart(2, '0');
     const dmy = (at) => { const d = new Date(at); return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`; };
     const hm = (at) => { const d = new Date(at); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -88,7 +93,7 @@
       const [steps, entries, entryTags, tags, transfers, brews, tanks, users, ferm, specs, ingredients, tankMoves, incomingRes, dosings] = await Promise.all([
         supabaseClient.from('batch_cellar_steps').select('*').eq('batch_id', batchId).order('sort_order').order('id'),
         supabaseClient.from('fermentation_log_entries').select('*').eq('batch_id', batchId).order('measured_at').order('id'),
-        supabaseClient.from('fermentation_log_entry_tags').select('id, entry_id, tag_id, batch_id, batch_cellar_step_id, created_by').eq('batch_id', batchId).order('id'),
+        supabaseClient.from('fermentation_log_entry_tags').select(TAG_COLS).eq('batch_id', batchId).order('id'),
         supabaseClient.from('cellar_action_tags').select('*').order('sort_order').order('id'),
         supabaseClient.from('batch_transfers').select('*, to_batch:batches!batch_transfers_to_batch_id_fkey(batch_number)').eq('batch_id', batchId).order('transferred_at').order('id'),
         supabaseClient.from('batch_brews').select('*').eq('batch_id', batchId).order('brew_number'),
@@ -199,9 +204,10 @@
     // A tag can be on an entry more than once (e.g. two additions the same
     // day): each one ticks off the next plan step with that tag.
     // stepId: the plan step this tag ticks off (null = the next open step with that tag).
-    async function addTag(entryId, tagId, stepId = null) {
-      const added = await insertRow('fermentation_log_entry_tags', { entry_id: entryId, tag_id: tagId, batch_id: page.ctx.batch.id, batch_cellar_step_id: stepId },
-        page.entryTags, { stampUpdatedBy: false, select: 'id, entry_id, tag_id, batch_id, batch_cellar_step_id, created_by' });
+    // extra: more columns of the tag, e.g. { temperature_c } of a Cooling tag.
+    async function addTag(entryId, tagId, stepId = null, extra = {}) {
+      const added = await insertRow('fermentation_log_entry_tags', { entry_id: entryId, tag_id: tagId, batch_id: page.ctx.batch.id, batch_cellar_step_id: stepId, ...extra },
+        page.entryTags, { stampUpdatedBy: false, select: TAG_COLS });
       renderSoon(added ? doseToEnter(added.id) : undefined);
       return added;
     }
@@ -256,7 +262,7 @@
             const { data, error } = await supabaseClient.rpc('tag_log_entry_with_lots', {
               p_entry_id: entryId, p_tag_id: tagId, p_step_id: st.id, p_lots: lots.filter((x) => ids.includes(x.batch_ingredient_id)) });
             if (error) return error.message;
-            page.entryTags.push({ id: data.id, entry_id: data.entry_id, tag_id: data.tag_id, batch_id: data.batch_id, batch_cellar_step_id: data.batch_cellar_step_id, created_by: data.created_by });
+            page.entryTags.push({ id: data.id, entry_id: data.entry_id, tag_id: data.tag_id, batch_id: data.batch_id, batch_cellar_step_id: data.batch_cellar_step_id, created_by: data.created_by, temperature_c: data.temperature_c ?? null });
           }
           return null;
         },
@@ -272,7 +278,7 @@
 
     // Tags whose steps can be done in any order, so the log asks which one.
     // Other tags (cooling, dry hop, …) follow the plan order.
-    const CHOOSE_STEP_TAGS = ['addition'];
+    const CHOOSE_STEP_FUNCTIONS = ['addition'];
 
     /**
      * An Addition with two or more open Addition steps asks which ones this
@@ -280,10 +286,10 @@
      * its own tag. Otherwise the tag ticks off the next open step, as before.
      */
     async function addTagWithChoice(entryId, tagId) {
-      if (tagById(tagId).code === 'transfer') return addTransferTag(entryId, tagId);
-      if (tagById(tagId).code === 'transport') return addTransferTag(entryId, tagId, 'transport');
-      if (tagById(tagId).code === 'processing_glt') return addTransferTag(entryId, tagId, 'processing_glt');
-      const open = CHOOSE_STEP_TAGS.includes(tagById(tagId).code) ? openStepsForTag(page.steps, page.entries, page.entryTags, tagId) : [];
+      const fn = fnOf(tagId);
+      if (fn === 'transfer' || fn === 'transport' || fn === 'processing_glt') return addTransferTag(entryId, tagId, fn);
+      if (fn === 'cooling') return addCoolingTag(entryId, tagId);
+      const open = CHOOSE_STEP_FUNCTIONS.includes(fn) ? openStepsForTag(page.steps, page.entries, page.entryTags, tagId) : [];
       if (open.length < 2) {
         const step = anyStockLots() ? stepTickedBy(entryId, tagId) : null;
         if (stepLotLines(step).length) return addTagsWithLots(entryId, tagId, [step]);
@@ -328,7 +334,7 @@
     async function editTankMove(move) {
       if (!move) return;
       const tag = page.entryTags.find((t) => t.id === move.entry_tag_id);
-      const mode = tag && MOVE_TITLES[tagById(tag.tag_id).code] ? tagById(tag.tag_id).code : 'transfer';
+      const mode = tag && MOVE_TITLES[fnOf(tag.tag_id)] ? fnOf(tag.tag_id) : 'transfer';
       const changed = await tankMoveDialog(move.from_tank_id, mode, move);
       if (!changed) return renderSoon();
       const oldTo = move.to_tank_id;
@@ -396,6 +402,63 @@
     }
 
     // Resolves the chosen step ids (in plan order), or null when cancelled.
+    /**
+     * Cooling (Jaap, 28-12): one tag for every temperature. The popup asks the
+     * temperature (prefilled from the next open cooling step) and which plan
+     * step it ticks off: the open cooling step of that temperature
+     * (coolingStepFor), changeable, or none.
+     */
+    async function addCoolingTag(entryId, tagId) {
+      const open = openStepsForTag(page.steps, page.entries, page.entryTags, tagId);
+      const first = open.find((st) => stepTemperature(st) !== null);
+      const chosen = await coolingDialog(tagById(tagId).label, open, first ? stepTemperature(first) : '');
+      if (!chosen) return renderSoon();   // cancelled: no tag
+      return addTag(entryId, tagId, chosen.stepId, { temperature_c: chosen.temperature });
+    }
+
+    function coolingDialog(label, open, initial) {
+      return new Promise((resolve) => {
+        const overlay = document.createElement('div');
+        overlay.className = 'br-dialog-overlay';
+        const options = (stepId) => `${open.map((st) => `<option value="${st.id}"${st.id === stepId ? ' selected' : ''}>${escapeHtml(st.title)}</option>`).join('')}
+          <option value=""${stepId ? '' : ' selected'}>No plan step</option>`;
+        const pick = (t) => { const st = coolingStepFor(open, t); return st ? st.id : null; };
+        overlay.innerHTML = `<div class="br-dialog" role="dialog" aria-modal="true" aria-labelledby="fl-cool-title">
+          <div class="br-dialog-title" id="fl-cool-title">${escapeHtml(label)} · to which temperature?</div>
+          <label class="fl-cool-field"><span class="br-label">Temperature</span>
+            <span><input class="br-in" id="fl-cool-temp" inputmode="decimal" value="${escapeHtml(String(initial))}" style="width:80px;" aria-label="Temperature in °C"> °C</span></label>
+          <label class="fl-cool-field"><span class="br-label">Ticks off</span>
+            <select class="br-in" id="fl-cool-step" style="width:auto; text-align:left;">${options(pick(initial))}</select></label>
+          <div class="pk-msg err" id="fl-cool-msg" role="alert" style="display:none;"></div>
+          <div class="br-dialog-buttons"><button type="button" class="br-ghost" data-cool-btn="cancel">Cancel</button>
+            <button type="button" class="br-primary" data-cool-btn="ok">Add tag</button></div></div>`;
+        const temp = overlay.querySelector('#fl-cool-temp');
+        const stepSel = overlay.querySelector('#fl-cool-step');
+        const close = (value) => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(value); };
+        const ok = () => {
+          const t = parseNumberInput(temp.value);
+          if (t === null || t === undefined) {
+            const msg = overlay.querySelector('#fl-cool-msg');
+            msg.textContent = 'Enter the temperature it was cooled to.';
+            msg.style.display = '';
+            return;
+          }
+          close({ temperature: t, stepId: stepSel.value ? Number(stepSel.value) : null });
+        };
+        const onKey = (e) => { if (e.key === 'Escape') close(null); if (e.key === 'Enter') ok(); };
+        temp.addEventListener('input', () => { const t = parseNumberInput(temp.value); if (t !== null && t !== undefined) stepSel.innerHTML = options(pick(t)); });
+        overlay.addEventListener('click', (e) => {
+          const b = e.target.closest('button[data-cool-btn]');
+          if (b) return b.dataset.coolBtn === 'cancel' ? close(null) : ok();
+          if (e.target === overlay) close(null);
+        });
+        document.addEventListener('keydown', onKey);
+        document.body.appendChild(overlay);
+        temp.focus();
+        temp.select();
+      });
+    }
+
     function chooseStepsDialog(tagLabel, steps) {
       return new Promise((resolve) => {
         const overlay = document.createElement('div');
@@ -458,7 +521,7 @@
       page.entryTags = page.entryTags.filter((t) => t.id !== entryTag.id);
       page.save.saved();
       renderSoon();
-      showUndoToast(`Tag “${label}”`, () => addTag(entryId, tagId, entryTag.batch_cellar_step_id || null));
+      showUndoToast(`Tag “${label}”`, () => addTag(entryId, tagId, entryTag.batch_cellar_step_id || null, entryTag.temperature_c != null ? { temperature_c: entryTag.temperature_c } : {}));
     }
 
     // Deleting an entry also deletes its tags; Undo puts both back.
@@ -482,7 +545,7 @@
         const restored = await insertRow('fermentation_log_entries', values, page.entries);
         if (!restored) return;
         sortEntries();
-        for (const t of tags) await addTag(restored.id, t.tag_id, t.batch_cellar_step_id || null);
+        for (const t of tags) await addTag(restored.id, t.tag_id, t.batch_cellar_step_id || null, t.temperature_c != null ? { temperature_c: t.temperature_c } : {});
         renderSoon();
       });
     }
@@ -763,10 +826,11 @@
         const move = page.tankMoves.find((m) => m.entry_tag_id === t.id);
         if (move) {
           const to = page.tanks.find((x) => x.id === move.to_tank_id);
-          return `${MOVE_TITLES[tagById(t.tag_id).code] || 'Transfer'} → ${to ? to.code : '?'}`;
+          return `${MOVE_TITLES[fnOf(t.tag_id)] || 'Transfer'} → ${to ? to.code : '?'}`;
         }
         const step = stepOfTag.get(t.id);
         const label = tagById(t.tag_id).label;
+        if (t.temperature_c !== null && t.temperature_c !== undefined) return `${label} ${fmt(t.temperature_c, 1)} °C`;
         return step && step.title.startsWith(label + ' · ') ? step.title : label;
       };
       // Tank moves: short chip, the measured values as a grey line under it (Jaap, 16-12)
@@ -946,7 +1010,7 @@
             kind: calc.dataset.calc, volumeL: batchVolumeL(), onSave: page.canEdit ? async (text) => {
               const now = new Date(); now.setSeconds(0, 0);
               const entry = await addEntry({ measured_at: now.toISOString(), comment: text }, 'comment');
-              const tag = page.tags.find((t) => t.code === 'addition');
+              const tag = tagWithFunction('addition');
               if (entry && tag) await addTagWithChoice(entry.id, tag.id);
             } : null,
           });
