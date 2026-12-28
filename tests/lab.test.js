@@ -69,31 +69,31 @@ assert.strictEqual(lab.isFarOutside(5, {}), false);
 assert.strictEqual(lab.ftrPercent([{ verdict: 'in_spec' }, { verdict: 'warning' }, { verdict: 'out_of_spec' }, { verdict: 'no_value' }, { verdict: 'in_spec' }]), 75);
 assert.strictEqual(lab.ftrPercent([{ verdict: 'no_spec' }]), null);
 
-// Groups
-assert.strictEqual(lab.labGroupOf('alcohol'), 'anton_paar');
-assert.strictEqual(lab.labGroupOf('tpo'), 'co2_o2');
-assert.strictEqual(lab.labGroupOf('something_new'), 'other');
-const allCodes = lab.LAB_GROUPS.flatMap(g => g.codes);
-assert.strictEqual(new Set(allCodes).size, allCodes.length, 'a parameter is in one group only');
+// Instruments come from the parameters, in the order of their first parameter
+assert.deepStrictEqual(lab.labInstruments([
+  { instrument: 'Haze', sort_order: 60 }, { instrument: 'Anton Paar', sort_order: 10 },
+  { instrument: 'Anton Paar', sort_order: 70 }, { instrument: 'Swab ATP', sort_order: 500 }, { sort_order: 80 },
+]), ['Anton Paar', 'Haze', 'Other', 'Swab ATP']);
+assert.deepStrictEqual(lab.labInstruments([]), []);
 
 // Status by tank: newest sample per group wins, one row per tank + batch
 const rows = lab.statusByTank([
   { id: 1, sampled_at: '2026-12-20T10:00:00Z', batch_id: 7, batch_number: '26380', beer: 'Mooie Nel', stage: 'hbt', tank: 'HBT 14',
-    results: [{ code: 'alcohol', verdict: 'out_of_spec' }, { code: 'co2', verdict: 'in_spec' }] },
+    results: [{ instrument: 'Anton Paar', verdict: 'out_of_spec' }, { instrument: 'CO₂ / O₂', verdict: 'in_spec' }] },
   { id: 2, sampled_at: '2026-12-22T10:00:00Z', batch_id: 7, batch_number: '26380', beer: 'Mooie Nel', stage: 'hbt', tank: 'HBT 14',
-    results: [{ code: 'alcohol', verdict: 'in_spec' }, { code: 'ph', verdict: 'warning' }] },
+    results: [{ instrument: 'Anton Paar', verdict: 'in_spec' }, { instrument: 'Anton Paar', verdict: 'warning' }] },
   { id: 3, sampled_at: '2026-12-21T10:00:00Z', batch_id: 8, batch_number: '26392', beer: 'Jopen Pils', stage: 'lagering', tank: 'GLT27',
-    results: [{ code: 'alcohol', verdict: 'no_value' }] },
+    results: [{ instrument: 'Anton Paar', verdict: 'no_value' }] },
   { id: 4, sampled_at: '2026-12-21T09:00:00Z', batch_id: 9, batch_number: '26399', beer: 'Witte Kruik', stage: 'lagering', tank: 'GLT3',
     results: [] },
 ]);
 assert.deepStrictEqual(rows.map(r => r.tank), ['GLT3', 'GLT27', 'HBT 14']);   // natural order
 const hbt = rows[2];
-assert.strictEqual(hbt.groups.anton_paar.verdict, 'warning');    // newest sample: in spec + warning
-assert.strictEqual(hbt.groups.anton_paar.sample_id, 2);
-assert.strictEqual(hbt.groups.co2_o2.verdict, 'in_spec');        // only in the older sample
-assert.strictEqual(hbt.groups.co2_o2.sample_id, 1);
-assert.strictEqual(rows[1].groups.anton_paar.verdict, 'no_value');
+assert.strictEqual(hbt.groups['Anton Paar'].verdict, 'warning');    // newest sample: in spec + warning
+assert.strictEqual(hbt.groups['Anton Paar'].sample_id, 2);
+assert.strictEqual(hbt.groups['CO₂ / O₂'].verdict, 'in_spec');      // only in the older sample
+assert.strictEqual(hbt.groups['CO₂ / O₂'].sample_id, 1);
+assert.strictEqual(rows[1].groups['Anton Paar'].verdict, 'no_value');
 assert.deepStrictEqual(rows[0].groups, {});
 
 // Default analyses: parameters with an active rule at the stage

@@ -3,6 +3,9 @@
 -- Cellar tags or the Processing "Samples taken?" button comes later
 -- (source 'cellar' / 'processing' are not allowed yet).
 --
+-- * lab_sample_types: beer now; CIP, water, swabs ... later, each with its
+--   own analyses (lab_sample_type_parameters). Only beer has a stage and is
+--   judged against the spec bible.
 -- * lab_samples: one sample of a batch (or of a place, e.g. a filler) at a
 --   stage, optionally with its tank, HBT, filling session and package.
 -- * lab_results: one value per parameter of a sample. On insert the limits
@@ -58,10 +61,34 @@ comment on table public.lab_request_parameters is 'Analyses asked for in a lab r
 
 -- 2. Samples -------------------------------------------------------------
 
+-- What kind of sample: beer now; CIP, water, swabs ... later, each with its
+-- own analyses (lab_sample_type_parameters). Only beer has a stage, and only
+-- beer results are judged against the spec bible.
+create table public.lab_sample_types (
+  code text primary key check (code ~ '^[a-z0-9_]+$'),
+  name text not null check (btrim(name) <> ''),
+  sort_order integer not null default 0,
+  is_active boolean not null default true
+);
+comment on table public.lab_sample_types is
+  'Kinds of lab sample (beer; later CIP, water, swabs ...), each with its own analyses.';
+
+create table public.lab_sample_type_parameters (
+  sample_type text not null references public.lab_sample_types(code) on update cascade,
+  parameter_id bigint not null references public.lab_parameters(id),
+  primary key (sample_type, parameter_id)
+);
+comment on table public.lab_sample_type_parameters is 'The analyses that can be done on a sample type.';
+
+insert into public.lab_sample_types (code, name, sort_order) values ('beer', 'Beer', 10);
+insert into public.lab_sample_type_parameters (sample_type, parameter_id)
+select 'beer', id from public.lab_parameters;
+
 create table public.lab_samples (
   id bigint generated always as identity primary key,
+  sample_type text not null default 'beer' references public.lab_sample_types(code) on update cascade,
   batch_id bigint references public.batches(id),
-  stage text not null check (stage in ('fermentation', 'lagering', 'processing', 'hbt', 'end_product')),
+  stage text check (stage in ('fermentation', 'lagering', 'processing', 'hbt', 'end_product')),
   tank_id bigint references public.tanks(id),
   batch_hbt_id bigint references public.batch_hbts(id),
   filling_session_id bigint references public.filling_sessions(id),
@@ -76,12 +103,13 @@ create table public.lab_samples (
   updated_at timestamptz not null default now(),
   updated_by uuid references public.users(id),
   check (batch_id is not null or btrim(coalesce(location_note, '')) <> ''),
+  check ((sample_type = 'beer') = (stage is not null)),
   check ((source = 'request') = (lab_request_id is not null))
 );
 create index lab_samples_batch_idx on public.lab_samples (batch_id, sampled_at);
 create index lab_samples_sampled_at_idx on public.lab_samples (sampled_at);
 comment on table public.lab_samples is
-  'A lab sample of a batch (or a place) at a stage. Added by hand for now.';
+  'A lab sample: beer of a batch (or a place) at a stage, or another sample_type. Added by hand for now.';
 comment on column public.lab_samples.location_note is
   'Where the sample came from when it is not a batch tank, or extra detail (e.g. "Can 33 cl, start of filling").';
 
@@ -161,10 +189,17 @@ declare
   l record;
 begin
   select value_type into v_type from public.lab_parameters where id = new.parameter_id;
+  select * into v_sample from public.lab_samples where id = new.sample_id;
+  if tg_op = 'INSERT' and not exists (
+    select 1 from public.lab_sample_type_parameters
+    where sample_type = v_sample.sample_type and parameter_id = new.parameter_id) then
+    raise exception 'This analysis is not set up for sample type %', v_sample.sample_type;
+  end if;
+  -- Only beer (a sample with a stage) is judged against the spec bible.
   if tg_op = 'INSERT'
+     and v_sample.stage is not null
      and new.spec_rule_id is null
      and coalesce(new.target, new.tl_low, new.cl_low, new.cl_high, new.tl_high) is null then
-    select * into v_sample from public.lab_samples where id = new.sample_id;
     select recipe_id into v_recipe_id from public.batches where id = v_sample.batch_id;
     select * into l
     from public.lab_spec_limits(new.parameter_id, v_sample.stage, v_recipe_id, v_sample.package_type);
@@ -245,10 +280,27 @@ create trigger trg_lab_results_audit after insert or update or delete on public.
 
 -- 7. RLS -----------------------------------------------------------------
 
+alter table public.lab_sample_types enable row level security;
+alter table public.lab_sample_type_parameters enable row level security;
 alter table public.lab_requests enable row level security;
 alter table public.lab_request_parameters enable row level security;
 alter table public.lab_samples enable row level security;
 alter table public.lab_results enable row level security;
+
+-- Sample types: a reference list, read by everyone logged in, kept with the
+-- spec bible (settings_qa).
+create policy lab_sample_types_select on public.lab_sample_types for select to authenticated using (true);
+create policy lab_sample_types_insert on public.lab_sample_types for insert to authenticated
+  with check ((select public.can_edit('settings_qa')));
+create policy lab_sample_types_update on public.lab_sample_types for update to authenticated
+  using ((select public.can_edit('settings_qa'))) with check ((select public.can_edit('settings_qa')));
+create policy lab_sample_types_delete on public.lab_sample_types for delete to authenticated
+  using ((select public.can_edit('settings_qa')));
+create policy lab_sample_type_parameters_select on public.lab_sample_type_parameters for select to authenticated using (true);
+create policy lab_sample_type_parameters_insert on public.lab_sample_type_parameters for insert to authenticated
+  with check ((select public.can_edit('settings_qa')));
+create policy lab_sample_type_parameters_delete on public.lab_sample_type_parameters for delete to authenticated
+  using ((select public.can_edit('settings_qa')));
 
 -- Read: Lab, and everyone who sees batches (Active batches, batch report).
 create policy lab_requests_select on public.lab_requests for select to authenticated
@@ -287,7 +339,7 @@ create policy lab_results_update on public.lab_results for update to authenticat
 create policy lab_results_delete on public.lab_results for delete to authenticated
   using ((select public.can_edit('lab')));
 
-revoke all on public.lab_requests, public.lab_request_parameters, public.lab_samples, public.lab_results from anon;
-revoke truncate on public.lab_requests, public.lab_request_parameters, public.lab_samples, public.lab_results from authenticated;
+revoke all on public.lab_sample_types, public.lab_sample_type_parameters, public.lab_requests, public.lab_request_parameters, public.lab_samples, public.lab_results from anon;
+revoke truncate on public.lab_sample_types, public.lab_sample_type_parameters, public.lab_requests, public.lab_request_parameters, public.lab_samples, public.lab_results from authenticated;
 
 commit;

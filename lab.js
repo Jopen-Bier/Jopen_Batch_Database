@@ -22,16 +22,21 @@ const LAB_PACKAGES = [['bottle', 'Bottle'], ['can', 'Can'], ['keg', 'Keg']];
 
 // Instrument groups: the tabs of Result entry and the columns of Status by
 // tank. A parameter that is in no group is entered under "Other".
-const LAB_GROUPS = [
-  { key: 'anton_paar', label: 'Anton Paar', codes: ['alcohol', 'final_extract', 'original_extract', 'ph'] },
-  { key: 'haze', label: 'Haze', codes: ['turbidity_lab'] },
-  { key: 'color_bitterness', label: 'Colour & bitterness', codes: ['color', 'bitterness'] },
-  { key: 'foam', label: 'Foam', codes: ['foam'] },
-  { key: 'co2_o2', label: 'CO₂ / O₂', codes: ['co2', 'headspace_o2', 'dissolved_o2', 'tpo'] },
-  { key: 'tasting', label: 'Tasting', codes: ['taste'] },
-  { key: 'other', label: 'Other', codes: ['adf', 'pasteurization', 'sulphite', 'nagardo', 'gluten'] },
-];
-const labGroupOf = (code) => (LAB_GROUPS.find(g => g.codes.includes(code)) || LAB_GROUPS[LAB_GROUPS.length - 1]).key;
+/**
+ * The instruments / methods, in the order of their first parameter. Each
+ * parameter names its instrument in the database (lab_parameters.instrument),
+ * so a new measuring method brings its own tab without a code change.
+ * params: [{ instrument, sort_order }]
+ */
+function labInstruments(params) {
+  const first = new Map();
+  for (const p of params || []) {
+    const name = p.instrument || 'Other';
+    const order = Number(p.sort_order) || 0;
+    if (!first.has(name) || order < first.get(name)) first.set(name, order);
+  }
+  return [...first.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(e => e[0]);
+}
 
 const LAB_VERDICTS = {
   in_spec: 'In spec',
@@ -160,9 +165,9 @@ function ftrPercent(results) {
 }
 
 /**
- * Status by tank: one row per tank + batch, with per instrument group the
- * verdict of its newest sample that has results in that group.
- * samples: [{ id, sampled_at, batch_id, batch_number, beer, stage, tank, results: [{ code, verdict }] }]
+ * Status by tank: one row per tank + batch, with per instrument the
+ * verdict of its newest sample that has results for that instrument.
+ * samples: [{ id, sampled_at, batch_id, batch_number, beer, stage, tank, results: [{ instrument, verdict }] }]
  * Returns rows sorted by tank, newest sample first within a tank.
  */
 function statusByTank(samples) {
@@ -176,7 +181,10 @@ function statusByTank(samples) {
     }
     const row = rows.get(key);
     const byGroup = {};
-    for (const r of s.results || []) (byGroup[labGroupOf(r.code)] = byGroup[labGroupOf(r.code)] || []).push(r.verdict);
+    for (const r of s.results || []) {
+      const g = r.instrument || 'Other';
+      (byGroup[g] = byGroup[g] || []).push(r.verdict);
+    }
     for (const [g, verdicts] of Object.entries(byGroup)) {
       if (!row.groups[g]) row.groups[g] = { verdict: worstVerdict(verdicts), sampled_at: s.sampled_at, sample_id: s.id };
     }
@@ -209,8 +217,8 @@ function ruleCondition(rule, parameterName) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    LAB_STAGES, LAB_PACKAGES, LAB_GROUPS, LAB_VERDICTS, LAB_VERDICT_ORDER,
-    labStageLabel, labGroupOf, labParseNumber, judge, worstVerdict, formatValue, formatLimits,
+    LAB_STAGES, LAB_PACKAGES, LAB_VERDICTS, LAB_VERDICT_ORDER,
+    labStageLabel, labInstruments, labParseNumber, judge, worstVerdict, formatValue, formatLimits,
     isFarOutside, ftrPercent, statusByTank, defaultParameterIds, ruleCondition,
   };
 }
