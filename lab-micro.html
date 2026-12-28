@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Micro</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <link rel="stylesheet" href="lab.css" />
+  <style>
+    /* Micro (step 7 of the Lab module): plating rounds, day sheet, plate
+       counts and results. Shared Lab styles in lab.css. */
+    .mi-h2 { font-size: 1.02em; margin: 22px 0 8px; }
+    .mi-rounds { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+    .mi-round { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
+    .mi-round.empty { background: transparent; border-style: dashed; color: #888; }
+    .mi-round-head { display: flex; gap: 8px; align-items: baseline; }
+    .mi-round-head b { font-size: 1.05em; }
+    .mi-round-head .lab-chip { margin-left: auto; }
+    .mi-round ol { margin: 2px 0 0; padding-left: 18px; color: #444; }
+    .mi-agars { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 0.86em; }
+    .mi-agars label { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+    .mi-ml { width: 62px; }
+    table.lab tr.mi-off td { color: #aaa; }
+    table.lab td.mi-np { background: repeating-linear-gradient(135deg, #f4f2ec 0 6px, #fff 6px 12px); color: #999; font-size: 0.82em; text-align: center; }
+    table.lab th.mi-agar { text-align: center; border-left: 1px solid var(--line); }
+    table.lab td.mi-cell { border-left: 1px solid var(--line); min-width: 130px; }
+    .mi-count { display: flex; gap: 6px; align-items: center; }
+    .mi-count .lab-input { width: 62px; }
+    .mi-cfu { font-size: 0.82em; white-space: nowrap; }
+    .mi-cfu.out_of_spec { color: var(--bad); font-weight: 700; }
+    .mi-cfu.warning { color: var(--warn); font-weight: 700; }
+    .mi-remark { margin-top: 4px; width: 100%; min-width: 120px; box-sizing: border-box; padding: 4px 6px; border: 1px solid #ddd; border-radius: 5px; font: inherit; font-size: 0.85em; }
+    .mi-val { display: block; white-space: nowrap; }
+    .mi-val .lab-chip { margin-left: 4px; }
+    .mi-note { display: block; font-size: 0.8em; color: #777; }
+    tr.mi-control td { background: #faf9f5; }
+  </style>
+</head>
+<body>
+
+  <div id="jopen-nav"></div>
+
+  <main class="jopen-pagina lab-main">
+    <h1>Micro</h1>
+    <nav class="jopen-tabs" role="tablist" aria-label="Micro" id="mi-tabs">
+      <button type="button" role="tab" data-tab="rounds" aria-selected="false" hidden>Rounds <span class="jopen-tab-count" id="mi-count-queue"></span></button>
+      <button type="button" role="tab" data-tab="counts" aria-selected="false" hidden>Enter counts <span class="jopen-tab-count" id="mi-count-read"></span></button>
+      <button type="button" role="tab" data-tab="results" aria-selected="false">Micro results</button>
+    </nav>
+
+    <div id="mi-no-access" class="lab-no-access" style="display:none;">You do not have access to the micro results. Ask an admin for view rights on "Lab" or "Batches &amp; batch reports".</div>
+
+    <!-- Rounds: plate up to 5 samples a round, at most 4 rounds a day -->
+    <section id="tab-rounds" hidden>
+      <div class="lab-toolbar">
+        <label>Plating day <input type="date" id="mi-day" /></label>
+        <span class="lab-spacer"></span>
+        <button type="button" class="lab-btn" id="mi-print">Print day sheet</button>
+      </div>
+      <div class="mi-rounds" id="mi-rounds"></div>
+
+      <h2 class="mi-h2">Micro queue <span class="jopen-tab-count" id="mi-queue-count"></span></h2>
+      <p class="lab-muted" style="margin-top:0;">Samples with micro agars that are not plated yet (Add sample or a lab request on the Lab page). Tick up to 5 for the next round; the agars come from the sample and can be changed here. The flow cabinet and negative control plates are added to every round.</p>
+      <div class="lab-card"><table class="lab" id="mi-queue"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
+      <div class="lab-actions">
+        <button type="button" class="lab-btn lab-btn-primary" id="mi-start">Start round</button>
+        <span class="lab-muted" id="mi-start-state"></span>
+      </div>
+      <p id="mi-rounds-message" class="jopen-form-melding"></p>
+    </section>
+
+    <!-- Enter counts: the plates of one round, in day sheet order -->
+    <section id="tab-counts" hidden>
+      <div class="lab-toolbar">
+        <label>Round <select id="mi-round"></select></label>
+        <span class="lab-muted" id="mi-round-info"></span>
+      </div>
+      <p class="lab-muted" style="margin-top:0;">Same rows and order as the printed day sheet. Type the colonies counted per agar: cfu/100 ml (from the plated volume, at most 100) and the verdict appear as you type. Copy the remark from paper.</p>
+      <div class="lab-legend"><span class="lab-chip in_spec">In spec</span><span class="lab-chip out_of_spec">Out of spec: above the limit</span></div>
+      <div class="lab-card"><table class="lab" id="mi-counts"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
+      <div class="lab-actions">
+        <button type="button" class="lab-btn lab-btn-primary" id="mi-save">Save counts</button>
+        <span class="lab-muted" id="mi-save-state"></span>
+      </div>
+      <p id="mi-counts-message" class="jopen-form-melding"></p>
+    </section>
+
+    <!-- Micro results -->
+    <section id="tab-results" hidden>
+      <div class="lab-toolbar">
+        <input type="search" id="mi-q" placeholder="Beer, batch or tank" aria-label="Beer, batch or tank" />
+        <div class="jopen-seg" role="group" aria-label="Place" id="mi-place">
+          <button type="button" data-place="" aria-pressed="true">All</button>
+          <button type="button" data-place="cellar" aria-pressed="false">Cellar</button>
+          <button type="button" data-place="hbt" aria-pressed="false">HBT</button>
+          <button type="button" data-place="end_product" aria-pressed="false">End product</button>
+          <button type="button" data-place="control" aria-pressed="false">Flow cabinet / water</button>
+        </div>
+        <div class="jopen-seg" role="group" aria-label="Status" id="mi-status">
+          <button type="button" data-status="" aria-pressed="true">All</button>
+          <button type="button" data-status="queue" aria-pressed="false">In the queue</button>
+          <button type="button" data-status="incubating" aria-pressed="false">Incubating</button>
+          <button type="button" data-status="to_read" aria-pressed="false">To read</button>
+          <button type="button" data-status="out" aria-pressed="false">Out of spec</button>
+        </div>
+        <label>Sampled from <input type="date" id="mi-from" /></label>
+      </div>
+      <p class="lab-muted" style="margin-top:0;">Values are cfu/100 ml, with the plate's remark below. Plate R2-8 is round 2, plate 8 on the day sheet.</p>
+      <div class="lab-card"><table class="lab" id="mi-results"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
+    </section>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="lab.js"></script>
+  <script src="lab-micro.js"></script>
+  <script src="nav.js"></script>
+  <script>
+    const M = LabMicro;
+    const page = {
+      user: null, canView: false, canEdit: false,
+      params: [], paramById: new Map(), agars: [], typeName: new Map(),
+      samples: [], rounds: [], loadedFrom: null, tab: 'results',
+      selection: new Map(),   // queue: sample id → { parameter_ids: Set, volume_ml }
+      place: '', status: '',
+    };
+    const $ = (id) => document.getElementById(id);
+    const todayIso = () => M.localDay(new Date());
+    const STATE_TEXT = { queue: 'In the queue', incubating: 'Incubating', to_read: 'To read', complete: 'Complete' };
+    const STATE_CHIP = { queue: 'no_value', incubating: 'no_value', to_read: 'warning', complete: 'in_spec' };
+
+    // ---------- loading -------------------------------------------------
+    const SAMPLE_SELECT = `id, sample_type, sampled_at, stage, package_type, location_note, batch_id,
+      batches(batch_number, recipes!batches_recipe_id_fkey(name)), tanks(code), batch_hbts(tanks(code)),
+      lab_micro_plates(id, round_id, position, volume_ml),
+      lab_results(id, parameter_id, value_number, value_bool, colony_count, tl_high, verdict, comment)`;
+
+    async function loadReference() {
+      const [{ data: params, error: e1 }, { data: types, error: e2 }] = await Promise.all([
+        supabaseClient.from('lab_parameters').select('id, code, name, unit, category, value_type, agar, organism, sort_order, is_active').eq('category', 'micro').order('sort_order'),
+        supabaseClient.from('lab_sample_types').select('code, name').order('sort_order'),
+      ]);
+      if (e1 || e2) throw (e1 || e2);
+      page.params = params;
+      page.paramById = new Map(params.map(p => [p.id, p]));
+      page.agars = M.microAgars(params.filter(p => p.is_active));
+      page.typeName = new Map(types.map(t => [t.code, t.name]));
+    }
+
+    // Samples (with micro analyses) and rounds from a day on.
+    async function loadData(from) {
+      const [samples, rounds] = await Promise.all([
+        fetchAllRows(supabaseClient.from('lab_samples').select(SAMPLE_SELECT).gte('sampled_at', from + 'T00:00:00').order('id')),
+        fetchAllRows(supabaseClient.from('lab_micro_rounds')
+          .select('id, plated_on, round_no, read_on, counts_entered_at, comment, plater:users!lab_micro_rounds_plated_by_fkey(name)')
+          .gte('plated_on', from).order('id')),
+      ]);
+      if (samples.error || rounds.error) throw (samples.error || rounds.error);
+      page.samples = samples.data.map(normalizeSample).filter(s => s.micro.length);
+      page.rounds = rounds.data;
+      page.roundById = new Map(page.rounds.map(r => [r.id, r]));
+      page.loadedFrom = from;
+    }
+
+    function normalizeSample(s) {
+      const plate = Array.isArray(s.lab_micro_plates) ? (s.lab_micro_plates[0] || null) : (s.lab_micro_plates || null);
+      const micro = (s.lab_results || []).filter(r => page.paramById.has(r.parameter_id))
+        .map(r => ({ ...r, param: page.paramById.get(r.parameter_id) }))
+        .sort((a, b) => a.param.sort_order - b.param.sort_order);
+      const control = s.sample_type === 'flow_cabinet' || s.sample_type === 'negative_control';
+      return {
+        id: s.id, sample_type: s.sample_type, sampled_at: s.sampled_at, stage: s.stage, package_type: s.package_type,
+        location: s.location_note, batch_number: s.batches?.batch_number || '', beer: s.batches?.recipes?.name || '',
+        tank: s.batch_hbts?.tanks?.code || s.tanks?.code || null, plate, micro, control,
+      };
+    }
+
+    async function reloadAll() {
+      await loadData(page.loadedFrom || M.addDays(todayIso(), -90));
+      render();
+    }
+
+    // ---------- shared bits ----------------------------------------------
+    const chip = (verdict, text) => `<span class="lab-chip ${verdict}">${escapeHtml(text || LAB_VERDICTS[verdict] || '')}</span>`;
+    const placeText = (s) => s.control ? (page.typeName.get(s.sample_type) || s.sample_type)
+      : [s.tank, s.package_type, s.location].filter(Boolean).join(' · ') || '—';
+    const sampleCell = (s) => s.control
+      ? `<div class="lab-sample"><b>${escapeHtml(placeText(s))}</b></div>`
+      : `<div class="lab-sample"><b>${escapeHtml(s.tank || s.package_type || '—')} ${escapeHtml(s.batch_number)}</b>
+          <span>${escapeHtml(s.beer || s.location || '')}</span><span>${escapeHtml(labStageLabel(s.stage))}${s.package_type ? ' · ' + escapeHtml(s.package_type) : ''}</span></div>`;
+    const plateResults = (roundId) => page.samples.filter(s => s.plate && s.plate.round_id === roundId).flatMap(s => s.micro);
+    const roundState = (r) => M.roundState(r, plateResults(r.id), todayIso());
+    function sampleState(s) {
+      if (!s.plate) return 'queue';
+      const r = page.roundById.get(s.plate.round_id);
+      return r ? M.roundState(r, s.micro, todayIso()) : 'incubating';
+    }
+    // "NBB-A yeast"; an agar with one analysis is just its name ("RR", "NBB-B").
+    const agarParamLabel = (p) => {
+      const many = page.params.filter(x => x.agar === p.agar && x.is_active).length > 1;
+      return (M.AGAR_LABELS[p.agar] || p.agar) + (many && M.ORGANISM_LABELS[p.organism] ? ' ' + M.ORGANISM_LABELS[p.organism].toLowerCase() : '');
+    };
+
+    // ---------- tabs ----------------------------------------------------
+    function showTab(tab) {
+      if ((tab === 'rounds' || tab === 'counts') && !page.canEdit) tab = 'results';
+      page.tab = tab;
+      document.querySelectorAll('#mi-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+      ['rounds', 'counts', 'results'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
+      if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
+      render();
+    }
+    function render() {
+      const queue = M.microQueue(page.samples.filter(s => !s.control));
+      $('mi-count-queue').textContent = queue.length ? `(${queue.length})` : '';
+      const toRead = page.rounds.filter(r => roundState(r) === 'to_read').length;
+      $('mi-count-read').textContent = toRead ? `(${toRead})` : '';
+      if (page.tab === 'rounds') renderRounds();
+      if (page.tab === 'counts') renderCounts();
+      if (page.tab === 'results') renderResults();
+    }
+
+    // ---------- Rounds --------------------------------------------------
+    const roundsOfDay = (day) => page.rounds.filter(r => r.plated_on === day).sort((a, b) => a.round_no - b.round_no);
+
+    function renderRounds() {
+      const day = $('mi-day').value;
+      const rounds = roundsOfDay(day);
+      const cards = [];
+      for (let n = 1; n <= M.MAX_ROUNDS; n++) {
+        const r = rounds.find(x => x.round_no === n);
+        if (!r) { cards.push(`<div class="mi-round empty"><div class="mi-round-head"><b>Round ${n}</b> not started</div></div>`); continue; }
+        const plates = page.samples.filter(s => s.plate && s.plate.round_id === r.id && !s.control).sort((a, b) => a.plate.position - b.plate.position);
+        const state = roundState(r);
+        const canUndo = page.canEdit && !plateResults(r.id).some(M.hasReading);
+        cards.push(`<div class="mi-round">
+          <div class="mi-round-head"><b>Round ${n}</b><span class="lab-muted">${escapeHtml(r.plater?.name || '')}</span>${chip(STATE_CHIP[state], STATE_TEXT[state])}</div>
+          <div class="lab-muted">Plates ${escapeHtml(M.plateNumber(n, 1))}–${escapeHtml(M.plateNumber(n, 6))} · read on ${escapeHtml(M.shortDay(r.read_on))}</div>
+          <ol start="${(n - 1) * 6 + 1}">${plates.map(s => `<li value="${M.plateNumber(n, s.plate.position)}">${escapeHtml(placeText(s))} · ${escapeHtml(s.batch_number)} ${escapeHtml(s.beer)}</li>`).join('')}</ol>
+          ${canUndo ? `<div><button type="button" class="lab-btn lab-btn-small" data-undo="${r.id}">Undo round</button></div>` : ''}
+        </div>`);
+      }
+      $('mi-rounds').innerHTML = cards.join('');
+      $('mi-rounds').querySelectorAll('[data-undo]').forEach(b => b.addEventListener('click', () => undoRound(Number(b.dataset.undo))));
+
+      const queue = M.microQueue(page.samples.filter(s => !s.control));
+      $('mi-queue-count').textContent = `· ${queue.length} sample${queue.length === 1 ? '' : 's'}`;
+      for (const id of [...page.selection.keys()]) if (!queue.some(s => s.id === id)) page.selection.delete(id);
+      const table = $('mi-queue');
+      if (!queue.length) {
+        table.innerHTML = '<tbody><tr><td class="lab-empty">Nothing waiting. Micro samples come from Add sample or a lab request on the Lab page, with micro agars ticked.</td></tr></tbody>';
+      } else {
+        const full = page.selection.size >= M.MAX_SAMPLES;
+        table.innerHTML = `<thead><tr><th></th><th>Sample</th><th>Sampled</th><th class="n">Waiting</th><th>Agars</th><th class="n">ml</th></tr></thead><tbody>` +
+          queue.map(s => {
+            const sel = page.selection.get(s.id);
+            const ids = sel ? sel.parameter_ids : new Set(s.micro.map(r => r.parameter_id));
+            const agarBoxes = page.agars.flatMap(a => a.params).map(p =>
+              `<label><input type="checkbox" data-agar="${s.id}" value="${p.id}"${ids.has(p.id) ? ' checked' : ''}${sel ? '' : ' disabled'} /> ${escapeHtml(agarParamLabel(p))}</label>`).join('');
+            const days = M.waitingDays(s.sampled_at, todayIso());
+            return `<tr>
+              <td><input type="checkbox" data-pick="${s.id}" aria-label="Plate this sample"${sel ? ' checked' : ''}${!sel && full ? ' disabled' : ''} /></td>
+              <td>${sampleCell(s)}</td><td>${escapeHtml(M.shortDay(s.sampled_at))}</td><td class="n">${days} d</td>
+              <td><div class="mi-agars">${agarBoxes}</div></td>
+              <td class="n"><input type="number" class="lab-input mi-ml" data-ml="${s.id}" min="1" step="1" value="${sel ? sel.volume_ml : M.DEFAULT_VOLUME_ML}"${sel ? '' : ' disabled'} aria-label="ml plated" /></td></tr>`;
+          }).join('') + '</tbody>';
+        table.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('change', () => {
+          const s = queue.find(x => x.id === Number(b.dataset.pick));
+          if (b.checked) page.selection.set(s.id, { parameter_ids: new Set(s.micro.map(r => r.parameter_id)), volume_ml: M.DEFAULT_VOLUME_ML });
+          else page.selection.delete(s.id);
+          renderRounds();
+        }));
+        table.querySelectorAll('[data-agar]').forEach(b => b.addEventListener('change', () => {
+          const sel = page.selection.get(Number(b.dataset.agar));
+          if (!sel) return;
+          b.checked ? sel.parameter_ids.add(Number(b.value)) : sel.parameter_ids.delete(Number(b.value));
+          updateStart();
+        }));
+        table.querySelectorAll('[data-ml]').forEach(b => b.addEventListener('input', () => {
+          const sel = page.selection.get(Number(b.dataset.ml));
+          if (sel) sel.volume_ml = b.value;
+          updateStart();
+        }));
+      }
+      updateStart();
+    }
+
+    function selectionPayload() {
+      return [...page.selection.entries()].map(([id, sel]) => ({ sample_id: id, volume_ml: Number(sel.volume_ml), parameter_ids: [...sel.parameter_ids] }));
+    }
+    function updateStart() {
+      const rounds = roundsOfDay($('mi-day').value);
+      const next = M.nextRoundNo(rounds);
+      const problem = M.roundProblem(selectionPayload(), rounds);
+      $('mi-start').textContent = next ? `Start round ${next}` : 'Start round';
+      $('mi-start').disabled = !!problem;
+      $('mi-start-state').textContent = problem || `${page.selection.size} of ${M.MAX_SAMPLES} · plates ${M.plateNumber(next, 0)}, ${M.plateNumber(next, 1)}–${M.plateNumber(next, 6)}`;
+    }
+
+    async function startRound() {
+      const day = $('mi-day').value;
+      const payload = selectionPayload();
+      const msg = $('mi-rounds-message');
+      $('mi-start').disabled = true;
+      const { error } = await supabaseClient.rpc('lab_micro_start_round', { p_plated_on: day, p_samples: payload });
+      if (error) { msg.textContent = 'Could not start the round: ' + error.message; msg.className = 'jopen-form-melding fout'; updateStart(); return; }
+      page.selection.clear();
+      await reloadAll();
+      msg.textContent = 'Round started. Print the day sheet for the plates.';
+      msg.className = 'jopen-form-melding ok';
+    }
+
+    async function undoRound(id) {
+      if (!confirm('Undo this round? Its samples go back to the queue.')) return;
+      const { error } = await supabaseClient.rpc('lab_micro_delete_round', { p_round_id: id });
+      const msg = $('mi-rounds-message');
+      if (error) { msg.textContent = 'Could not undo: ' + error.message; msg.className = 'jopen-form-melding fout'; return; }
+      await reloadAll();
+      msg.textContent = 'Round undone.'; msg.className = 'jopen-form-melding ok';
+    }
+
+    // ---------- Day sheet (print) ----------------------------------------
+    function daySheetHtml(day) {
+      const rounds = roundsOfDay(day);
+      const plated = page.samples.filter(s => s.plate && rounds.some(r => r.id === s.plate.round_id));
+      const used = new Set(plated.flatMap(s => s.micro.map(r => r.param.agar)));
+      const agars = page.agars.filter(a => used.has(a.agar));
+      const rows = M.daySheetRows(rounds, plated.map(s => ({ ...s.plate, sample: s })));
+      const readDays = [...new Set(rounds.map(r => M.sheetDate(r.read_on)))].join(', ');
+      const people = [...new Set(rounds.map(r => r.plater?.name).filter(Boolean))].join(', ');
+      const body = rows.map(row => {
+        const head = row.position === 0 ? `<tr class="round"><td colspan="${6 + agars.length * 2}">Round ${row.round_no}</td></tr>` : '';
+        const s = row.plate && row.plate.sample;
+        const cells = agars.map(a => s && s.micro.some(r => r.param.agar === a.agar) ? '<td class="c"></td><td class="r"></td>' : '<td class="x"></td><td class="x"></td>').join('');
+        const left = !s ? '<td></td><td></td><td></td><td></td><td></td>'
+          : s.control ? `<td colspan="4">${escapeHtml(placeText(s))}</td><td class="n">${s.plate.volume_ml ?? ''}</td>`
+          : `<td>${escapeHtml(s.batch_number)}</td><td>${escapeHtml(s.beer || s.location || '')}</td><td>${escapeHtml(M.sheetDate(s.sampled_at).slice(0, 5))}</td><td>${escapeHtml(placeText(s))}</td><td class="n">${s.plate.volume_ml}</td>`;
+        return head + `<tr><td class="p">${escapeHtml(row.number)}</td>${left}${cells}</tr>`;
+      }).join('');
+      return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Micro day sheet ${escapeHtml(M.sheetDate(day))}</title>
+        <style>
+          @page { size: A4 landscape; margin: 10mm; }
+          body { font-family: Arial, sans-serif; font-size: 10.5px; color: #111; margin: 0; }
+          h1 { font-size: 15px; margin: 0 0 4px; }
+          .meta { display: flex; gap: 18px; margin: 0 0 4px; font-size: 12px; }
+          .meta span b { display: inline-block; min-width: 80px; border-bottom: 1px solid #333; padding: 0 4px; }
+          .legend { margin: 2px 0 6px; color: #333; }
+          table { width: 100%; border-collapse: collapse; }
+          th, td { border: 1px solid #555; padding: 3px 4px; height: 17px; vertical-align: middle; }
+          th { background: #e8e6df; font-size: 10px; text-align: left; }
+          tr.round td { background: #f1efe8; font-weight: 700; }
+          td.p { font-weight: 700; width: 34px; } td.n { text-align: right; width: 30px; } td.c { width: 38px; } td.r { width: 80px; }
+          td.x { background: repeating-linear-gradient(135deg, #bbb 0 1px, #fff 1px 6px); }
+          .foot { margin-top: 6px; color: #555; display: flex; justify-content: space-between; }
+          * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        </style></head><body>
+        <h1>Microbiological control · day sheet</h1>
+        <div class="meta"><span>Plated <b>${escapeHtml(M.sheetDate(day))}</b></span><span>Read <b>${escapeHtml(readDays)}</b></span><span>Person <b>${escapeHtml(people)}</b></span>
+          <span>Anaerobic indicator 1 ☐ white ☐ blue · 2 ☐ white ☐ blue · 3 ☐ white ☐ blue</span></div>
+        <div class="legend">NBB-A: ++ &gt;5 · + 1 · − 0 &nbsp;·&nbsp; WLN / RR / MacC: ++ 25 · + 1–5 · − 0 &nbsp;·&nbsp; KO colour change · S rods · C cocci · G yeast</div>
+        <table><thead><tr><th>Plate</th><th>Batch</th><th>Beer</th><th>Date</th><th>Location</th><th>ml</th>${agars.map(a => `<th>${escapeHtml(a.label)}</th><th>Remark</th>`).join('')}</tr></thead>
+        <tbody>${body || `<tr><td colspan="${6 + agars.length * 2}">No rounds on this day.</td></tr>`}</tbody></table>
+        <div class="foot"><span>Hatched = agar not used for this sample.</span><span>JERP · printed ${escapeHtml(new Date().toLocaleString('en-GB'))}</span></div>
+        </body></html>`;
+    }
+
+    function printDaySheet() {
+      const w = window.open('', '_blank');
+      if (!w) { alert('Allow pop-ups for this site to print the day sheet.'); return; }
+      w.document.write(daySheetHtml($('mi-day').value));
+      w.document.close();
+      w.addEventListener('load', () => w.print());
+    }
+
+    // ---------- Enter counts ---------------------------------------------
+    function roundOptions() {
+      const order = { to_read: 0, incubating: 1, complete: 2 };
+      return [...page.rounds].map(r => ({ r, state: roundState(r) }))
+        .sort((a, b) => order[a.state] - order[b.state] || (a.state === 'complete' ? b.r.plated_on.localeCompare(a.r.plated_on) : a.r.plated_on.localeCompare(b.r.plated_on)) || a.r.round_no - b.r.round_no);
+    }
+
+    function renderCounts() {
+      const opts = roundOptions();
+      const sel = $('mi-round');
+      if (!opts.some(o => String(o.r.id) === String(page.countRound))) page.countRound = opts.length ? opts[0].r.id : null;
+      sel.innerHTML = opts.map(o => `<option value="${o.r.id}"${o.r.id === page.countRound ? ' selected' : ''}>Plated ${escapeHtml(M.shortDay(o.r.plated_on))} · round ${o.r.round_no} · ${escapeHtml(STATE_TEXT[o.state])}</option>`).join('')
+        || '<option value="">No rounds yet</option>';
+      const table = $('mi-counts');
+      const r = page.roundById.get(page.countRound);
+      $('mi-save').disabled = !r;
+      if (!r) { table.innerHTML = '<tbody><tr><td class="lab-empty">No rounds yet: start one under Rounds.</td></tr></tbody>'; $('mi-round-info').textContent = ''; return; }
+      $('mi-round-info').textContent = `read on ${M.shortDay(r.read_on)}${r.plater?.name ? ' · plated by ' + r.plater.name : ''}`;
+      const plates = page.samples.filter(s => s.plate && s.plate.round_id === r.id).sort((a, b) => a.plate.position - b.plate.position);
+      const ids = new Set(plates.flatMap(s => s.micro.map(x => x.parameter_id)));
+      const agars = page.agars.map(a => ({ ...a, params: a.params.filter(p => ids.has(p.id)) })).filter(a => a.params.length);
+      const head1 = `<tr><th rowspan="2">Plate</th><th rowspan="2">Sample</th>${agars.map(a => `<th class="mi-agar" colspan="${a.params.length}">${escapeHtml(a.label)}</th>`).join('')}</tr>`;
+      const head2 = `<tr>${agars.flatMap(a => a.params).map(p => `<th class="mi-agar">${escapeHtml(page.params.filter(x => x.agar === p.agar && x.is_active).length > 1 ? (M.ORGANISM_LABELS[p.organism] || '') : '')}</th>`).join('')}</tr>`;
+      const cell = (s, p) => {
+        const res = s.micro.find(x => x.parameter_id === p.id);
+        if (!res) return '<td class="mi-np">not plated</td>';
+        const remark = `<input type="text" class="mi-remark" data-remark="${res.id}" value="${escapeHtml(res.comment || '')}" placeholder="Remark" aria-label="Remark" />`;
+        if (p.value_type === 'presence') {
+          const v = res.value_bool === true ? 'yes' : res.value_bool === false ? 'no' : '';
+          return `<td class="mi-cell"><select class="lab-input" data-presence="${res.id}" aria-label="${escapeHtml(agarParamLabel(p))}">
+            <option value=""${v === '' ? ' selected' : ''}>—</option><option value="no"${v === 'no' ? ' selected' : ''}>Not detected</option><option value="yes"${v === 'yes' ? ' selected' : ''}>Detected</option></select>${remark}</td>`;
+        }
+        return `<td class="mi-cell"><div class="mi-count"><input type="number" class="lab-input" min="0" step="1" data-count="${res.id}" value="${res.colony_count ?? ''}" aria-label="${escapeHtml(agarParamLabel(p))} colonies" />
+          <span class="mi-cfu" data-cfu="${res.id}"></span></div>${remark}</td>`;
+      };
+      table.innerHTML = `<thead>${head1}${head2}</thead><tbody>` + plates.map(s => `<tr class="${s.control ? 'mi-control' : ''}">
+        <td><b>${escapeHtml(M.plateNumber(r.round_no, s.plate.position))}</b><span class="lab-lim">${s.plate.volume_ml ? s.plate.volume_ml + ' ml' : 'exposed'}</span></td>
+        <td>${sampleCell(s)}</td>${agars.flatMap(a => a.params).map(p => cell(s, p)).join('')}</tr>`).join('') + '</tbody>';
+      table.querySelectorAll('[data-count], [data-presence]').forEach(el => el.addEventListener('input', updateCountStates));
+      updateCountStates();
+    }
+
+    // The micro result behind an input, with its sample.
+    function findResult(id) {
+      for (const s of page.samples) { const r = s.micro.find(x => x.id === id); if (r) return { s, r }; }
+      return null;
+    }
+    function draftOf(id) {
+      const count = $('mi-counts').querySelector(`[data-count="${id}"]`);
+      const pres = $('mi-counts').querySelector(`[data-presence="${id}"]`);
+      return { count: count ? count.value.trim() : null, presence: pres ? pres.value : null };
+    }
+    function updateCountStates() {
+      let bad = 0;
+      $('mi-counts').querySelectorAll('[data-count]').forEach(el => {
+        const { s, r } = findResult(Number(el.dataset.count));
+        const cfu = M.microCfu(el.value.trim(), s.plate.volume_ml);
+        const verdict = cfu === null ? 'no_value' : judge('number', cfu, null, r);
+        el.className = 'lab-input ' + (verdict === 'no_value' ? '' : verdict);
+        const out = $('mi-counts').querySelector(`[data-cfu="${r.id}"]`);
+        out.className = 'mi-cfu ' + verdict;
+        out.textContent = cfu === null ? (r.tl_high !== null ? `limit ${r.tl_high}` : '') : `→ ${cfu}${s.plate.volume_ml ? ' cfu' : ''}${r.tl_high !== null ? ' · limit ' + r.tl_high : ''}`;
+        if (verdict === 'out_of_spec') bad++;
+      });
+      $('mi-counts').querySelectorAll('[data-presence]').forEach(el => {
+        const { r } = findResult(Number(el.dataset.presence));
+        const verdict = el.value === '' ? 'no_value' : judge('presence', null, el.value === 'yes', r);
+        el.className = 'lab-input ' + (verdict === 'no_value' ? '' : verdict);
+        if (verdict === 'out_of_spec') bad++;
+      });
+      $('mi-save-state').textContent = bad ? `${bad} out of spec` : '';
+    }
+
+    async function saveCounts() {
+      const r = page.roundById.get(page.countRound);
+      if (!r) return;
+      const msg = $('mi-counts-message');
+      const changes = [];
+      for (const s of page.samples.filter(x => x.plate && x.plate.round_id === r.id)) {
+        for (const res of s.micro) {
+          const d = draftOf(res.id);
+          const remarkEl = $('mi-counts').querySelector(`[data-remark="${res.id}"]`);
+          const comment = remarkEl ? (remarkEl.value.trim() || null) : res.comment;
+          const patch = {};
+          if (d.count !== null) {
+            if (d.count !== '' && !/^\d+$/.test(d.count)) { msg.textContent = `Plate ${M.plateNumber(r.round_no, s.plate.position)}: a colony count is a whole number.`; msg.className = 'jopen-form-melding fout'; return; }
+            const c = d.count === '' ? null : Number(d.count);
+            if (c !== (res.colony_count ?? null)) patch.colony_count = c;
+          }
+          if (d.presence !== null) {
+            const b = d.presence === '' ? null : d.presence === 'yes';
+            if (b !== (res.value_bool ?? null)) patch.value_bool = b;
+          }
+          if (comment !== (res.comment || null)) patch.comment = comment;
+          if (Object.keys(patch).length) changes.push({ id: res.id, patch, s, res });
+        }
+      }
+      if (!changes.length) { msg.textContent = 'Nothing changed.'; msg.className = 'jopen-form-melding'; return; }
+      $('mi-save').disabled = true;
+      for (const c of changes) {
+        const { error } = await supabaseClient.from('lab_results').update(c.patch).eq('id', c.id);
+        if (error) { msg.textContent = 'Could not save: ' + error.message; msg.className = 'jopen-form-melding fout'; $('mi-save').disabled = false; await reloadAll(); return; }
+      }
+      await reloadAll();
+      // Every plate read: the round is done.
+      const fresh = page.roundById.get(r.id);
+      if (fresh && !fresh.counts_entered_at && plateResults(r.id).every(M.hasReading)) {
+        await supabaseClient.from('lab_micro_rounds').update({ counts_entered_at: new Date().toISOString(), counts_entered_by: page.user.id }).eq('id', r.id);
+        await reloadAll();
+      }
+      const out = page.samples.filter(s => s.plate && s.plate.round_id === r.id)
+        .flatMap(s => s.micro.filter(x => x.verdict === 'out_of_spec').map(x => `plate ${M.plateNumber(r.round_no, s.plate.position)} ${agarParamLabel(x.param)} (${s.control ? placeText(s) : [s.tank, s.batch_number].filter(Boolean).join(' ')})`));
+      msg.textContent = `Saved ${changes.length} value${changes.length === 1 ? '' : 's'}.` + (out.length ? ` ${out.length} out of spec: ${out.join('; ')}.` : '');
+      msg.className = 'jopen-form-melding ' + (out.length ? 'fout' : 'ok');
+    }
+
+    // ---------- Micro results --------------------------------------------
+    function renderResults() {
+      const q = $('mi-q').value.trim().toLowerCase();
+      const list = page.samples.filter(s => {
+        if (page.place === 'control' ? !s.control : page.place && s.stage !== page.place) return false;
+        const state = sampleState(s);
+        if (page.status === 'out' ? !s.micro.some(r => r.verdict === 'out_of_spec') : page.status && state !== page.status) return false;
+        if (q && ![s.batch_number, s.beer, s.tank, s.location].some(v => String(v || '').toLowerCase().includes(q))) return false;
+        return true;
+      }).sort((a, b) => String(b.sampled_at).localeCompare(String(a.sampled_at)) || b.id - a.id);
+      const table = $('mi-results');
+      if (!list.length) { table.innerHTML = '<tbody><tr><td class="lab-empty">No micro samples with this filter.</td></tr></tbody>'; return; }
+      const usedAgars = new Set(list.flatMap(s => s.micro.map(r => r.param.agar)));
+      const agars = page.agars.filter(a => usedAgars.has(a.agar));
+      table.innerHTML = `<thead><tr><th>Sampled</th><th>Plate</th><th>Sample</th>${agars.map(a => `<th>${escapeHtml(a.label)}</th>`).join('')}<th>Status</th></tr></thead><tbody>` +
+        list.map(s => {
+          const r = s.plate ? page.roundById.get(s.plate.round_id) : null;
+          const state = sampleState(s);
+          const cells = agars.map(a => {
+            const rs = s.micro.filter(x => x.param.agar === a.agar);
+            if (!rs.length) return '<td class="mi-np">not plated</td>';
+            if (state !== 'complete' && !rs.some(M.hasReading)) return '<td class="lab-muted">…</td>';
+            return '<td>' + rs.map(x => {
+              const v = x.param.value_type === 'presence' ? (x.value_bool === null ? '–' : x.value_bool ? 'detected' : 'not detected') : (x.value_number ?? '–');
+              const who = rs.length > 1 ? `${(M.ORGANISM_LABELS[x.param.organism] || '').toLowerCase()} ` : '';
+              return `<span class="mi-val">${escapeHtml(who)}<b>${escapeHtml(String(v))}</b>${x.verdict === 'out_of_spec' ? chip('out_of_spec', 'out') : ''}</span>${x.comment ? `<span class="mi-note">${escapeHtml(x.comment)}</span>` : ''}`;
+            }).join('') + '</td>';
+          }).join('');
+          const statusText = state === 'incubating' && r ? `Incubating · read ${M.shortDay(r.read_on)}` : STATE_TEXT[state];
+          const worst = state === 'complete' ? worstVerdict(s.micro.map(x => x.verdict)) : null;
+          return `<tr class="${s.control ? 'mi-control' : ''}"><td>${escapeHtml(M.shortDay(s.sampled_at))}</td>
+            <td>${r ? `<b>${escapeHtml(M.plateCode(r.round_no, s.plate.position))}</b><span class="lab-lim">plated ${escapeHtml(M.shortDay(r.plated_on))}</span>` : '—'}</td>
+            <td>${sampleCell(s)}</td>${cells}
+            <td>${worst === 'out_of_spec' ? chip('out_of_spec', 'Out of spec') : chip(STATE_CHIP[state], statusText)}</td></tr>`;
+        }).join('') + '</tbody>';
+    }
+
+    async function fromChanged() {
+      const from = $('mi-from').value;
+      if (from && from < page.loadedFrom) {
+        try { await loadData(from); } catch (e) { alert('Could not load: ' + e.message); }
+      }
+      renderResults();
+    }
+
+    // ---------- init ----------------------------------------------------
+    function bindSeg(id, key, attr) {
+      $(id).querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+        page[key] = b.dataset[attr];
+        $(id).querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        renderResults();
+      }));
+    }
+
+    async function initMicroPage() {
+      page.user = await getCurrentUser();
+      if (!page.user) return;
+      page.canEdit = await magBewerkenModule('lab');
+      page.canView = page.canEdit || await magBekijkenModule('lab') || await magBekijkenModule('batches');
+      if (!page.canView) { $('mi-no-access').style.display = 'block'; $('mi-tabs').hidden = true; return; }
+      document.querySelectorAll('#mi-tabs [data-tab="rounds"], #mi-tabs [data-tab="counts"]').forEach(b => { b.hidden = !page.canEdit; });
+      $('mi-day').value = todayIso();
+      const from = M.addDays(todayIso(), -90);
+      $('mi-from').value = from;
+      try {
+        await loadReference();
+        await loadData(from);
+      } catch (e) {
+        $('mi-no-access').textContent = 'Could not load the micro data: ' + e.message;
+        $('mi-no-access').style.display = 'block';
+        return;
+      }
+      document.querySelectorAll('#mi-tabs [role=tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+      $('mi-day').addEventListener('change', renderRounds);
+      $('mi-start').addEventListener('click', startRound);
+      $('mi-print').addEventListener('click', printDaySheet);
+      $('mi-round').addEventListener('change', () => { page.countRound = Number($('mi-round').value); renderCounts(); });
+      $('mi-save').addEventListener('click', saveCounts);
+      $('mi-q').addEventListener('input', renderResults);
+      $('mi-from').addEventListener('change', fromChanged);
+      bindSeg('mi-place', 'place', 'place');
+      bindSeg('mi-status', 'status', 'status');
+      const hash = location.hash.slice(1);
+      showTab(['rounds', 'counts', 'results'].includes(hash) ? hash : (page.canEdit ? 'rounds' : 'results'));
+    }
+    document.addEventListener('DOMContentLoaded', initMicroPage);
+  </script>
+</body>
+</html>

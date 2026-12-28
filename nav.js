@@ -70,6 +70,8 @@ const JOPEN_MODULE_GROEPEN = [
   { naam: 'Lab', items: [
       // Lab: result entry, status by tank and physical results (module lab)
       { naam: 'Lab results', href: 'lab.html', moduleKey: 'lab' },
+      // Micro: plating rounds, day sheet, plate counts and micro results (module lab)
+      { naam: 'Micro', href: 'lab-micro.html', moduleKey: 'lab' },
   ]},
   { naam: 'Configuration', items: [
       // Settings: each group has its own module (settings.html SETTINGS_GROUP_MODULES)

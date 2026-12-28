@@ -1,0 +1,78 @@
+/* ------------------------------------------------------------------
+   Lab pages (lab.html, lab-micro.html): tables, verdict chips, buttons,
+   dialogs. Tabs and switches come from jopen-shared.css.
+   lab.html: physical-chemical results (step 4 of the Lab module).
+   Tabs: Result entry (Lab edit rights), Status by tank, Physical results.
+   Samples are added by hand ("Add sample"); every analysis ticked becomes
+   an empty lab_results row, whose limits the database copies from the
+   spec bible and the recipe. Typing a value colours it with judge() from
+   lab.js; on save the database stores the verdict (lab_judge()).
+   lab-micro.html: micro rounds, day sheet and plate counts (step 7).
+   ------------------------------------------------------------------ */
+:root { --hop-dark: #33473a; --line: #e4e1d8; --paper: #f6f4ee;
+  --ok-bg: #dfeee2; --ok: #2f6b3c; --warn-bg: #fbe9d6; --warn: #a85a10; --bad-bg: #f6dedc; --bad: #a33f2c; --wait-bg: #eceae4; --wait: #66625a; }
+main.lab-main { max-width: 1400px; margin: 0 auto; padding: 24px; }
+.lab-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 12px; }
+.lab-toolbar input[type=search] { flex: 1; min-width: 200px; max-width: 320px; padding: 7px 10px; border: 1px solid #ccc; border-radius: 6px; }
+.lab-toolbar select, .lab-toolbar input[type=date] { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-family: inherit; }
+.lab-toolbar label { font-size: 0.85em; color: #555; display: flex; gap: 6px; align-items: center; }
+.lab-spacer { flex: 1; }
+.lab-muted { color: #777; font-size: 0.86em; }
+.lab-card { background: #fff; border: 1px solid #ddd; border-radius: 8px; overflow: auto; }
+table.lab { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+table.lab th { font-size: 0.72em; text-transform: uppercase; color: #666; text-align: left; padding: 8px; border-bottom: 2px solid var(--hop-dark); white-space: nowrap; vertical-align: bottom; }
+table.lab th .lab-unit { text-transform: none; font-weight: 400; display: block; }
+table.lab td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.lab td.n, table.lab th.n { text-align: right; white-space: nowrap; }
+table.lab tr.lab-click { cursor: pointer; }
+table.lab tr.lab-click:hover td { background: #faf9f5; }
+.lab-sample b { display: block; }
+.lab-sample span { display: block; font-size: 0.82em; color: #777; }
+.lab-chip { display: inline-block; font-size: 0.78em; font-weight: 700; padding: 2px 9px; border-radius: 10px; white-space: nowrap; }
+.lab-chip.in_spec { background: var(--ok-bg); color: var(--ok); }
+.lab-chip.warning { background: var(--warn-bg); color: var(--warn); }
+.lab-chip.out_of_spec { background: var(--bad-bg); color: var(--bad); }
+.lab-chip.no_value, .lab-chip.no_spec { background: var(--wait-bg); color: var(--wait); }
+.lab-val { font-weight: 700; white-space: nowrap; }
+.lab-val.warning { color: var(--warn); } .lab-val.out_of_spec { color: var(--bad); } .lab-val.in_spec { color: var(--ok); }
+.lab-lim { display: block; font-size: 0.76em; color: #777; white-space: nowrap; }
+.lab-legend { display: flex; gap: 12px; flex-wrap: wrap; margin: 8px 0; font-size: 0.85em; }
+/* Result entry */
+.lab-input { width: 78px; box-sizing: border-box; padding: 6px 8px; border: 1px solid #cfc9bb; border-radius: 6px; font: inherit; font-weight: 600; text-align: right; }
+.lab-input.warning { border-color: var(--warn); background: var(--warn-bg); }
+.lab-input.out_of_spec { border-color: var(--bad); background: var(--bad-bg); }
+.lab-input.in_spec { border-color: var(--ok); background: #f1f8f2; }
+select.lab-input { width: 96px; text-align: left; }
+.lab-comment { width: 100%; min-width: 160px; box-sizing: border-box; padding: 6px 8px; border: 1px solid #cfc9bb; border-radius: 6px; font: inherit; }
+.lab-comment.required { border-color: var(--bad); }
+.lab-row-state { font-size: 0.82em; white-space: nowrap; }
+.lab-row-state.bad { color: var(--bad); font-weight: 600; }
+.lab-btn { padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 0.95em; border: 1px solid #bbb; background: #fff; font-family: inherit; color: inherit; }
+.lab-btn-primary { background: var(--hop-dark); border-color: var(--hop-dark); color: #fff; font-weight: 600; }
+.lab-btn-small { padding: 3px 10px; font-size: 0.85em; }
+.lab-btn:disabled { opacity: .45; cursor: not-allowed; }
+.lab-empty { padding: 24px; color: #777; }
+.lab-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+/* Add sample dialog */
+.lab-overlay { position: fixed; inset: 0; background: rgba(28,43,38,.35); display: flex; align-items: flex-start; justify-content: center; z-index: 100; overflow-y: auto; padding: 40px 16px; }
+.lab-dialog { background: #fff; border-radius: 10px; padding: 20px 22px; width: 100%; max-width: 760px; box-shadow: 0 12px 40px rgba(0,0,0,.2); }
+.lab-dialog h2 { margin: 0 0 14px; font-size: 1.15em; }
+.lab-dialog h3 { font-size: 0.9em; margin: 16px 0 6px; }
+.lab-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; }
+.lab-form-grid label, .lab-dialog label.lab-wide { display: flex; flex-direction: column; gap: 4px; font-size: 0.82em; color: #555; }
+.lab-dialog input[type=text], .lab-dialog input[type=datetime-local], .lab-dialog select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 5px; font-size: 0.95em; width: 100%; box-sizing: border-box; font-family: inherit; }
+.lab-dialog label.lab-wide { margin-top: 10px; }
+.lab-dialog [hidden] { display: none !important; }
+table.lab tr.overdue td { background: #fdf3f0; }
+.lab-due-late { color: var(--bad); font-weight: 700; }
+.lab-imp { padding: 14px 18px; }
+.lab-imp h3 { margin: 0 0 4px; font-size: 1.05em; }
+.lab-imp details { margin: 8px 0; font-size: 0.9em; }
+.lab-imp summary { cursor: pointer; color: #444; }
+.lab-imp-list { margin: 6px 0 0; padding-left: 20px; max-height: 260px; overflow: auto; color: #555; }
+.lab-params { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 12px; }
+.lab-params-group { grid-column: 1 / -1; font-size: 0.78em; text-transform: uppercase; color: #666; margin-top: 6px; }
+.lab-params label { font-size: 0.9em; display: flex; gap: 6px; align-items: center; }
+.lab-dialog .lab-msg { color: var(--bad); font-size: 0.9em; min-height: 1.2em; margin-top: 8px; }
+.lab-no-access { padding: 40px 0; color: #555; }
+@media (max-width: 699px) { main.lab-main { padding: 16px; } }
