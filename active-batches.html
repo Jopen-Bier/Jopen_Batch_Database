@@ -20,6 +20,7 @@
     .ac-lab-btn.overdue { background: var(--br-alert); border-color: var(--br-alert); color: #fff; }
     .ac-lab { font-size: 10px; font-weight: 800; letter-spacing: .04em; color: #fff; background: #4a6b8a; border-radius: 6px; padding: 0 5px; margin-left: 6px; }
     .ac-lab.overdue { background: var(--br-alert); }
+    .ac-blocked { font-size: 10px; font-weight: 800; letter-spacing: .04em; color: #fff; background: #a33f2c; border-radius: 6px; padding: 0 5px; margin-left: 6px; white-space: nowrap; }
     .br-dialog.ac-lab-dialog { max-width: 560px; max-height: 85vh; overflow: auto; }
     .ac-req { border: 1px solid var(--br-line-soft); border-radius: 8px; padding: 10px 12px; display: flex; gap: 12px; align-items: flex-start; }
     .ac-req.overdue { border-color: var(--br-alert); background: #fdf3f0; }
@@ -66,10 +67,12 @@
   <script src="batch-stages.js?v=20261228d"></script>
   <script src="batch-report-shell.js?v=20261228d"></script>
   <script src="lab.js"></script>
+  <script src="lab-release.js"></script>
   <script>
     let allRows = [];
     // Open lab requests (Lab asks the floor for a sample); empty when the Lab module is not there.
     let labRequests = [];
+    let blockedHbts = [];   // Lab blocks (step 9): [{ batch_id, code, reason }] of HBTs whose newest decision is a block
     let canTakeSamples = false;
     const view = { q: '', location: '', attentionOnly: false, stages: [] };
 
@@ -103,6 +106,16 @@
       labRequests = error ? [] : data;   // no Lab tables or no rights: no requests shown
     }
 
+    async function loadBlockedHbts() {
+      const since = new Date(Date.now() - 180 * 86400e3).toISOString();
+      const { data, error } = await fetchAllRows(supabaseClient.from('lab_hbt_decisions')
+        .select('id, batch_id, batch_hbt_id, decision, reason, batch_hbts(tanks(code))').gte('decided_at', since).order('id'));
+      if (error) { blockedHbts = []; return; }
+      const hbtIds = [...new Set(data.map((d) => d.batch_hbt_id))];
+      blockedHbts = hbtIds.map((id) => ({ id, rel: hbtReleaseState({ id }, data) })).filter((x) => x.rel.state === 'blocked')
+        .map((x) => ({ batch_id: x.rel.last.batch_id, code: x.rel.last.batch_hbts?.tanks?.code || 'HBT', reason: x.rel.last.reason }));
+    }
+
     function tileHtml(row) {
       const lines = tileLines(row);
       const issue = row.attention[0] || '';
@@ -117,6 +130,7 @@
           <span class="br-tile-no">${escapeHtml(row.batchNumber)}</span>
           ${row.alsoIn ? `<span class="br-also" title="Also in ${escapeHtml(stageInfo(row.stage).label)}">also ${escapeHtml(stageInfo(row.stage).short)}</span>` : ''}
           ${row.location === 'jk' ? '<span class="br-jk">JK</span>' : ''}
+          ${((bl) => bl.length ? `<span class="ac-blocked" title="${escapeHtml(bl.map((b) => `${b.code} blocked by Lab: ${b.reason}`).join(' · '))}">⛔ BLOCKED</span>` : '')(blockedHbts.filter((b) => b.batch_id === row.id))}
           ${((reqs) => reqs.length ? `<span class="ac-lab${reqs.some(r => labRequestState(r) === 'overdue') ? ' overdue' : ''}" title="${reqs.length} lab request${reqs.length === 1 ? '' : 's'}">LAB</span>` : '')(row.alsoIn ? [] : labRequests.filter(r => r.batch_id === row.id))}
         </div>
         <div class="br-tile-name">${escapeHtml(row.name)}</div>
@@ -234,7 +248,7 @@
     async function initActiveBatchesPage() {
       // The batches load while the user and rights load (RLS guards the data).
       const loading = loadActiveBatches().then((rows) => ({ rows }), (err) => ({ err }));
-      const labLoading = loadLabRequests().catch(() => {});
+      const labLoading = Promise.all([loadLabRequests(), loadBlockedHbts()]).catch(() => {});
       const user = await getCurrentUser();
       if (!user) return; // nav.js redirects to login
       if (!(await magBekijkenModule('batches'))) {

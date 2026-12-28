@@ -33,10 +33,12 @@
     <div class="br-message" id="qa-message">Loading batch…</div>
     <div id="qa-content" style="display:none; flex-direction:column; gap:14px;">
       <div class="br-tiles" id="qa-tiles"></div>
+      <section class="br-section" id="qa-release"></section>
+      <div class="jopen-form-melding" id="qa-release-msg" role="status" hidden></div>
       <div id="qa-stages" style="display:flex; flex-direction:column; gap:14px;"></div>
       <section class="br-section" id="qa-micro"></section>
       <section class="br-section" id="qa-requests"></section>
-      <p class="br-note">Click a value to open its control chart for this beer. Values are judged against the limits stored with the result (spec bible + recipe target at the time). Release / block of the batch follows in a later step.</p>
+      <p class="br-note">Click a value to open its control chart for this beer. Values are judged against the limits stored with the result (spec bible + recipe target at the time). Lab releases or blocks each HBT under Release; a micro result out of spec does not block by itself.</p>
     </div>
   </main>
 
@@ -49,13 +51,14 @@
   <script src="lab.js"></script>
   <script src="lab-micro.js"></script>
   <script src="lab-report.js"></script>
+  <script src="lab-release.js"></script>
   <script>
     // Quality tab of the batch report (Lab module, step 8): every lab result
     // of the batch, per stage, with the micro plates and the lab requests.
     // Read only; results are entered on lab.html and lab-micro.html.
-    const page = { ctx: null, params: new Map(), samples: [], requests: [] };
+    const page = { ctx: null, params: new Map(), samples: [], requests: [], hbts: [], decisions: [], canDecide: false, initialsOf: () => '' };
     const $ = (id) => document.getElementById(id);
-    const SAMPLE_SELECT = `id, sample_type, sampled_at, stage, package_type, location_note, comment, source,
+    const SAMPLE_SELECT = `id, sample_type, sampled_at, stage, package_type, location_note, comment, source, batch_hbt_id,
       tanks(code), batch_hbts(tanks(code)),
       lab_micro_plates(position, volume_ml, lab_micro_rounds(plated_on, round_no, read_on)),
       lab_results(id, parameter_id, value_number, value_bool, colony_count, target, tl_low, cl_low, cl_high, tl_high, verdict, comment)`;
@@ -74,13 +77,19 @@
     }
 
     async function loadAll(batchId) {
-      const [ctx, params, samples, requests] = await Promise.all([
+      const [ctx, params, samples, requests, hbts, decisions, users] = await Promise.all([
         loadBatchContext(batchId),
         supabaseClient.from('lab_parameters').select('id, code, name, unit, category, value_type, decimals, agar, organism, sort_order').order('sort_order'),
         fetchAllRows(supabaseClient.from('lab_samples').select(SAMPLE_SELECT).eq('batch_id', batchId).order('id')),
         supabaseClient.from('lab_requests').select(REQUEST_SELECT).eq('batch_id', batchId).order('id'),
+        supabaseClient.from('batch_hbts').select('id, tank_id, released_at, released_by, sort_order, tanks(code)').eq('batch_id', batchId).order('sort_order').order('id'),
+        supabaseClient.from('lab_hbt_decisions').select('id, batch_hbt_id, decision, reason, decided_at, decided_by').eq('batch_id', batchId).order('id'),
+        loadUserInitials(),
       ]);
-      for (const r of [params, samples, requests]) if (r.error) throw r.error;
+      for (const r of [params, samples, requests, hbts, decisions]) if (r.error) throw r.error;
+      page.hbts = hbts.data;
+      page.decisions = decisions.data;
+      page.initialsOf = users.initialsOf;
       page.ctx = ctx;
       page.params = new Map(params.data.map(p => [p.id, p]));
       page.samples = samples.data.map(s => ({ ...s, results: (s.lab_results || []).map(r => ({ ...r, param: page.params.get(r.parameter_id) })).filter(r => r.param) }))
@@ -115,6 +124,11 @@
         tile('Pending', c.pending, 'analyses without a value yet'),
         tile('FTR', ftr.ftr === null ? '–' : `${ftr.ftr.toFixed(1)} %`, ftr.n ? `average of ${ftr.n} sample${ftr.n === 1 ? '' : 's'}, physical` : 'no judged samples'),
         tile('Lab requests', openReq.length, overdue ? `${overdue} overdue` : 'open', overdue > 0),
+        page.hbts.length ? (() => {
+          const st = page.hbts.map(h => hbtReleaseState(h, page.decisions).state);
+          const n = (x) => st.filter(y => y === x).length;
+          return tile('Release', `${n('released')} of ${st.length}`, `HBTs released${n('blocked') ? ` · ${n('blocked')} blocked` : ''}`, n('blocked') > 0);
+        })() : '',
       ].join('');
     }
 
@@ -172,6 +186,94 @@
         : '<p class="br-empty">No lab requests for this batch.</p>');
     }
 
+    // ---------- Release / block (step 9) -----------------------------------
+    const RELEASE_CHIP = { waiting: ['no_value', 'Waiting for Lab'], released: ['in_spec', 'Released'], blocked: ['out_of_spec', 'Blocked'] };
+    const hbtCode = (h) => (h.tanks && h.tanks.code) || `HBT ${h.id}`;
+    const decisionText = (d) => `${{ released: 'Released', blocked: 'Blocked', withdrawn: 'Withdrawn' }[d.decision]} by ${page.initialsOf(d.decided_by) || 'Lab'} · ${when(d.decided_at)}${d.reason ? ' · ' + d.reason : ''}`;
+
+    function renderRelease() {
+      const box = $('qa-release');
+      if (!page.hbts.length) { box.innerHTML = '<div class="br-section-head"><h2>Release</h2></div><p class="br-empty">No HBTs yet: Lab releases or blocks each HBT once it is filled on Processing.</p>'; return; }
+      const rows = page.hbts.map(h => {
+        const { state, last, legacy } = hbtReleaseState(h, page.decisions);
+        const iss = hbtLabIssues(h.id, page.samples);
+        const notes = [
+          iss.physicalOut ? `<span class="lab-chip out_of_spec">${iss.physicalOut} value${iss.physicalOut === 1 ? '' : 's'} out of spec</span>` : '',
+          iss.microOut ? `<span class="lab-chip out_of_spec" title="A micro result out of spec does not block the HBT by itself: Lab decides.">Micro out of spec · Lab decides</span>` : '',
+          iss.pending ? `<span class="lab-chip no_value">${iss.pending} pending</span>` : '',
+          !iss.samples ? '<span class="lab-chip no_value">No samples of this HBT</span>' : '',
+        ].filter(Boolean).join(' ');
+        const history = page.decisions.filter(d => d.batch_hbt_id === h.id).reverse();
+        const btn = (decision, label, cls) => `<button type="button" class="${cls}" data-decide="${decision}" data-hbt="${h.id}">${label}</button>`;
+        const buttons = !page.canDecide ? '' : [
+          state !== 'released' ? btn('released', 'Release', 'br-primary') : '',
+          state !== 'blocked' ? btn('blocked', 'Block', 'br-danger') : '',
+          state !== 'waiting' && !legacy ? btn('withdrawn', 'Withdraw', 'br-ghost') : '',
+        ].join(' ');
+        return `<tr data-release-row="${h.id}"><td><b>${escapeHtml(hbtCode(h))}</b></td>
+          <td><span class="lab-chip ${RELEASE_CHIP[state][0]}">${RELEASE_CHIP[state][1]}</span>
+            <span class="lab-lim">${last ? escapeHtml(decisionText(last)) : legacy ? `Marked released on Processing · ${escapeHtml(page.initialsOf(h.released_by))} · ${escapeHtml(when(h.released_at))}` : state === 'blocked' ? '' : 'Filling may start; a block stops it'}</span>
+            ${history.length > 1 ? `<details><summary class="lab-lim">History (${history.length})</summary>${history.map(d => `<span class="lab-lim">${escapeHtml(decisionText(d))}</span>`).join('')}</details>` : ''}</td>
+          <td>${notes}</td><td class="n" style="white-space:nowrap;">${buttons}</td></tr>`;
+      }).join('');
+      box.innerHTML = `<div class="br-section-head"><h2>Release</h2><span class="br-rule">A blocked HBT cannot start a filling session${page.canDecide ? '' : ' · releasing needs Lab edit rights'}</span></div>
+        <div class="lab-card"><table class="lab"><thead><tr><th>HBT</th><th>Lab decision</th><th>Results of this HBT</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    }
+
+    // Reason dialog: a block and a withdrawal need one, and so does releasing a blocked HBT.
+    function reasonDialog({ title, text, okLabel, danger, required }) {
+      return new Promise((resolve) => {
+        const overlay = document.createElement('div');
+        overlay.className = 'br-dialog-overlay';
+        overlay.innerHTML = `<div class="br-dialog" role="dialog" aria-modal="true" aria-labelledby="qa-dlg-title">
+            <div class="br-dialog-title" id="qa-dlg-title">${escapeHtml(title)}</div>
+            <div class="br-dialog-text">${escapeHtml(text)}</div>
+            <label class="br-label" for="qa-dlg-reason">Reason${required ? '' : ' (optional)'}</label>
+            <textarea class="br-textarea" id="qa-dlg-reason" rows="3" style="width:100%; box-sizing:border-box;"></textarea>
+            <div class="br-dialog-buttons"><button type="button" class="br-ghost" data-answer="no">Cancel</button>
+              <button type="button" class="${danger ? 'br-danger' : 'br-primary'}" data-answer="yes"${required ? ' disabled' : ''}>${escapeHtml(okLabel)}</button></div></div>`;
+        const area = overlay.querySelector('textarea'), ok = overlay.querySelector('[data-answer="yes"]');
+        const close = (v) => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
+        const onKey = (e) => { if (e.key === 'Escape') close(null); };
+        area.addEventListener('input', () => { ok.disabled = required && !area.value.trim(); });
+        overlay.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-answer]');
+          if (b) close(b.dataset.answer === 'yes' ? area.value.trim() : null);
+        });
+        document.addEventListener('keydown', onKey);
+        document.body.appendChild(overlay);
+        area.focus();
+      });
+    }
+
+    async function decide(hbtId, decision) {
+      const h = page.hbts.find(x => x.id === hbtId);
+      const { state } = hbtReleaseState(h, page.decisions);
+      const iss = hbtLabIssues(h.id, page.samples);
+      const warn = [iss.physicalOut ? `${iss.physicalOut} value(s) out of spec` : '', iss.microOut ? 'micro out of spec' : '', iss.pending ? `${iss.pending} result(s) pending` : ''].filter(Boolean).join(', ');
+      const copy = {
+        released: { title: `Release HBT ${hbtCode(h)}?`, text: warn ? `Note: ${warn}.` : 'All results of this HBT are within spec.', okLabel: 'Release', required: state === 'blocked' },
+        blocked: { title: `Block HBT ${hbtCode(h)}?`, text: 'Filling cannot start on a blocked HBT. Processing and Filling show the reason.', okLabel: 'Block', danger: true, required: true },
+        withdrawn: { title: `Withdraw the ${state === 'blocked' ? 'block' : 'release'} of HBT ${hbtCode(h)}?`, text: 'The HBT goes back to waiting for Lab. The history keeps both decisions.', okLabel: 'Withdraw', required: true },
+      }[decision];
+      const reason = await reasonDialog(copy);
+      if (reason === null) return;
+      const msg = $('qa-release-msg');
+      const { error } = await supabaseClient.rpc('lab_hbt_decide', { p_batch_hbt_id: hbtId, p_decision: decision, p_reason: reason || null });
+      msg.hidden = false;
+      if (error) { msg.className = 'jopen-form-melding fout'; msg.textContent = 'Not saved: ' + error.message; return; }
+      const [hbts, decisions] = await Promise.all([
+        supabaseClient.from('batch_hbts').select('id, tank_id, released_at, released_by, sort_order, tanks(code)').eq('batch_id', page.ctx.batch.id).order('sort_order').order('id'),
+        supabaseClient.from('lab_hbt_decisions').select('id, batch_hbt_id, decision, reason, decided_at, decided_by').eq('batch_id', page.ctx.batch.id).order('id'),
+      ]);
+      if (!hbts.error) page.hbts = hbts.data;
+      if (!decisions.error) page.decisions = decisions.data;
+      msg.className = 'jopen-form-melding ok';
+      msg.textContent = `HBT ${hbtCode(h)}: ${{ released: 'released', blocked: 'blocked, filling cannot start', withdrawn: 'back to waiting for Lab' }[decision]}.`;
+      renderTiles();
+      renderRelease();
+    }
+
     async function initQualityPage() {
       const batchId = batchIdFromUrl();
       const loading = batchId ? loadAll(batchId).then(() => null, (err) => err) : null;
@@ -182,6 +284,7 @@
         return;
       }
       if (!batchId) { showMessage('No batch chosen. Open a batch from All batches or Active batches.', true); return; }
+      page.canDecide = await magBewerkenModule('lab');
       const loadError = await loading;
       if (loadError) { showMessage('Could not load the batch: ' + (loadError.message || loadError), true); return; }
       document.title = `Jopen Brouwerij — ${page.ctx.batch.batch_number} Quality`;
@@ -189,9 +292,14 @@
       showMessage('');
       $('qa-content').style.display = 'flex';
       renderTiles();
+      renderRelease();
       renderStages();
       renderMicro();
       renderRequests();
+      $('qa-release').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-decide]');
+        if (b) decide(Number(b.dataset.hbt), b.dataset.decide);
+      });
     }
 
     document.addEventListener('DOMContentLoaded', initQualityPage);

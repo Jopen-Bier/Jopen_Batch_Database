@@ -492,7 +492,7 @@
       }
       const out = page.samples.filter(s => s.plate && s.plate.round_id === r.id)
         .flatMap(s => s.micro.filter(x => x.verdict === 'out_of_spec').map(x => `plate ${M.plateNumber(r.round_no, s.plate.position)} ${agarParamLabel(x.param)} (${s.control ? placeText(s) : [s.tank, s.batch_number].filter(Boolean).join(' ')})`));
-      msg.textContent = `Saved ${changes.length} value${changes.length === 1 ? '' : 's'}.` + (out.length ? ` ${out.length} out of spec: ${out.join('; ')}.` : '');
+      msg.textContent = `Saved ${changes.length} value${changes.length === 1 ? '' : 's'}.` + (out.length ? ` ${out.length} out of spec: ${out.join('; ')}. This does not block the HBT by itself: Lab releases or blocks it in the batch's Quality tab.` : '');
       msg.className = 'jopen-form-melding ' + (out.length ? 'fout' : 'ok');
     }
 

@@ -370,6 +370,10 @@ input[data-time-input].bad { border-color: #b3261e; background: var(--br-alert-t
 .pr-release:hover:not(:disabled) { border-color: var(--br-hop-dark); color: var(--br-hop-dark); }
 .pr-release.on { background: var(--br-hop); border-color: var(--br-hop); color: #fff; font-weight: 700; }
 .pr-release:disabled { cursor: default; }
+a.pr-release { display: inline-flex; align-items: center; text-decoration: none; max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.fi-blocked { background: #f6dedc; border: 1px solid #e3b5ae; color: #7d2f21; border-radius: 10px; padding: 10px 14px; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
+.fi-blocked a { color: #7d2f21; font-weight: 700; }
+.pr-release.blocked { background: #f6dedc; border-color: #e3b5ae; color: #a33f2c; font-weight: 700; }
 /* Dosed amounts (Jaap, 16-12): the field under a tick / in the plan, and the Overview column */
 .bd-dosed { display: flex; gap: 4px; align-items: center; justify-content: center; margin-top: 4px; font-size: 11px; color: var(--br-muted); }
 .bd-dosed .br-in { width: 70px; padding: 2px 4px; text-align: right; }
