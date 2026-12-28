@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jopen Brouwerij — Manage tests</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="jopen-shared.css" />
+  <link rel="stylesheet" href="batch-report.css?v=20261228c" />
+  <link rel="stylesheet" href="tasting.css?v=20261228a" />
+</head>
+<body class="ta-page">
+  <div id="jopen-nav"></div>
+  <nav class="jopen-tabs ta-tabs" id="ta-tabs" role="tablist" hidden>
+    <a role="tab" href="#tests" data-tab="tests">Tests</a>
+    <a role="tab" href="#profiles" data-tab="profiles">Taste profiles</a>
+    <a role="tab" href="#aromas" data-tab="aromas">Aromas</a>
+    <a role="tab" href="#programs" data-tab="programs">Programs</a>
+    <a href="tasting.html">Taste</a>
+  </nav>
+  <main class="ta-main" id="ta-main"><p class="ta-sub">Loading…</p></main>
+  <div id="ta-foot"></div>
+  <div id="ta-sheet"></div>
+  <div id="ta-toast" role="status"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
+  <script src="config.js"></script>
+  <script src="jopen-utils.js"></script>
+  <script src="nav.js"></script>
+  <script src="beer-color.js"></script>
+  <script src="tasting.js?v=20261228a"></script>
+  <script>
+    // Test managers: tests (new, results), taste profiles, aroma list, programs.
+    // Views are in the hash: #tests, #new, #edit-3, #test-3, #profiles,
+    // #profile-12 (recipe id), #aromas, #aroma-5, #programs.
+    const db = supabaseClient.schema('sensory');
+    const esc = escapeHtml;
+    const main = document.getElementById('ta-main');
+    const foot = document.getElementById('ta-foot');
+    const sheet = document.getElementById('ta-sheet');
+    const today = tastingToday();
+    let user = null;
+    let programs = [];
+    let attributes = [];
+    let images = new Map();
+    let generated = null;        // { groupId, profile } from a description test
+    let renderNo = 0;            // a slow answer never overwrites a newer view
+
+    // ------------------------------------------------------------------ parts
+    let toastTimer = null;
+    function toast(text) {
+      const el = document.getElementById('ta-toast');
+      el.className = 'ta-toast';
+      el.textContent = text;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.className = ''; el.textContent = ''; }, 2600);
+    }
+    const errorHtml = (error) => `<p class="ta-error">${esc(tastingErrorText(error))}</p>`;
+    const picture = (row) => (images.get(row.image_path) ? `<img class="ta-beer" src="${esc(images.get(row.image_path))}" alt="">`
+      : `<span class="ta-beer none" aria-hidden="true">${esc(beerInitials(row.beer_name))}</span>`);
+    async function addImages(rows) {
+      const wanted = rows.map((r) => r.image_path).filter((p) => p && !images.has(p));
+      if (wanted.length) images = new Map([...images, ...await loadTastingImages(supabaseClient, wanted)]);
+    }
+    const options = (map, value) => Object.entries(map).map(([k, l]) => `<option value="${k}"${k === String(value) ? ' selected' : ''}>${esc(l)}</option>`).join('');
+    function draw(html, { hasFoot = '', isNarrow = false } = {}) {
+      main.className = `ta-main${isNarrow ? ' narrow' : ''}${hasFoot ? ' has-foot' : ''}`;
+      main.innerHTML = html;
+      foot.innerHTML = hasFoot ? `<div class="ta-foot"><small id="ta-state" role="status"></small><div>${hasFoot}</div></div>` : '';
+    }
+    function setState(text, isBad) {
+      const el = document.getElementById('ta-state');
+      if (el) { el.textContent = text; el.className = isBad ? 'bad' : ''; }
+    }
+    function openSheet(title, body, buttons) {
+      sheet.innerHTML = `<div class="ta-overlay"><form class="ta-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <h2>${esc(title)}</h2><div class="scroll">${body}</div><p class="ta-error" id="ta-sheet-error" hidden></p>
+        <div class="ta-row wrap">${buttons}<button type="button" class="ta-btn alt" data-close>Cancel</button></div></form></div>`;
+      document.body.style.overflow = 'hidden';
+    }
+    function closeSheet() { sheet.innerHTML = ''; document.body.style.overflow = ''; }
+    function sheetError(error) {
+      const el = document.getElementById('ta-sheet-error');
+      if (!el) { toast(tastingErrorText(error)); return; }
+      el.hidden = false;
+      el.textContent = tastingErrorText(error);
+    }
+    const confirmSheet = (title, text, action, label) => openSheet(title, `<p>${esc(text)}</p>`, `<button type="button" class="ta-btn danger" data-act="${action}">${esc(label)}</button>`);
+
+    // ------------------------------------------------------------------ tests
+    const loadTests = () => fetchAllRows(db.from('tests')
+      .select('id, program_id, name, opens_on, closes_on, closed_at, is_blind, programs(name), samples(id, test_type)').order('id'));
+
+    async function renderTests(no) {
+      const { data, error } = await loadTests();
+      if (no !== renderNo) return;
+      if (error) { draw(errorHtml(error)); return; }
+      data.reverse();   // newest first
+      const card = (t) => {
+        const state = tastingTestState(t, today);
+        const types = [...new Set(t.samples.map((s) => TASTING_TYPES[s.test_type]))].join(' + ');
+        return `<div class="ta-card"><div class="ta-row between"><h3 class="grow">${esc(t.name)}</h3><span class="ta-pill${state === 'open' ? ' ok' : ''}">${{ open: 'Open', planned: 'Planned', closed: 'Closed' }[state]}</span></div>
+          <p class="ta-small">${esc(t.programs.name)} · ${esc(types)} · ${t.samples.length} ${t.samples.length === 1 ? 'sample' : 'samples'} · ${tastingDay(t.opens_on)} to ${tastingDay(t.closes_on)}${t.is_blind ? ' · blind' : ''}</p>
+          <div class="ta-row wrap"><a class="ta-btn small" href="#test-${t.id}">Results</a><a class="ta-btn alt small" href="#edit-${t.id}">Edit</a>
+          ${state === 'closed' && t.closes_on < today ? '' : `<button type="button" class="ta-btn alt small" data-act="toggle-test" data-id="${t.id}" data-close-it="${state === 'closed' ? '' : 1}">${state === 'closed' ? 'Reopen' : 'Close test'}</button>`}</div></div>`;
+      };
+      const current = data.filter((t) => tastingTestState(t, today) !== 'closed');
+      const closed = data.filter((t) => tastingTestState(t, today) === 'closed');
+      draw(`<div class="ta-row between"><div class="grow"><h1>Tests</h1><p class="ta-sub">Everyone can fill in an open test.</p></div><a class="ta-btn" href="#new">New test</a></div>
+        ${current.map(card).join('') || '<div class="ta-card"><p>No open or planned tests.</p></div>'}
+        ${closed.length ? `<h2>Closed</h2>${closed.map(card).join('')}` : ''}`);
+    }
+
+    // --------------------------------------------------------- new / edit test
+    // picked: key -> { test_type, … } so samples of several weeks can be combined
+    let form = null;
+    const weekOf = (monday) => isoWeek(monday);
+    const weekLabel = (monday) => `Week ${weekOf(monday).week} (${tastingDay(monday)} to ${tastingDay(tastingAddDays(monday, 6))})`;
+
+    async function startForm(testId, no) {
+      if (testId) {
+        const { data, error } = await db.from('tests').select('id, program_id, name, opens_on, closes_on, is_blind').eq('id', testId).maybeSingle();
+        const samples = await db.rpc('test_results', { p_test_id: testId });
+        if (no !== renderNo) return;
+        if (error || samples.error || !data) { draw(errorHtml(error || samples.error || { message: 'This test no longer exists.' })); return; }
+        form = { ...data, existing: samples.data, picked: new Map(), nameTouched: true };
+      } else {
+        form = { id: null, opens_on: today, closes_on: tastingAddDays(tastingWeekStart(today), 4) < today ? tastingAddDays(today, 7) : tastingAddDays(tastingWeekStart(today), 4), existing: [], picked: new Map(), nameTouched: false };
+      }
+      form.search = '';
+      chooseProgram(programs.find((p) => p.id === form.program_id) || programs.find((p) => p.is_active) || programs[0], no);
+    }
+    function chooseProgram(program, no) {
+      if (!program) { draw('<div class="ta-card"><p>Add a program first.</p><a class="ta-btn" href="#programs">Programs</a></div>'); return; }
+      Object.assign(form, { program, program_id: program.id, source: program.sample_source, picked: new Map(),
+        week: tastingAddDays(tastingWeekStart(today), -7 * program.weeks_back), isFresh: !form.id });
+      if (!form.id) form.is_blind = program.is_blind && program.test_type !== 'true_to_brand';
+      proposeName();
+      renderForm();
+      loadFilled(no);
+    }
+    function proposeName() {
+      if (form.nameTouched) return;
+      form.name = tastingTestName(form.program, form.source === 'filling' ? weekOf(form.week) : null);
+      const el = document.getElementById('ta-name');
+      if (el) el.value = form.name;
+    }
+    function renderForm() {
+      const weeks = Array.from({ length: 105 }, (_, i) => tastingAddDays(tastingWeekStart(today), -7 * i));
+      draw(`<div><a class="ta-link" href="#tests">‹ Tests</a><h1>${form.id ? 'Edit test' : 'New test'}</h1></div>
+        ${form.id ? '' : `<h2>Program</h2><div class="ta-choices">${programs.filter((p) => p.is_active).map((p) => `<button type="button" class="ta-card" data-program="${p.id}" aria-pressed="${p.id === form.program_id}"><h3>${esc(p.name)}</h3><p class="ta-small">${TASTING_TYPES[p.test_type]}</p></button>`).join('')}</div>`}
+        <h2>Details</h2><div class="ta-card">
+          <label class="ta-field">Name<input class="ta-input" type="text" id="ta-name" maxlength="120" value="${esc(form.name)}"></label>
+          <div class="ta-two"><label class="ta-field">Open from<input class="ta-input" type="date" id="ta-opens" value="${form.opens_on}"></label>
+          <label class="ta-field">Until<input class="ta-input" type="date" id="ta-closes" value="${form.closes_on}"></label></div>
+          <label class="ta-check"><input type="checkbox" id="ta-blind"${form.is_blind ? ' checked' : ''}><span><b>Blind</b><br><span class="ta-small">Tasters see a sample number, not the beer. Not possible with True to Brand.</span></span></label></div>
+        ${form.existing.length ? `<h2>In this test</h2><div class="ta-card">${form.existing.map((s) => `<div class="ta-row between"><div class="grow"><b>${esc(sampleTitle(s))}</b><p class="ta-small">${esc(sampleLine(s))} · ${TASTING_TYPES[s.test_type]}</p></div>
+          ${s.ratings.length || s.drafts ? `<span class="ta-pill">${s.ratings.length + s.drafts} rated</span>` : `<button type="button" class="ta-btn alt small" data-act="remove-sample" data-id="${s.id}">Remove</button>`}</div>`).join('')}</div>` : ''}
+        <h2>${form.id ? 'Add samples' : 'Samples'}</h2>
+        <div class="jopen-seg" role="group" aria-label="Kind of sample" style="justify-self:start">
+          <button type="button" data-source="filling" aria-pressed="${form.source === 'filling'}">Filled beer</button>
+          <button type="button" data-source="trial" aria-pressed="${form.source === 'trial'}">Trial sample</button></div>
+        ${form.source === 'filling' ? `<div class="ta-card"><div class="ta-two wide">
+            <label class="ta-field">Filled in<select class="ta-input" id="ta-week">${weeks.map((w) => `<option value="${w}"${w === form.week ? ' selected' : ''}>${weekLabel(w)} ${w.slice(0, 4)}</option>`).join('')}</select></label>
+            <label class="ta-field">Or find a batch number<input class="ta-input" type="search" inputmode="numeric" id="ta-batch" placeholder="26394" value="${esc(form.search)}"></label></div>
+            <div id="ta-filled"><p class="ta-sub">Loading…</p></div></div>`
+          : `<div class="ta-card"><label class="ta-field">Recipe<select class="ta-input" id="ta-recipe"><option value="">Loading recipes…</option></select></label>
+            <div class="ta-two"><label class="ta-field">Sample numbers, with commas<input class="ta-input" type="text" id="ta-codes" placeholder="1, 2, 3"></label>
+            <label class="ta-field">Test<select class="ta-input" id="ta-trial-type">${options(TASTING_TYPES, form.program.test_type)}</select></label></div>
+            <button type="button" class="ta-btn alt" data-act="add-trial">Add to test</button><div id="ta-trials"></div></div>`}`,
+      { hasFoot: `<a class="ta-btn alt" href="#tests">Cancel</a><button type="button" class="ta-btn grow" data-act="save-test">${form.id ? 'Save' : 'Create test'}</button>` });
+      if (form.source === 'trial') { fillRecipes(); renderTrials(); }
+      showCount();
+    }
+    function showCount() {
+      const n = form.picked.size;
+      setState(n ? `${n} ${n === 1 ? 'sample' : 'samples'} chosen` : form.id ? '' : 'Choose the samples to taste');
+    }
+    let recipeList = null;
+    async function loadRecipes() {
+      if (!recipeList) {
+        const { data, error } = await fetchAllRows(db.from('recipe_profiles').select('*, recipe_id:id').order('id'));
+        if (error) return { error };
+        recipeList = data.sort((a, b) => a.beer_name.localeCompare(b.beer_name));
+      }
+      return { data: recipeList };
+    }
+    async function fillRecipes() {
+      const { data, error } = await loadRecipes();
+      const el = document.getElementById('ta-recipe');
+      if (!el) return;
+      el.innerHTML = error ? `<option value="">${esc(tastingErrorText(error))}</option>` : '<option value="">Choose a recipe</option>' + data.map((r) => `<option value="${r.recipe_id}">${esc(r.beer_name)}</option>`).join('');
+    }
+    function renderTrials() {
+      const el = document.getElementById('ta-trials');
+      const trials = [...form.picked].filter(([, s]) => s.recipe_id);
+      if (el) el.innerHTML = trials.map(([key, s]) => `<div class="ta-row between"><span class="grow"><b>${esc(s.name)}</b> <span class="ta-small">sample ${esc(s.sample_code)} · ${TASTING_TYPES[s.test_type]}</span></span><button type="button" class="ta-btn alt small" data-unpick="${esc(key)}">Remove</button></div>`).join('');
+      showCount();
+    }
+
+    let filledNo = 0;
+    async function loadFilled(no = renderNo) {
+      if (form.source !== 'filling') return;
+      const mine = ++filledNo;
+      let query = db.from('filled_samples').select('*');
+      query = form.search ? query.ilike('batch_number', `%${form.search.replace(/[%_\\,]/g, '')}%`).order('week_start', { ascending: false }).limit(60)
+        : query.eq('week_start', form.week).limit(200);
+      const { data, error } = await query;
+      if (mine !== filledNo || no !== renderNo) return;
+      const el = document.getElementById('ta-filled');
+      if (!el) return;
+      if (error) { el.innerHTML = errorHtml(error); return; }
+      form.rows = data.sort((a, b) => Number(b.is_core) - Number(a.is_core) || a.beer_name.localeCompare(b.beer_name)
+        || tastingBatchCode(a).localeCompare(tastingBatchCode(b)) || a.package_format.localeCompare(b.package_format));
+      if (form.isFresh && !form.search) {
+        form.isFresh = false;
+        const keys = new Set(proposedSampleKeys(form.rows, form.program.test_type));
+        form.rows.filter((r) => keys.has(filledSampleKey(r))).forEach(pick);
+      }
+      renderFilled();
+    }
+    function pick(row, testType) {
+      form.picked.set(filledSampleKey(row), { ...row, test_type: typeof testType === 'string' ? testType : form.program.test_type });
+    }
+    function renderFilled() {
+      const el = document.getElementById('ta-filled');
+      if (!el) return;
+      const shown = new Set(form.rows.map(filledSampleKey));
+      const inTest = new Set(form.existing.map((s) => [s.batch_number, s.tank_code || '', s.package_format].join('|')));
+      const elsewhere = [...form.picked].filter(([key]) => !shown.has(key));
+      const line = (r, key) => {
+        const p = form.picked.get(key);
+        const notes = [r.is_core ? 'core beer' : '', p && p.test_type === 'true_to_brand' && !r.has_target ? 'no complete taste profile' : '', r.test_names ? `already in ${r.test_names.join(', ')}` : ''].filter(Boolean);
+        return `<div class="ta-sample"><label class="ta-check"><input type="checkbox" data-pick="${esc(key)}"${p ? ' checked' : ''}><span class="ta-grow"><b>${esc(r.beer_name)}</b><br><span class="ta-small">${esc(sampleLine(r))}</span>${notes.length ? `<br><span class="ta-small">${esc(notes.join(' · '))}</span>` : ''}</span></label>
+          ${p ? `<select class="ta-input" data-type="${esc(key)}" aria-label="Test for ${esc(r.beer_name)}">${options(TASTING_TYPES, p.test_type)}</select>` : ''}</div>`;
+      };
+      const rows = form.rows.filter((r) => !inTest.has([r.batch_number, r.tank_code || '', r.package_format].join('|')));
+      const all = rows.length && rows.every((r) => form.picked.has(filledSampleKey(r)));
+      el.innerHTML = `${rows.length ? `<button type="button" class="ta-link" data-act="${all ? 'pick-none' : 'pick-all'}">${all ? 'Untick all' : `Tick all ${rows.length}`}</button>${rows.map((r) => line(r, filledSampleKey(r))).join('')}`
+        : `<p class="ta-sub">${form.search ? 'No bottles or cans found for this batch number.' : 'No bottles or cans were filled in this week.'}</p>`}
+        ${elsewhere.length ? `<h3 style="margin-top:14px">Also chosen</h3>${elsewhere.map(([key, s]) => (s.recipe_id && !s.batch_id
+          ? `<div class="ta-row between"><span>${esc(s.name)} · sample ${esc(s.sample_code)}</span><button type="button" class="ta-btn alt small" data-unpick="${esc(key)}">Remove</button></div>` : line(s, key))).join('')}` : ''}`;
+      showCount();
+    }
+
+    async function saveTest(button) {
+      const value = (id) => document.getElementById(id).value;
+      const samples = [...form.picked.values()].map((s) => (s.batch_id
+        ? { test_type: s.test_type, batch_id: s.batch_id, tank_id: s.tank_id, package_format: s.package_format, filled_on: s.filled_on }
+        : { test_type: s.test_type, recipe_id: s.recipe_id, sample_code: s.sample_code }));
+      if (!value('ta-name').trim()) return setState('Give the test a name', true);
+      if (!value('ta-opens') || !value('ta-closes') || value('ta-closes') < value('ta-opens')) return setState('Check the dates: "Until" is before "Open from"', true);
+      if (!samples.length && !form.existing.length) return setState('Choose at least one sample', true);
+      const isBlind = document.getElementById('ta-blind').checked;
+      if (isBlind && [...samples, ...form.existing].some((s) => s.test_type === 'true_to_brand')) return setState('A True to Brand test cannot be blind', true);
+      button.disabled = true;
+      setState('Saving…');
+      const { error } = await db.rpc('save_test', { p_test: { id: form.id, program_id: form.program_id, name: value('ta-name'), opens_on: value('ta-opens'), closes_on: value('ta-closes'), is_blind: isBlind }, p_samples: samples });
+      button.disabled = false;
+      if (error) return setState(tastingErrorText(error), true);
+      toast(form.id ? 'Test saved' : 'Test created');
+      form = null;
+      location.hash = '#tests';
+      return undefined;
+    }
+
+    // ---------------------------------------------------------------- results
+    let results = null;
+    const oneDecimal = (n) => (n === null ? '–' : n.toFixed(1));
+    function sampleResultHtml(s) {
+      if (!s.ratings.length) return '<p class="ta-sub">No ratings yet.</p>';
+      if (s.test_type === 'true_to_brand') {
+        return `<div class="ta-tiles">${trueToBrandSummary(s.ratings).map((a) => `<div class="${!a.answered ? 'empty' : a.yes < a.answered ? 'bad' : ''}"><b>${a.yes}/${a.answered}</b>${a.name}<br>${oneDecimal(a.score)}</div>`).join('')}</div>
+          <p class="ta-small">Tasters who said yes, and the average score (1 to 9).</p>`;
+      }
+      if (s.test_type === 'hedonic') {
+        const h = hedonicSummary(s.ratings);
+        return `<div class="ta-row"><span class="ta-big">${oneDecimal(h.mean)}</span><span class="ta-small">average (1 to 9)<br>${h.n} ${h.n === 1 ? 'rating' : 'ratings'}</span></div>
+          <div class="ta-dist">${HEDONIC_LABELS.map((l, i) => `<span>${l}</span><div class="ta-bar"><i style="width:${h.n ? (h.counts[i] / h.n) * 100 : 0}%"></i></div><b>${h.counts[i] || ''}</b>`).map((x, i, all) => all[all.length - 1 - i]).join('')}</div>`;
+      }
+      const d = descriptionSummary(s.ratings, attributes, COLOR_STOPS);
+      const group = (code, name) => { const v = d.values.filter((x) => x.category === code); return v.length ? `<div><h3>${name}</h3>${v.map((x) => `<div class="ta-row between"><span>${esc(x.name)}</span><b>${esc(x.label)}</b></div>`).join('')}</div>` : ''; };
+      return `<p class="ta-small">The middle value (median) of ${d.n} ${d.n === 1 ? 'rating' : 'ratings'}.</p><div class="ta-values">${group('visual', 'Visual')}
+        ${d.aromas.length ? `<div><h3>Aroma</h3>${d.aromas.map((a) => `<div class="ta-row between"><span>${esc(a.name)}</span><b>${a.count}×</b></div>`).join('')}</div>` : ''}${group('taste', 'Taste')}${group('mouthfeel', 'Mouthfeel')}</div>
+        <button type="button" class="ta-btn alt" data-act="to-profile" data-id="${s.id}">Use for the taste profile</button>`;
+    }
+    function ratingLine(s, r) {
+      let text;
+      const o = r.aspects.overall || {};
+      if (s.test_type === 'true_to_brand') {
+        text = TASTING_ASPECTS.map((a) => ({ a, x: r.aspects[a.code] || {} })).map(({ a, x }) => `${a.name}: ${x.is_true_to_brand === false ? '<b>No</b>' : 'Yes'}${x.score ? ` (${x.score})` : ''}${x.comment ? `, ${esc(x.comment)}` : ''}`).join('<br>');
+      } else if (s.test_type === 'hedonic') text = `${o.score} · ${HEDONIC_LABELS[o.score - 1]}${o.comment ? `<br>${esc(o.comment)}` : ''}`;
+      else {
+        text = [r.aromas.map((a) => esc(a.name)).join(', '), attributes.filter((a) => r.attributes[a.code] !== undefined).map((a) => `${esc(a.name)}: ${esc(attributeLabel(a, r.attributes[a.code], COLOR_STOPS))}`).join(' · '), o.comment ? esc(o.comment) : ''].filter(Boolean).join('<br>');
+      }
+      return `<div class="ta-quote${r.is_excluded ? ' excluded' : ''}"><div class="ta-row between"><b>${esc(r.user_name)}</b><button type="button" class="ta-link" data-act="exclude" data-id="${r.id}">${r.is_excluded ? 'Count again' : 'Leave out'}</button></div>${text}</div>`;
+    }
+    async function renderResults(testId, no) {
+      const [test, rows] = await Promise.all([db.from('tests').select('id, name, opens_on, closes_on, closed_at, programs(name)').eq('id', testId).maybeSingle(), db.rpc('test_results', { p_test_id: testId })]);
+      if (no !== renderNo) return;
+      if (test.error || rows.error || !test.data) { draw(errorHtml(test.error || rows.error || { message: 'This test no longer exists.' })); return; }
+      results = { test: test.data, samples: rows.data };
+      await addImages(results.samples);
+      if (no === renderNo) drawResults();
+    }
+    function drawResults() {
+      const { test, samples } = results;
+      const isOpen = (id) => { const el = document.getElementById(`ta-ratings-${id}`); return !!(el && el.open); };
+      const hasRatings = samples.some((s) => s.ratings.length || s.drafts);
+      draw(`<div><a class="ta-link" href="#tests">‹ Tests</a><h1>${esc(test.name)}</h1><p class="ta-sub">${esc(test.programs.name)} · ${tastingDay(test.opens_on)} to ${tastingDay(test.closes_on)}</p></div>
+        ${samples.map((s) => `<section class="ta-card"><div class="ta-row">${picture(s)}<div class="grow"><h2>${esc(s.beer_name)}</h2><p class="ta-small">${esc(sampleLine(s))} · ${TASTING_TYPES[s.test_type]}</p></div></div>${sampleResultHtml(s)}
+          ${s.ratings.length ? `<details id="ta-ratings-${s.id}"${isOpen(s.id) ? ' open' : ''}><summary>Ratings and comments (${s.ratings.length})</summary><div style="display:grid; gap:8px;">${s.ratings.map((r) => ratingLine(s, r)).join('')}</div></details>` : ''}
+          ${s.drafts ? `<p class="ta-small">${s.drafts} not finished yet.</p>` : ''}</section>`).join('')}
+        ${hasRatings ? '' : `<button type="button" class="ta-btn danger" data-act="ask-delete-test" data-id="${test.id}">Delete test</button>`}`);
+    }
+
+    // --------------------------------------------------------- taste profiles
+    let profileSearch = '';
+    const PROFILE_FIELDS = TASTING_ASPECTS.slice(0, 4);
+    const targetCount = (r) => PROFILE_FIELDS.filter((f) => (r[f.code] || '').trim()).length;
+    async function renderProfiles(no) {
+      recipeList = null;
+      const { error } = await loadRecipes();
+      if (no !== renderNo) return;
+      if (error) { draw(errorHtml(error)); return; }
+      await addImages(recipeList);
+      if (no !== renderNo) return;
+      draw(`<div><h1>Taste profiles</h1><p class="ta-sub">All active recipes. The texts are what tasters compare the beer with in a True to Brand test.</p></div>
+        <input class="ta-input" type="search" id="ta-profile-search" placeholder="Search recipe" aria-label="Search recipe" value="${esc(profileSearch)}"><div class="ta-list" id="ta-profiles"></div>`);
+      drawProfiles();
+    }
+    function drawProfiles() {
+      const q = profileSearch.trim().toLowerCase();
+      const rows = recipeList.filter((r) => !q || `${r.beer_name} ${r.recipe_name} ${r.beer_style || ''}`.toLowerCase().includes(q))
+        .sort((a, b) => Number(b.is_core) - Number(a.is_core) || a.beer_name.localeCompare(b.beer_name));
+      document.getElementById('ta-profiles').innerHTML = rows.map((r) => {
+        const n = targetCount(r);
+        return `<button type="button" data-go="#profile-${r.recipe_id}">${picture(r)}<span class="ta-grow"><b>${esc(r.beer_name)}</b><br><span class="ta-small">${esc([r.beer_style, r.is_core ? 'core beer' : ''].filter(Boolean).join(' · '))}</span></span><span class="ta-pill${n === 4 ? ' ok' : n ? ' warn' : ''}">${n === 4 ? 'Complete' : n ? `${n} of 4` : 'Empty'}</span></button>`;
+      }).join('') || '<p class="ta-sub" style="padding:14px">No recipe found.</p>';
+    }
+
+    let profile = null;          // the profile being edited
+    async function renderProfile(recipeId, no) {
+      recipeList = null;
+      const { error } = await loadRecipes();
+      if (no !== renderNo) return;
+      const row = !error && recipeList.find((r) => r.recipe_id === recipeId);
+      if (!row) { draw(errorHtml(error || { message: 'This recipe is not active any more.' })); return; }
+      await addImages([row]);
+      if (no !== renderNo) return;
+      profile = { ...row, newImage: null, removeImage: false };
+      const fromTest = generated && generated.groupId === row.recipe_group_id ? generated.profile : null;
+      if (fromTest) PROFILE_FIELDS.forEach((f) => { if (fromTest[f.code]) profile[f.code] = fromTest[f.code]; });
+      generated = null;
+      draw(`<div><a class="ta-link" href="#profiles">‹ Taste profiles</a><h1>${esc(row.beer_name)}</h1><p class="ta-sub">${esc([row.recipe_name, row.beer_style].filter(Boolean).join(' · '))}. For all versions of this recipe.</p></div>
+        ${fromTest ? '<p class="ta-ok">Filled in from the Description test. Check and adjust the texts, then save.</p>' : ''}
+        <div class="ta-card"><div class="ta-row"><span id="ta-picture">${picture(row)}</span><div class="grow ta-row wrap"><button type="button" class="ta-btn alt small" data-act="choose-image">Choose picture</button>
+          <button type="button" class="ta-btn alt small" data-act="remove-image" id="ta-remove-image"${row.image_path ? '' : ' hidden'}>Remove</button><input type="file" id="ta-image" accept="image/*" hidden></div></div>
+          <label class="ta-field">Name for tasters<input class="ta-input" type="text" id="ta-display" maxlength="120" placeholder="${esc(row.beer_name)}" value="${esc(row.display_name || '')}"></label>
+          <label class="ta-check"><input type="checkbox" id="ta-core"${row.is_core ? ' checked' : ''}><span><b>Core beer</b><br><span class="ta-small">Ticked by default in a new True to Brand test.</span></span></label></div>
+        ${PROFILE_FIELDS.map((f) => `<label class="ta-field">${f.name}<textarea class="ta-input" id="ta-p-${f.code}" maxlength="2000">${esc(profile[f.code] || '')}</textarea></label>`).join('')}
+        ${row.flavor_description ? `<details class="ta-card"><summary>Flavor description in the recipe</summary><p style="white-space:pre-line">${esc(row.flavor_description)}</p></details>` : ''}
+        <label class="ta-field">Copy the texts from another recipe<select class="ta-input" id="ta-copy"><option value="">Choose a recipe</option>${recipeList.filter((r) => r.recipe_id !== recipeId && targetCount(r)).map((r) => `<option value="${r.recipe_id}">${esc(r.beer_name)}</option>`).join('')}</select></label>`,
+      { isNarrow: true, hasFoot: '<a class="ta-btn alt" href="#profiles">Cancel</a><button type="button" class="ta-btn grow" data-act="save-profile">Save profile</button>' });
+    }
+    // Smaller before the upload: a phone photo is several MB.
+    async function shrinkImage(file, size = 600) {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        const scale = Math.min(1, size / Math.max(img.naturalWidth, img.naturalHeight));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.naturalWidth * scale);
+        canvas.height = Math.round(img.naturalHeight * scale);
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(img, 0, 0, canvas.width, canvas.height);
+        return await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('empty'))), 'image/jpeg', 0.88));
+      } finally { URL.revokeObjectURL(url); }
+    }
+    async function saveProfile(button) {
+      button.disabled = true;
+      setState('Saving…');
+      const old = profile.image_path;
+      let path = profile.removeImage ? null : old;
+      const storage = supabaseClient.storage.from(TASTING_IMAGE_BUCKET);
+      if (profile.newImage) {
+        path = `${profile.recipe_group_id}/${Date.now()}.jpg`;
+        const up = await storage.upload(path, profile.newImage, { contentType: 'image/jpeg' });
+        if (up.error) { button.disabled = false; setState(`Picture not saved: ${tastingErrorText(up.error)}`, true); return; }
+      }
+      const row = { recipe_group_id: profile.recipe_group_id, display_name: document.getElementById('ta-display').value.trim() || null, is_core: document.getElementById('ta-core').checked, image_path: path, updated_by: user.id };
+      PROFILE_FIELDS.forEach((f) => { row[f.code] = document.getElementById(`ta-p-${f.code}`).value.trim() || null; });
+      const { error } = await db.from('taste_profiles').upsert(row, { onConflict: 'recipe_group_id' });
+      if (error) {
+        if (profile.newImage) await storage.remove([path]);
+        button.disabled = false;
+        setState(tastingErrorText(error), true);
+        return;
+      }
+      if (old && old !== path) await storage.remove([old]);   // a failure only leaves an unused file
+      toast('Taste profile saved');
+      location.hash = '#profiles';
+    }
+
+    // ----------------------------------------------------------------- aromas
+    let aromaRows = [];
+    let aromaLinks = [];
+    let aromaSearch = '';
+    async function loadAromas() {
+      const [rows, links] = await Promise.all([
+        fetchAllRows(db.from('aromas').select('id, parent_id, name, note, is_compound, is_active, sort_order').order('id')),
+        db.from('aroma_links').select('compound_id, aroma_id')]);
+      if (rows.error || links.error) return rows.error || links.error;
+      aromaRows = rows.data;
+      aromaLinks = links.data;
+      return null;
+    }
+    const aromaById = (id) => aromaRows.find((a) => a.id === id);
+    const aromaDepth = (a) => { let d = 1; for (let p = a; p && p.parent_id; p = aromaById(p.parent_id)) d += 1; return d; };
+    async function renderAromas(id, no) {
+      const error = await loadAromas();
+      if (no !== renderNo) return;
+      if (error) { draw(errorHtml(error)); return; }
+      const here = id && aromaById(id);
+      const parent = here && here.parent_id;
+      draw(`<div>${here ? `<a class="ta-link" href="${parent ? `#aroma-${parent}` : '#aromas'}">‹ ${esc(parent ? aromaById(parent).name : 'All groups')}</a>` : ''}
+          <div class="ta-row between"><h1 class="grow">${here ? esc(here.name) : 'Aromas'}</h1>${here ? `<button type="button" class="ta-btn alt small" data-act="edit-aroma" data-id="${here.id}">Edit group</button>` : ''}</div>
+          <p class="ta-sub">${here ? 'Tap a name to change, move, hide or delete it.' : 'Used in the Description test and for the flavor keywords in a recipe (there without the chemicals).'}</p></div>
+        <input class="ta-input" type="search" id="ta-aroma-find" placeholder="Search all aromas" aria-label="Search all aromas" value="${esc(aromaSearch)}">
+        <button type="button" class="ta-btn" data-act="new-aroma" data-parent="${here ? here.id : ''}">${here ? `Add to ${esc(here.name)}` : 'Add group'}</button>
+        <div class="ta-list" id="ta-aroma-rows" data-here="${here ? here.id : ''}"></div>`, { isNarrow: true });
+      drawAromaRows();
+    }
+    function drawAromaRows() {
+      const el = document.getElementById('ta-aroma-rows');
+      const here = Number(el.dataset.here) || null;
+      const tree = buildAromaTree(aromaRows, true);
+      const smells = compoundAromas(aromaRows, aromaLinks);
+      const q = aromaSearch.trim();
+      const node = (nodes) => { for (const n of nodes) { if (n.id === here) return n; const f = node(n.subs); if (f) return f; } return null; };
+      const items = q ? searchAromas(tree, smells, q) : here ? node(tree).subs : tree;
+      el.innerHTML = items.map((n) => {
+        const isGroup = n.subs.length || !n.parent_id;
+        const small = [n.is_active ? '' : 'hidden', q && n.path.length ? n.path.join(' › ') : '', (smells.get(n.id) || []).join(', '), n.note || ''].filter(Boolean).join(' · ');
+        return `<button type="button" class="${n.is_active ? '' : 'off'}" ${isGroup ? `data-go="#aroma-${n.id}"` : `data-act="edit-aroma" data-id="${n.id}"`}><span class="ta-grow"><b>${esc(n.name)}</b>${small ? `<br><span class="ta-small">${esc(small)}</span>` : ''}</span>${isGroup ? `<span class="ta-pill">${n.subs.length} ›</span>` : '<span class="ta-small">Edit</span>'}</button>`;
+      }).join('') || '<p class="ta-sub" style="padding:14px">Nothing here yet.</p>';
+    }
+    let aromaForm = null;
+    function editAroma(id, parentId) {
+      const a = id ? aromaById(id) : { id: null, parent_id: parentId || null, name: '', note: '', is_active: true, is_compound: parentId ? aromaById(parentId).is_compound : false };
+      aromaForm = { ...a, links: new Set(aromaLinks.filter((l) => l.compound_id === id).map((l) => l.aroma_id)) };
+      const hasChildren = aromaRows.some((r) => r.parent_id === id);
+      const showsLinks = a.is_compound && a.parent_id;
+      // Three levels: group > sub group > aroma. A group with content stays where it is or moves to the top.
+      const parents = aromaRows.filter((r) => r.id !== id && r.is_compound === a.is_compound && aromaDepth(r) < 3 && (!r.parent_id || aromaRows.some((c) => c.parent_id === r.id) || r.id === a.parent_id))
+        .filter((r) => !hasChildren || !r.parent_id)
+        .map((r) => ({ id: r.id, label: r.parent_id ? `${aromaById(r.parent_id).name} › ${r.name}` : r.name })).sort((x, y) => x.label.localeCompare(y.label));
+      openSheet(id ? 'Edit aroma' : 'New aroma', `
+        <label class="ta-field">Name<input class="ta-input" type="text" id="ta-a-name" maxlength="60" value="${esc(a.name)}"></label>
+        <label class="ta-field">Group<select class="ta-input" id="ta-a-parent"><option value="">None, this is a main group</option>${parents.map((p) => `<option value="${p.id}"${p.id === a.parent_id ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>
+        ${showsLinks ? '<div class="ta-field"><span style="font-weight:700">Smells of</span><div class="ta-chips" id="ta-a-links"></div><select class="ta-input" id="ta-a-link" aria-label="Add an aroma it smells of"></select></div>' : ''}
+        <label class="ta-field">Note (optional)<input class="ta-input" type="text" id="ta-a-note" maxlength="120" value="${esc(a.note || '')}"></label>
+        <label class="ta-check"><input type="checkbox" id="ta-a-active"${a.is_active ? ' checked' : ''}><span><b>Show in the list</b><br><span class="ta-small">A hidden aroma stays in old ratings.</span></span></label>`,
+      `<button type="submit" class="ta-btn" data-act="save-aroma">Save</button>${id && !hasChildren ? '<button type="button" class="ta-btn danger" data-act="delete-aroma">Delete</button>' : ''}`);
+      if (showsLinks) drawLinks();
+      if (!id) document.getElementById('ta-a-name').focus();
+    }
+    function drawLinks() {
+      const named = [...aromaForm.links].map(aromaById).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+      document.getElementById('ta-a-links').innerHTML = named.map((a) => `<button type="button" class="ta-chip" data-unlink="${a.id}" aria-label="Remove ${esc(a.name)}">${esc(a.name)} ×</button>`).join('') || '<span class="ta-sub">Nothing linked.</span>';
+      document.getElementById('ta-a-link').innerHTML = '<option value="">Add an aroma</option>' + aromaRows.filter((a) => !a.is_compound && !aromaForm.links.has(a.id)).sort((a, b) => a.name.localeCompare(b.name)).map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+    }
+    async function saveAroma() {
+      const name = document.getElementById('ta-a-name').value.trim();
+      if (!name) return sheetError({ message: 'Enter a name.' });
+      const parentId = Number(document.getElementById('ta-a-parent').value) || null;
+      const row = { name, parent_id: parentId, note: document.getElementById('ta-a-note').value.trim() || null, is_active: document.getElementById('ta-a-active').checked, is_compound: aromaForm.is_compound };
+      if (!aromaForm.id) row.sort_order = Math.max(0, ...aromaRows.filter((r) => (r.parent_id || null) === parentId).map((r) => r.sort_order)) + 10;
+      const { data, error } = aromaForm.id ? await db.from('aromas').update(row).eq('id', aromaForm.id).select('id').single() : await db.from('aromas').insert(row).select('id').single();
+      if (error) return sheetError(error.code === '23505' ? { message: `"${name}" is already in the list.` } : error);
+      const before = new Set(aromaLinks.filter((l) => l.compound_id === data.id).map((l) => l.aroma_id));
+      const added = [...aromaForm.links].filter((x) => !before.has(x));
+      const removed = [...before].filter((x) => !aromaForm.links.has(x));
+      if (added.length) { const r = await db.from('aroma_links').insert(added.map((x) => ({ compound_id: data.id, aroma_id: x }))); if (r.error) return sheetError(r.error); }
+      if (removed.length) { const r = await db.from('aroma_links').delete().eq('compound_id', data.id).in('aroma_id', removed); if (r.error) return sheetError(r.error); }
+      closeSheet();
+      toast('Aroma saved');
+      return route();
+    }
+    async function deleteAroma() {
+      const { error } = await db.from('aromas').delete().eq('id', aromaForm.id);
+      if (error) return sheetError(error.code === '23503' ? { message: 'This aroma is used in ratings, so it cannot be deleted. Untick "Show in the list" to hide it.' } : error);
+      const parent = aromaForm.parent_id;
+      const wasOpen = location.hash === `#aroma-${aromaForm.id}`;
+      closeSheet();
+      toast('Aroma deleted');
+      if (wasOpen) { location.hash = parent ? `#aroma-${parent}` : '#aromas'; return undefined; }
+      return route();
+    }
+
+    // --------------------------------------------------------------- programs
+    async function loadPrograms() {
+      const { data, error } = await db.from('programs').select('id, name, test_type, sample_source, weeks_back, is_blind, is_active, sort_order').order('sort_order').order('id');
+      if (!error) programs = data;
+      return error;
+    }
+    function renderPrograms() {
+      draw(`<div class="ta-row between"><div class="grow"><h1>Programs</h1><p class="ta-sub">Why you taste. A program sets the defaults of a new test.</p></div><button type="button" class="ta-btn" data-act="edit-program">Add program</button></div>
+        <div class="ta-list">${programs.map((p) => `<button type="button" class="${p.is_active ? '' : 'off'}" data-act="edit-program" data-id="${p.id}"><span class="ta-grow"><b>${esc(p.name)}</b><br><span class="ta-small">${TASTING_TYPES[p.test_type]} · ${p.sample_source === 'trial' ? 'trial samples' : p.weeks_back === 0 ? 'filled this week' : p.weeks_back === 1 ? 'filled last week' : `filled ${p.weeks_back} weeks ago`}${p.is_blind ? ' · blind' : ''}${p.is_active ? '' : ' · hidden'}</span></span><span class="ta-small">Edit</span></button>`).join('')}</div>`);
+    }
+    let programForm = null;
+    function editProgram(id) {
+      programForm = programs.find((p) => p.id === id) || { id: null, name: '', test_type: 'hedonic', sample_source: 'filling', weeks_back: 1, is_blind: false, is_active: true };
+      const p = programForm;
+      openSheet(id ? 'Edit program' : 'New program', `<label class="ta-field">Name<input class="ta-input" type="text" id="ta-g-name" maxlength="80" value="${esc(p.name)}"></label>
+        <label class="ta-field">Test<select class="ta-input" id="ta-g-type">${options(TASTING_TYPES, p.test_type)}</select></label>
+        <label class="ta-field">Samples<select class="ta-input" id="ta-g-source">${options({ filling: 'Filled beer (bottles and cans)', trial: 'Trial samples' }, p.sample_source)}</select></label>
+        <label class="ta-field">Proposed filling week: weeks ago<input class="ta-input" type="number" id="ta-g-weeks" min="0" max="104" value="${p.weeks_back}"></label>
+        <label class="ta-check"><input type="checkbox" id="ta-g-blind"${p.is_blind ? ' checked' : ''}><b>Blind by default</b></label>
+        <label class="ta-check"><input type="checkbox" id="ta-g-active"${p.is_active ? ' checked' : ''}><b>Offer for new tests</b></label>`,
+      '<button type="submit" class="ta-btn" data-act="save-program">Save</button>');
+    }
+    async function saveProgram() {
+      const v = (id) => document.getElementById(id);
+      const row = { name: v('ta-g-name').value.trim(), test_type: v('ta-g-type').value, sample_source: v('ta-g-source').value, weeks_back: Math.min(104, Math.max(0, Math.round(Number(v('ta-g-weeks').value) || 0))), is_blind: v('ta-g-blind').checked, is_active: v('ta-g-active').checked };
+      if (!row.name) return sheetError({ message: 'Enter a name.' });
+      if (!programForm.id) row.sort_order = Math.max(0, ...programs.map((p) => p.sort_order)) + 10;
+      const { error } = programForm.id ? await db.from('programs').update(row).eq('id', programForm.id) : await db.from('programs').insert(row);
+      if (error) return sheetError(error.code === '23505' ? { message: `"${row.name}" already exists.` } : error);
+      closeSheet();
+      toast('Program saved');
+      await loadPrograms();
+      return route();
+    }
+
+    // ----------------------------------------------------------------- events
+    const actions = {
+      'save-test': (d, b) => saveTest(b),
+      'toggle-test': async (d) => {
+        const { error } = await db.from('tests').update({ closed_at: d.closeIt ? new Date().toISOString() : null }).eq('id', Number(d.id));
+        toast(error ? tastingErrorText(error) : d.closeIt ? 'Test closed' : 'Test open again');
+        route();
+      },
+      'ask-delete-test': (d) => confirmSheet('Delete test', 'Nobody has rated a beer in this test yet. Delete it?', `delete-test" data-id="${Number(d.id)}`, 'Delete test'),
+      'delete-test': async (d) => {
+        const { error } = await db.from('tests').delete().eq('id', Number(d.id));
+        if (error) { sheetError(error.code === '23503' ? { message: 'Someone has rated a beer in the meantime, so the test cannot be deleted.' } : error); return; }
+        closeSheet(); toast('Test deleted'); location.hash = '#tests';
+      },
+      'remove-sample': async (d) => {
+        if (form.existing.length === 1) { setState('A test needs at least one sample', true); return; }
+        const { error } = await db.from('samples').delete().eq('id', Number(d.id));
+        if (error) { setState(error.code === '23503' ? 'This sample has been rated in the meantime' : tastingErrorText(error), true); return; }
+        form.existing = form.existing.filter((s) => s.id !== Number(d.id));
+        keepFields(); renderForm(); loadFilled();
+      },
+      'add-trial': () => {
+        const recipe = (recipeList || []).find((r) => r.recipe_id === Number(document.getElementById('ta-recipe').value));
+        const codes = document.getElementById('ta-codes').value.split(',').map((c) => c.trim()).filter(Boolean);
+        if (!recipe || !codes.length) { setState(recipe ? 'Enter a sample number' : 'Choose a recipe', true); return; }
+        const testType = document.getElementById('ta-trial-type').value;
+        codes.forEach((code) => form.picked.set(`trial|${recipe.recipe_id}|${code}`, { recipe_id: recipe.recipe_id, name: recipe.beer_name, sample_code: code, test_type: testType }));
+        document.getElementById('ta-codes').value = '';
+        renderTrials();
+      },
+      'pick-all': () => { form.rows.forEach((r) => { if (!form.picked.has(filledSampleKey(r)) && !form.existing.some((s) => [s.batch_number, s.tank_code || '', s.package_format].join('|') === [r.batch_number, r.tank_code || '', r.package_format].join('|'))) pick(r); }); renderFilled(); },
+      'pick-none': () => { form.rows.forEach((r) => form.picked.delete(filledSampleKey(r))); renderFilled(); },
+      exclude: async (d) => {
+        const rating = results.samples.flatMap((s) => s.ratings).find((r) => r.id === Number(d.id));
+        const { error } = await db.from('ratings').update({ is_excluded: !rating.is_excluded }).eq('id', rating.id);
+        if (error) { toast(tastingErrorText(error)); return; }
+        rating.is_excluded = !rating.is_excluded;
+        const y = window.scrollY; drawResults(); window.scrollTo(0, y);
+      },
+      'to-profile': async (d) => {
+        const s = results.samples.find((x) => x.id === Number(d.id));
+        const { error } = await loadRecipes();
+        const row = !error && recipeList.find((r) => r.recipe_group_id === s.recipe_group_id);
+        if (!row) { toast(error ? tastingErrorText(error) : 'This recipe has no active version.'); return; }
+        generated = { groupId: s.recipe_group_id, profile: descriptionSummary(s.ratings, attributes, COLOR_STOPS).profile };
+        location.hash = `#profile-${row.recipe_id}`;
+      },
+      'choose-image': () => document.getElementById('ta-image').click(),
+      'remove-image': () => { profile.newImage = null; profile.removeImage = true; document.getElementById('ta-picture').innerHTML = picture({ beer_name: profile.beer_name }); document.getElementById('ta-remove-image').hidden = true; },
+      'save-profile': (d, b) => saveProfile(b),
+      'new-aroma': (d) => editAroma(null, Number(d.parent) || null),
+      'edit-aroma': (d) => editAroma(Number(d.id)),
+      'save-aroma': saveAroma,
+      'delete-aroma': deleteAroma,
+      'edit-program': (d) => editProgram(Number(d.id) || null),
+      'save-program': saveProgram,
+    };
+    function keepFields() {
+      form.name = document.getElementById('ta-name').value;
+      form.opens_on = document.getElementById('ta-opens').value;
+      form.closes_on = document.getElementById('ta-closes').value;
+      form.is_blind = document.getElementById('ta-blind').checked;
+    }
+    async function onClick(e) {
+      if (e.target.classList.contains('ta-overlay') || e.target.closest('[data-close]')) { closeSheet(); return; }
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      const d = b.dataset;
+      if (d.act) { e.preventDefault(); await actions[d.act](d, b); }
+      else if (d.go) location.hash = d.go;
+      else if (d.program) { keepFields(); chooseProgram(programs.find((p) => p.id === Number(d.program)), renderNo); }
+      else if (d.source) { keepFields(); form.source = d.source; form.isFresh = false; proposeName(); renderForm(); loadFilled(); }
+      else if (d.unpick) { form.picked.delete(d.unpick); if (form.source === 'trial') renderTrials(); else renderFilled(); }
+      else if (d.unlink) { aromaForm.links.delete(Number(d.unlink)); drawLinks(); }
+    }
+    [main, foot, sheet].forEach((el) => el.addEventListener('click', onClick));
+    sheet.addEventListener('submit', (e) => e.preventDefault());
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet.innerHTML) closeSheet(); });
+    let batchTimer = null;
+    main.addEventListener('input', (e) => {
+      const el = e.target;
+      if (el.id === 'ta-name') form.nameTouched = true;
+      else if (el.id === 'ta-batch') { form.search = el.value.trim(); clearTimeout(batchTimer); batchTimer = setTimeout(() => loadFilled(), 300); }
+      else if (el.id === 'ta-profile-search') { profileSearch = el.value; drawProfiles(); }
+      else if (el.id === 'ta-aroma-find') { aromaSearch = el.value; drawAromaRows(); }
+    });
+    main.addEventListener('change', async (e) => {
+      const el = e.target;
+      if (el.id === 'ta-week') { form.week = el.value; form.search = ''; document.getElementById('ta-batch').value = ''; if (!form.picked.size) { form.isFresh = !form.id; proposeName(); } loadFilled(); }
+      else if (el.dataset.pick) {
+        const key = el.dataset.pick;
+        const row = form.rows.find((r) => filledSampleKey(r) === key);
+        if (el.checked && row) pick(row); else form.picked.delete(key);
+        renderFilled();
+      } else if (el.dataset.type) { form.picked.get(el.dataset.type).test_type = el.value; renderFilled(); }
+      else if (el.id === 'ta-copy' && el.value) {
+        const from = recipeList.find((r) => r.recipe_id === Number(el.value));
+        PROFILE_FIELDS.forEach((f) => { document.getElementById(`ta-p-${f.code}`).value = from[f.code] || ''; });
+      } else if (el.id === 'ta-image' && el.files[0]) {
+        try {
+          profile.newImage = await shrinkImage(el.files[0]);
+          profile.removeImage = false;
+          document.getElementById('ta-picture').innerHTML = `<img class="ta-beer" src="${URL.createObjectURL(profile.newImage)}" alt="">`;
+          document.getElementById('ta-remove-image').hidden = false;
+          setState('');
+        } catch (err) { setState('This file cannot be read as a picture. Use a JPG or PNG.', true); }
+        el.value = '';
+      }
+    });
+    sheet.addEventListener('change', (e) => { if (e.target.id === 'ta-a-link' && e.target.value) { aromaForm.links.add(Number(e.target.value)); drawLinks(); } });
+
+    // ---------------------------------------------------------------- routing
+    function route() {
+      const no = ++renderNo;
+      closeSheet();
+      const [, name, idText] = location.hash.match(/^#([a-z]+)(?:-(\d+))?$/) || [null, 'tests', ''];
+      const id = Number(idText) || null;
+      const tab = { profile: 'profiles', profiles: 'profiles', aroma: 'aromas', aromas: 'aromas', programs: 'programs' }[name] || 'tests';
+      document.querySelectorAll('#ta-tabs [data-tab]').forEach((a) => a.setAttribute('aria-selected', String(a.dataset.tab === tab)));
+      window.scrollTo(0, 0);
+      if (name === 'new' || (name === 'edit' && id)) return startForm(name === 'edit' ? id : null, no);
+      if (name === 'test' && id) return renderResults(id, no);
+      if (name === 'profile' && id) return renderProfile(id, no);
+      if (name === 'profiles') return renderProfiles(no);
+      if (tab === 'aromas') { if (name === 'aroma') aromaSearch = ''; return renderAromas(id, no); }
+      if (name === 'programs') return renderPrograms();
+      return renderTests(no);
+    }
+    async function initTastingAdmin() {
+      user = await getCurrentUser();
+      if (!user) return; // nav.js redirects to login
+      if (!(await magBewerkenModule('tasting'))) {
+        draw('<p class="ta-error">Managing tests needs edit rights on "Tasting". You can still taste.</p><a class="ta-btn" href="tasting.html">Open the tests</a>');
+        return;
+      }
+      const [error, attrs] = await Promise.all([loadPrograms(), db.from('attributes').select('code, category, name, levels, is_extra').order('sort_order')]);
+      if (error || attrs.error) { draw(errorHtml(error || attrs.error)); return; }
+      attributes = attrs.data;
+      document.getElementById('ta-tabs').hidden = false;
+      window.addEventListener('hashchange', route);
+      route();
+    }
+    document.addEventListener('DOMContentLoaded', initTastingAdmin);
+  </script>
+</body>
+</html>

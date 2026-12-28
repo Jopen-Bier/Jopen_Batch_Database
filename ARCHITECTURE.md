@@ -47,6 +47,8 @@ product-sheets.js          product-sheet validity light; the oldest active produ
 allergens.js               the 14 EU allergens + cross-contamination per ingredient (ingredients.cross_contact_allergens: status, text, validation; ingredients + QA overview, has a test); vitalActionLimit() from Settings › VITAL calculation
 recipe-vital.js            VITAL cross-contamination per recipe: kg raw material per litre × supplier max vs action limit, base beers by share, inputs fingerprint for the QA check (recipe_vital_checks); vitalLoad() for the QA list, the recipe flag and the product sheet ("May contain: …" in the allergen text above the action limit, warning when the QA check is missing or out of date) (has a test)
 recipe-values.js           recipe value lists (codes -> labels, colours, report text; has a test)
+beer-color.js              beer color scale SRM 2-40 (recipe editor + tastings)
+tasting.js, tasting.css    tasting pages: scales, aroma tree, result calculations, texts (has a test)
 edit-lock.js               edit lock: one person edits a recipe / ingredient at a time (table edit_locks; has a test)
 report-comments.js         recipe comments -> Brew Sheet comment rows of the Excel batch report (has a test)
 pallet-labels.js           printable pallet labels from the Filling page (has a test)
@@ -111,7 +113,8 @@ tools/                     translation-layer scripts + ci_guard.py (see tools/RE
 | Schema | Contains |
 |---|---|
 | `public` | **The brewery app** and the shared master data: users, roles, permissions, units, document types, ingredients, inventory, recipes, product sheets, planning, batches. |
-| `qa`, `sensory`, `kpi`, … | **Separate apps** on the same database (future). One schema per app. |
+| `sensory` | **Tasting** (§4a): programs, tests, samples, ratings, taste profiles, aroma list. |
+| `qa`, `kpi`, … | **Separate apps** on the same database (future). One schema per app. |
 
 Why the brewery app stays in one schema: its domains are tightly linked
 (batch → recipe → ingredients → lots → users) and the Supabase Data API
@@ -273,9 +276,34 @@ Agreed table and column names per table: `supabase/rename-map.json`.
 | `settings.html` | settings | units, ingredient_categories, document_types, ingredient_declarations, water_settings (+ _history), cellar_action_tags, cellar_plan_parts (`apply_cellar_plan_order()`), recipe_ingredients (count), Breweries and Suppliers sections link to `suppliers.html` (`lots.supplier` and `ingredients.supplier/_2/_3` reference `suppliers(name)` on update cascade) |
 | `packaging.html` (Packaged goods) | products (tab Products & EAN), packaging (tabs SKUs, Materials) | tab Products & EAN (`products-tab.js`): products, product_articles (EAN per SKU), recipe_default_products (default product per recipe group); tabs SKUs / Materials: packaging_articles (SKUs; drag to set `sort_order` = order on the Filling report) + packaging_article_materials (bill of materials; drag to set `sort_order` = order of the book-out materials), packaging_materials (category, reorder level for the packaging stock to come), filling_session_articles/_materials (count, to block deleting what is booked) |
 | `products.html` | — | redirect to `packaging.html#products` (old links) |
+| `tasting.html` | tasting (view = taste) | only `sensory.my_tests()` and `sensory.save_rating()` + attributes, aromas, aroma_links; phone first |
+| `tasting-admin.html` | tasting (edit = manage tests) | sensory: tests, samples, programs, taste_profiles, aromas, aroma_links, filled_samples and recipe_profiles (views), `save_test()`, `test_results()`; storage bucket `tasting-images` |
 | `gebruikers.html` | admin only (`user_management`) | users (incl. `report_subscriptions`), roles, `admin_get_last_logins()`, Edge Function `generate-invite-link` (sends the invitation) |
 | `rollen.html` | admin only (`role_management`) | roles, role_permissions, permission_modules; one tab per menu header (module grouped by its `nav.js` group, fixed group for modules without a menu item) |
 | `status.html` | admin only | counts on batches, recipes, ingredients, users |
+
+---
+
+## 4a. Tasting (schema `sensory`)
+
+Replaces DraughtLab. Must be under *Exposed schemas* (§3.1).
+
+- **Rights**: module `tasting`. View = taste (every role), edit = manage tests
+  (admin, QA, Head brewer). Tasters cannot read tests, samples or ratings
+  directly: `my_tests()` returns the open tests with only their own ratings,
+  and hides the beer of a blind test until it is closed. Managers cannot
+  change a rating, only leave it out (`ratings.is_excluded`).
+- **Program → test → sample → rating**. The program sets the defaults; the
+  test type (`true_to_brand`, `hedonic`, `description`) is per sample, so one
+  test can mix them. A sample is a filled batch + HBT + package, or a recipe
+  with a trial number. `ratings.submitted_at` empty = draft.
+- **Taste profile** (targets, picture, name for tasters, core beer) belongs to
+  the recipe *group* (`recipe_group_id`), so it holds for every version.
+- **Scales** are data (`attributes`); level = position in `levels`, color = SRM.
+- **Aromas**: up to three levels; `is_compound` = chemicals, with what they
+  smell of in `aroma_links`. The recipe editor uses the same list without the
+  chemicals (built-in list as fallback).
+- A batch that is in a test cannot be deleted.
 
 ---
 
