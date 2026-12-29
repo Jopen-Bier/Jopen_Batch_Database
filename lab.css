@@ -71,7 +71,10 @@ table.lab tr.overdue td { background: #fdf3f0; }
 .lab-imp summary { cursor: pointer; color: #444; }
 .lab-imp-list { margin: 6px 0 0; padding-left: 20px; max-height: 260px; overflow: auto; color: #555; }
 .lab-params { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 12px; }
-.lab-params-group { grid-column: 1 / -1; font-size: 0.78em; text-transform: uppercase; color: #666; margin-top: 6px; }
+.lab-params-group { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 12px; margin-top: 10px; padding-bottom: 3px;
+  border-bottom: 1px solid var(--line); font-size: 0.95em; font-weight: 700; color: var(--hop-dark, #191919); }
+.lab-params-all { background: none; border: 0; padding: 0; font: inherit; font-size: 0.82em; font-weight: 400; color: #2a6db0; cursor: pointer; text-decoration: underline; }
+.lab-params-all:hover { color: #174a80; }
 .lab-params label { font-size: 0.9em; display: flex; gap: 6px; align-items: center; }
 .lab-dialog .lab-msg { color: var(--bad); font-size: 0.9em; min-height: 1.2em; margin-top: 8px; }
 .lab-no-access { padding: 40px 0; color: #555; }
