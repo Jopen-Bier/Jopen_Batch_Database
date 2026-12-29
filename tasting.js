@@ -3,6 +3,25 @@
 // editor (aroma tree). Tables: schema `sensory`. Test: tests/tasting.test.js
 
 const TASTING_TYPES = { true_to_brand: 'True to Brand', hedonic: 'Hedonic', description: 'Description' };
+// The tests to choose from, with an explanation (Manage tests, tab Tests).
+// A new kind of test: add it here and in TASTING_TYPES.
+const TASTING_TYPE_INFO = [
+  { code: 'true_to_brand', question: 'Does the beer taste the way it should?',
+    use: 'To check every filling of a beer we make more often.',
+    tasters: 'Compare the beer with its taste profile: yes or no for visual, aroma, taste, mouthfeel and overall. A score from 1 to 9 and a comment are possible for each part.',
+    result: 'How many tasters said yes for each part, and the average score. Reports: Batches and Score tracker.',
+    note: 'The beer needs a taste profile. This test cannot be blind.' },
+  { code: 'hedonic', question: 'How much do we like the beer?',
+    use: 'For new recipes, trial samples and beer that was kept warm.',
+    tasters: 'Give one score from 1 (Dislike Extremely) to 9 (Like Extremely). A comment is possible.',
+    result: 'The average score and how the scores are spread. Reports: Batches and Score tracker.',
+    note: 'Can be blind: tasters then see a sample number, not the beer.' },
+  { code: 'description', question: 'What does the beer look, smell and taste like?',
+    use: 'For a new beer without a taste profile, or to compare batches in detail.',
+    tasters: 'Set sliders for visual, taste and mouthfeel. Choose aromas from the list and score how strong each one is, from 1 to 10.',
+    result: 'The middle value of each slider and the aromas with their intensity. You can use it to fill in the taste profile. Reports: Spider diagram.',
+    note: 'Can be blind: tasters then see a sample number, not the beer.' },
+];
 const HEDONIC_LABELS = ['Dislike Extremely', 'Dislike Very Much', 'Dislike Moderately', 'Dislike Slightly', 'Neither Like Nor Dislike',
   'Like Slightly', 'Like Moderately', 'Like Very Much', 'Like Extremely'];
 const TASTING_ASPECTS = [
@@ -88,6 +107,8 @@ function ratingMissing(testType, rating) {
     return open.length ? `Answer yes or no for: ${open.join(', ')}` : '';
   }
   if (testType === 'hedonic') return (a.overall || {}).score ? '' : 'Choose a score';
+  const noIntensity = rating.aromas.filter((x) => !x.intensity).map((x) => x.name);
+  if (noIntensity.length) return `Score how strong this aroma is: ${noIntensity.join(', ')}`;
   return Object.keys(rating.attributes).length || rating.aromas.length ? '' : 'Rate at least one attribute or add an aroma';
 }
 
@@ -176,16 +197,20 @@ const attributeLabel = (attribute, level, colorStops) => {
   return ((colorStops || []).find((s) => s.srm === level) || {}).label || '';
 };
 
-/** Median per attribute, aromas by how often they were named, and the texts for the taste profile. */
+/** 'Mango 7, Citrus 4': the strongest first. */
+const aromaText = (aromas) => [...aromas].sort((a, b) => (b.intensity || 0) - (a.intensity || 0)).map((a) => a.name + (a.intensity ? ` ${a.intensity}` : '')).join(', ');
+
+/** Median per attribute, aromas by how often they were named and how strong, and the texts for the taste profile. */
 function descriptionSummary(ratings, attributes, colorStops) {
   const valid = ratings.filter((r) => !r.is_excluded);
   const values = attributes.map((a) => {
     const level = tastingMedian(valid.map((r) => r.attributes[a.code]));
     return { ...a, level, label: attributeLabel(a, level, colorStops), n: valid.filter((r) => r.attributes[a.code] !== undefined).length };
   }).filter((a) => a.level !== null);
-  const counts = new Map();
-  valid.forEach((r) => new Set(r.aromas.map((x) => x.name)).forEach((name) => counts.set(name, (counts.get(name) || 0) + 1)));
-  const aromas = [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const found = new Map();
+  valid.forEach((r) => new Map(r.aromas.map((x) => [x.name, x.intensity])).forEach((intensity, name) => found.set(name, [...(found.get(name) || []), intensity])));
+  const aromas = [...found].map(([name, list]) => ({ name, count: list.length, intensity: tastingMean(list) }))
+    .sort((a, b) => b.count - a.count || (b.intensity || 0) - (a.intensity || 0) || a.name.localeCompare(b.name));
 
   const word = (code) => ((values.find((v) => v.code === code) || {}).label || '').toLowerCase();
   const sentence = (parts) => { const t = parts.filter(Boolean).join(', '); return t ? t[0].toUpperCase() + t.slice(1) + '.' : ''; };
@@ -224,7 +249,7 @@ function tastingErrorText(error) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { TASTING_TYPES, HEDONIC_LABELS, TASTING_ASPECTS, tastingAddDays, tastingWeekStart, tastingToday, tastingTestState, tastingTestName,
+  module.exports = { TASTING_TYPES, TASTING_TYPE_INFO, aromaText, HEDONIC_LABELS, TASTING_ASPECTS, tastingAddDays, tastingWeekStart, tastingToday, tastingTestState, tastingTestName,
     filledSampleKey, tastingBatchCode, sampleTitle, sampleLine, beerInitials, proposedSampleKeys, emptyRating, ratingMissing,
     buildAromaTree, recipeFlavorTree, compoundAromas, searchAromas, tastingMean, tastingMedian, trueToBrandSummary, hedonicSummary,
     descriptionSummary, tastingErrorText };

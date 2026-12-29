@@ -13,8 +13,8 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="apple-mobile-web-app-title" content="Jopen Tasting">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261229r" />
-  <link rel="stylesheet" href="tasting.css?v=20261229r" />
+  <link rel="stylesheet" href="batch-report.css?v=20261229t" />
+  <link rel="stylesheet" href="tasting.css?v=20261229t" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -35,7 +35,7 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="beer-color.js"></script>
-  <script src="tasting.js?v=20261229r"></script>
+  <script src="tasting.js?v=20261229t"></script>
   <script>
     // Tasters: open tests, the three tests, own earlier ratings. All data comes
     // from sensory.my_tests() / save_rating(). The view is in the hash
@@ -113,7 +113,7 @@
       if (sample.test_type === 'hedonic') return `<b>${overall.score} · ${HEDONIC_LABELS[overall.score - 1]}</b>${comment}`;
       return attributes.filter((a) => r.attributes[a.code] !== undefined)
         .map((a) => `<div class="ta-row between"><span>${esc(a.name)}</span><b>${esc(attributeLabel(a, r.attributes[a.code], COLOR_STOPS))}</b></div>`).join('')
-        + (r.aromas.length ? `<div class="ta-row between"><span>Aroma</span><b>${esc(r.aromas.map((a) => a.name).join(', '))}</b></div>` : '') + comment;
+        + (r.aromas.length ? `<div class="ta-row between"><span>Aroma</span><b>${esc(aromaText(r.aromas))}</b></div>` : '') + comment;
     }
 
     async function renderMine() {
@@ -223,6 +223,15 @@
         <input type="range" min="0" max="${max}" step="1" value="${position}" aria-label="${esc(attribute.name)}" aria-valuetext="${esc(label)}" style="--p:${(position / max) * 100}%;${track}">${ticks}</div>`;
     }
 
+    // How strong one aroma is: 0 = Unrated, 1-10
+    function intensityHtml(aroma) {
+      const n = aroma.intensity || 0;
+      return `<div class="ta-slider${n ? '' : ' unrated'}" data-intensity="${esc(aromaKey(aroma))}">
+        <div class="ta-row between"><span class="ta-grow">${esc(aroma.name)}</span><output>${n || 'Unrated'}</output><button type="button" class="ta-remove" data-remove-aroma="${esc(aromaKey(aroma))}" aria-label="Remove ${esc(aroma.name)}">×</button></div>
+        <input type="range" min="0" max="10" step="1" value="${n}" aria-label="Intensity of ${esc(aroma.name)}" aria-valuetext="${n || 'Unrated'}" style="--p:${n * 10}%;">
+        <div class="ta-ticks">${['–', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((l, i) => `<button type="button" tabindex="-1" data-tick="${i}" class="${i && i === n ? 'on' : ''}"${i ? '' : ' aria-label="Unrated"'}>${l}</button>`).join('')}</div></div>`;
+    }
+
     function descriptionHtml(sample) {
       const r = sample.rating;
       const section = (code, name) => {
@@ -233,7 +242,7 @@
           ${extra.length && !isOpen ? `<button type="button" class="ta-link" data-extra="${code}">Show more</button>` : ''}</section>`;
       };
       return `${section('visual', 'Visual')}
-        <section class="ta-card"><h2>Aroma</h2><div class="ta-chips">${r.aromas.map(aromaChip).join('') || '<span class="ta-sub">No aromas added yet.</span>'}</div>
+        <section class="ta-card"><h2>Aroma</h2>${r.aromas.length ? `<p class="ta-small">How strong is each aroma? 1 = barely noticeable, 10 = very strong.</p><div>${r.aromas.map(intensityHtml).join('')}</div>` : '<p class="ta-sub">No aromas added yet.</p>'}
           <button type="button" class="ta-btn alt" data-aromas>Add aroma</button></section>
         ${section('taste', 'Taste')}${section('mouthfeel', 'Mouthfeel')}
         ${commentField('Comment (optional)', 'overall', (r.aspects.overall || {}).comment)}`;
@@ -331,9 +340,9 @@
       if (e.target.classList.contains('ta-overlay') || e.target.closest('[data-close]')) return closeAromas();
       const b = e.target.closest('button');
       if (!b) return undefined;
-      if (b.dataset.aroma) toggleAroma({ aroma_id: Number(b.dataset.aroma), name: b.dataset.name });
+      if (b.dataset.aroma) toggleAroma({ aroma_id: Number(b.dataset.aroma), name: b.dataset.name, intensity: null });
       else if (b.dataset.removeAroma) toggleAroma(current().sample.rating.aromas.find((a) => aromaKey(a) === b.dataset.removeAroma));
-      else if ('custom' in b.dataset) { const name = view.aromaSearch.trim().slice(0, 60); view.aromaSearch = ''; document.getElementById('ta-aroma-search').value = ''; toggleAroma({ aroma_id: null, name }); }
+      else if ('custom' in b.dataset) { const name = view.aromaSearch.trim().slice(0, 60); view.aromaSearch = ''; document.getElementById('ta-aroma-search').value = ''; toggleAroma({ aroma_id: null, name, intensity: null }); }
       else if ('up' in b.dataset) { view.aromaPath.pop(); renderAromas(); }
       else if (b.dataset.open) {
         let list = aromaTree;
@@ -350,14 +359,10 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheet.innerHTML) closeAromas(); });
 
     // ----------------------------------------------------------------- events
-    function setLevel(sample, code, position) {
-      const attribute = attributes.find((a) => a.code === code);
-      const level = position === 0 ? undefined : attribute.levels ? position : COLOR_STOPS[position - 1].srm;
-      if (level === undefined) delete sample.rating.attributes[code]; else sample.rating.attributes[code] = level;
-      // Update around the input, not the input itself: a drag must not be cut off.
-      const el = main.querySelector(`[data-attribute="${code}"]`);
+    // Update around the input, not the input itself: a drag must not be cut off.
+    function updateSlider(el, html, position) {
       const fresh = document.createElement('div');
-      fresh.innerHTML = sliderHtml(attribute, level);
+      fresh.innerHTML = html;
       const input = el.querySelector('input');
       input.value = position;
       input.style.cssText = fresh.querySelector('input').style.cssText;
@@ -366,6 +371,20 @@
       el.querySelector('output').textContent = fresh.querySelector('output').textContent;
       ['.ta-dot', '.ta-swatch'].forEach((c) => { if (el.querySelector(c)) el.querySelector(c).style.background = fresh.querySelector(c).style.background; });
       if (el.querySelector('.ta-ticks')) el.querySelector('.ta-ticks').innerHTML = fresh.querySelector('.ta-ticks').innerHTML;
+    }
+    function setLevel(sample, inside, position) {
+      const el = inside.closest('.ta-slider');
+      if (el.dataset.intensity) {
+        const aroma = sample.rating.aromas.find((a) => aromaKey(a) === el.dataset.intensity);
+        aroma.intensity = position || null;
+        updateSlider(el, intensityHtml(aroma), position);
+      } else {
+        const code = el.dataset.attribute;
+        const attribute = attributes.find((a) => a.code === code);
+        const level = position === 0 ? undefined : attribute.levels ? position : COLOR_STOPS[position - 1].srm;
+        if (level === undefined) delete sample.rating.attributes[code]; else sample.rating.attributes[code] = level;
+        updateSlider(el, sliderHtml(attribute, level), position);
+      }
       changed(sample);
     }
     main.addEventListener('click', (e) => {
@@ -379,7 +398,7 @@
       if (d.step) { view.step = Number(d.step); renderSample(test, sample); window.scrollTo(0, 0); }
       else if (d.yes) { aspectOf(sample, code).is_true_to_brand = d.yes === '1'; redraw(); changed(sample); }
       else if (d.score) { const a = aspectOf(sample, code); a.score = a.score === Number(d.score) && sample.test_type !== 'hedonic' ? null : Number(d.score); redraw(); changed(sample); }
-      else if (d.tick) setLevel(sample, b.closest('[data-attribute]').dataset.attribute, Number(d.tick));
+      else if (d.tick) setLevel(sample, b, Number(d.tick));
       else if (d.extra) { view.extra[d.extra] = true; redraw(); }
       else if (d.removeAroma) { sample.rating.aromas = sample.rating.aromas.filter((a) => aromaKey(a) !== d.removeAroma); redraw(); changed(sample); }
       else if ('aromas' in d) openAromas();
@@ -388,7 +407,7 @@
       const found = current();
       if (!found) return;
       if (e.target.dataset.comment) { aspectOf(found.sample, e.target.dataset.comment).comment = e.target.value; changed(found.sample); }
-      else if (e.target.type === 'range') setLevel(found.sample, e.target.closest('[data-attribute]').dataset.attribute, Number(e.target.value));
+      else if (e.target.type === 'range') setLevel(found.sample, e.target, Number(e.target.value));
     });
     foot.addEventListener('click', (e) => {
       const found = current();

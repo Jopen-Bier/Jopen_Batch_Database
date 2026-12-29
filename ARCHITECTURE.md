@@ -291,7 +291,7 @@ Agreed table and column names per table: `supabase/rename-map.json`.
 | `products.html` | — | redirect to `packaging.html#products` (old links) |
 | `tasting.html` | tasting (view = taste) | only `sensory.my_tests()` and `sensory.save_rating()` + attributes, aromas, aroma_links; phone first |
 | `tasting-admin.html` | tasting (edit = manage tests) | sensory: tests, samples, programs, taste_profiles, aromas, aroma_links, filled_samples, recipe_profiles and sample_results (views), `save_test()`, `test_results()`; storage bucket `tasting-images` |
-| `tasting-reports.html` | tasting (edit = manage tests) | sensory: programs, sample_results (view), `attendance()`; read-only: results per batch, score tracker, attendance |
+| `tasting-reports.html` | tasting (edit = manage tests) | sensory: programs, sample_results (view), `attendance()`; read-only: results per batch, score tracker, spider diagram, attendance |
 | `gebruikers.html` | admin only (`user_management`) | users (incl. `report_subscriptions`), roles, `admin_get_last_logins()`, Edge Function `generate-invite-link` (sends the invitation) |
 | `rollen.html` | admin only (`role_management`) | roles, role_permissions, permission_modules; one tab per menu header (module grouped by its `nav.js` group, fixed group for modules without a menu item) |
 | `status.html` | admin only | counts on batches, recipes, ingredients, users |
@@ -323,6 +323,11 @@ Replaces DraughtLab. Must be under *Exposed schemas* (§3.1).
   flagged in a new test: it may need a Description test first. The column
   `taste_profiles.is_core` is no longer used.
 - **Scales** are data (`attributes`); level = position in `levels`, color = SRM.
+- **Test session** on screen = `tests`; the kinds of test (True to Brand, …) are
+  `TASTING_TYPES` + `TASTING_TYPE_INFO` in `tasting.js`.
+- **Aroma intensity**: `rating_aromas.intensity` 1-10, asked in a Description
+  test; empty in older ratings and the import. Spider diagram:
+  `sample_results.profile` + `tasteProfile()` (not named = 0).
 - **Aromas**: up to three levels; `is_compound` = chemicals, with what they
   smell of in `aroma_links`. The recipe editor uses the same list without the
   chemicals (built-in list as fallback).

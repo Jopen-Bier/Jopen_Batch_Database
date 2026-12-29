@@ -12,18 +12,19 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261229r" />
-  <link rel="stylesheet" href="tasting.css?v=20261229r" />
+  <link rel="stylesheet" href="batch-report.css?v=20261229t" />
+  <link rel="stylesheet" href="tasting.css?v=20261229t" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
   <header class="ta-head">
     <h1>Sensory reports</h1>
-    <p class="ta-sub">The tasting results per batch, the scores of a beer over time and who joined the tastings.</p>
+    <p class="ta-sub">The tasting results per batch, the scores and the taste of a beer, and who joined the tastings.</p>
   </header>
   <nav class="jopen-tabs ta-tabs" id="ta-tabs" role="tablist" hidden>
     <a role="tab" href="#batches" data-tab="batches">Batches</a>
     <a role="tab" href="#scores" data-tab="scores">Score tracker</a>
+    <a role="tab" href="#spider" data-tab="spider">Spider diagram</a>
     <a role="tab" href="#attendance" data-tab="attendance">Attendance</a>
   </nav>
   <main class="ta-main" id="ta-main"><p class="ta-sub">Loading…</p></main>
@@ -32,16 +33,18 @@
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
-  <script src="tasting.js?v=20261229r"></script>
-  <script src="tasting-reports.js?v=20261229r"></script>
+  <script src="tasting.js?v=20261229t"></script>
+  <script src="tasting-reports.js?v=20261229t"></script>
   <script>
-    // Test managers: results per batch, score tracker, attendance. Read-only.
-    // Views are in the hash: #batches, #scores, #attendance.
+    // Test managers: results per batch, score tracker, spider diagram, attendance. Read-only.
+    // Views are in the hash: #batches, #scores, #spider, #attendance.
     const db = supabaseClient.schema('sensory');
     const esc = escapeHtml;
     const main = document.getElementById('ta-main');
     const $ = (id) => document.getElementById(id);
     const today = tastingToday();
+    // Without the column profile: only the spider diagram needs it.
+    const RESULT_COLUMNS = 'id, test_id, test_name, program_id, opens_on, test_type, recipe_group_id, beer_name, brewery, image_path, batch_number, tank_code, package_format, sample_code, tasters, left_out, aspects';
     const PERIODS = [['30', 'Last 30 days'], ['90', 'Last 3 months'], ['365', 'Last 12 months'], ['all', 'All tests'], ['own', 'Choose dates']];
     const TYPE_COLORS = { true_to_brand: '#257de0', hedonic: '#f47230' };
     const day = (iso) => `${tastingDay(iso)} ${iso.slice(0, 4)}`;
@@ -53,10 +56,12 @@
     const filters = {
       batches: { period: '90', from: '', to: '', program: '', type: '', beer: '', search: '' },
       scores: { period: '365', from: '', to: '', program: '', type: '', beer: '' },
+      spider: { period: '365', from: '', to: '', program: '', beer: '' },
       attendance: { period: '30', from: '', to: '' },
     };
     let tab = 'batches';
     let programs = [];
+    let attributes = [];
     let images = new Map();
     let renderNo = 0;            // a slow answer never overwrites a newer view
     let rows = [];
@@ -78,12 +83,12 @@
     function filtersHtml(f, types) {
       return `<div class="ta-two">${periodHtml(f)}
         <label class="ta-field">Program<select class="ta-input" data-filter="program"><option value="">All programs</option>${programs.map((p) => `<option value="${p.id}"${String(p.id) === f.program ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-        <label class="ta-field">Test type<select class="ta-input" data-filter="type"><option value="">All types</option>${options(types, f.type)}</select></label>
+        ${f.type === undefined ? '' : `<label class="ta-field">Test type<select class="ta-input" data-filter="type"><option value="">All types</option>${options(types, f.type)}</select></label>`}
         <label class="ta-field">Beer<select class="ta-input" data-filter="beer" id="ta-beers">${beerOptions(f)}</select></label>
         ${f.search === undefined ? '' : `<label class="ta-field">Search<input class="ta-input" type="search" data-filter="search" placeholder="Batch or part of a name" value="${esc(f.search)}"></label>`}</div>`;
     }
     // The beers of this period, per brewery. The chosen one stays, also without results.
-    const beerOptions = (f) => `<option value="">All beers</option>${beersPerBrewery(f.beer && !rows.some((r) => r.beer_name === f.beer) ? [...rows, { beer_name: f.beer }] : rows)
+    const beerOptions = (f) => `<option value="">${tab === 'spider' ? 'Choose a beer' : 'All beers'}</option>${beersPerBrewery(f.beer && !rows.some((r) => r.beer_name === f.beer) ? [...rows, { beer_name: f.beer }] : rows)
       .map((g) => `<optgroup label="${esc(g.brewery)}">${g.beers.map((b) => `<option value="${esc(b.beer_name)}"${b.beer_name === f.beer ? ' selected' : ''}>${esc(b.label)}</option>`).join('')}</optgroup>`).join('')}`;
     const inPeriod = (query, { from, to }) => {
       let q = query;
@@ -108,7 +113,9 @@
         drawAttendance();
         return;
       }
-      const { data, error } = await fetchAllRows(inPeriod(db.from('sample_results').select('*'), periodDates(f)).order('id'));
+      let query = inPeriod(db.from('sample_results').select(tab === 'spider' ? '*' : RESULT_COLUMNS), periodDates(f));
+      if (tab === 'spider') query = query.eq('test_type', 'description').gt('tasters', 0);
+      const { data, error } = await fetchAllRows(query.order('id'));
       if (no !== renderNo) return;
       if (error) { $('ta-result').innerHTML = errorHtml(error); return; }
       rows = data;
@@ -120,7 +127,7 @@
       $('ta-beers').innerHTML = beerOptions(f);
       drawResult();
     }
-    const drawResult = () => ({ batches: drawBatches, scores: drawScores, attendance: drawAttendance }[tab]());
+    const drawResult = () => ({ batches: drawBatches, scores: drawScores, spider: drawSpider, attendance: drawAttendance }[tab]());
 
     // ---------------------------------------------------------------- batches
     const yesNo = (a) => (a && a.answered ? `<b${a.yes < a.answered ? ' class="ta-bad"' : ''}>${a.yes}/${a.answered}</b>${a.score === null ? '' : ` ${oneDecimal(a.score)}`}` : '–');
@@ -215,14 +222,18 @@
       }
       points.forEach((p, i) => parts.push(`<circle cx="${x(p.date)}" cy="${y(p.score)}" r="12" fill="transparent" data-point="${i}" tabindex="0" role="img" aria-label="${esc(`${p.beer_name}, ${TASTING_TYPES[p.test_type]} ${oneDecimal(p.score)}, ${day(p.date)}`)}"/>`));
       host.innerHTML = `<svg class="ta-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="Scores over time">${parts.join('')}</svg>`;
-      const tip = $('ta-tip');
-      const card = $('ta-chart-card');
-      const hide = () => { tip.hidden = true; };
-      const show = (el) => {
-        const p = points[Number(el.dataset.point)];
+      addTips(host, $('ta-chart-card'), $('ta-tip'), (i) => {
+        const p = points[i];
         // tests on the same day with the same score lie on top of each other: name them all
         const here = points.filter((q) => q.date === p.date && q.test_type === p.test_type && Math.abs(q.score - p.score) < 0.05);
-        tip.innerHTML = `<b>${oneDecimal(p.score)}</b> ${esc(scoreWord(p.score))}<br>${TASTING_TYPES[p.test_type]} · ${day(p.date)}${here.slice(0, 4).map((q) => `<br>${esc(q.beer_name)}: ${esc([...new Set(q.rows.map((r) => (r.batch_number ? tastingBatchCode(r) : `sample ${r.sample_code}`)))].join(', '))} · ${plural(q.tasters, 'taster', 'tasters')}`).join('')}${here.length > 4 ? `<br>and ${here.length - 4} more` : ''}`;
+        return `<b>${oneDecimal(p.score)}</b> ${esc(scoreWord(p.score))}<br>${TASTING_TYPES[p.test_type]} · ${day(p.date)}${here.slice(0, 4).map((q) => `<br>${esc(q.beer_name)}: ${esc([...new Set(q.rows.map((r) => (r.batch_number ? tastingBatchCode(r) : `sample ${r.sample_code}`)))].join(', '))} · ${plural(q.tasters, 'taster', 'tasters')}`).join('')}${here.length > 4 ? `<br>and ${here.length - 4} more` : ''}`;
+      });
+    }
+    // Text at a point of a chart; textOf gets the number in data-point.
+    function addTips(host, card, tip, textOf) {
+      const hide = () => { tip.hidden = true; };
+      const show = (el) => {
+        tip.innerHTML = textOf(Number(el.dataset.point));
         tip.hidden = false;
         const c = card.getBoundingClientRect();
         const r = el.getBoundingClientRect();
@@ -236,6 +247,96 @@
         el.addEventListener('focus', () => show(el));
         el.addEventListener('blur', hide);
       });
+    }
+
+    // --------------------------------------------------------- spider diagram
+    const SPIDER_COLORS = ['#257de0', '#f47230', '#00b894'];
+    const MAX_AROMAS = 10;
+    const leftOut = new Set();   // samples that are not ticked
+    let isPerBatch = false;
+    let aromaScale = '';         // 'intensity' | 'share'; '' = intensity when there are scores
+    function drawSpider() {
+      const f = filters.spider;
+      const tastings = f.beer ? chosenRows(f).sort((a, b) => b.opens_on.localeCompare(a.opens_on) || b.id - a.id) : [];
+      if (!tastings.length) {
+        $('ta-result').innerHTML = `<div class="ta-card"><p>${f.beer ? 'No Description test of this beer found. Try a longer period or another program.' : rows.length ? 'Choose a beer to see its aroma, taste and mouthfeel. The list shows the beers with a Description test in this period.' : 'No Description tests found. Try a longer period.'}</p></div>`;
+        return;
+      }
+      const ticked = tastings.filter((r) => !leftOut.has(r.id));
+      const total = tasteProfile(ticked, attributes);
+      const groups = profileGroups(ticked);
+      const isSplit = isPerBatch && groups.length > 1;
+      const lines = (isSplit ? groups.slice(0, SPIDER_COLORS.length) : [{ label: groups.length === 1 ? groups[0].label : `${groups.length} batches or samples together`, rows: ticked }])
+        .map((g, i) => ({ label: g.label, color: SPIDER_COLORS[i], ...tasteProfile(g.rows, attributes) }));
+      const scale = total.scoredSamples ? aromaScale || 'intensity' : 'share';
+      const press = (attr, list) => `<div class="jopen-seg" role="group">${list.map(([k, l, on]) => `<button type="button" data-${attr}="${k}" aria-pressed="${on}">${l}</button>`).join('')}</div>`;
+
+      // the ten strongest aromas of all lines together, in alphabetical order so beers can be compared
+      const strongest = [...total.aromas].filter((a) => a[scale] > 0).sort((a, b) => b[scale] - a[scale] || a.name.localeCompare(b.name));
+      const same = (x, name) => x.name.toLowerCase() === name.toLowerCase();
+      const aromaAxes = strongest.slice(0, MAX_AROMAS).sort((a, b) => a.name.localeCompare(b.name)).map((a) => ({ name: a.name,
+        values: lines.map((l) => { const x = l.aromas.find((y) => same(y, a.name)); return l[scale === 'intensity' ? 'scoredTasters' : 'tasters'] ? { r: (x ? x[scale] : 0) / 10, text: scale === 'intensity' ? oneDecimal(x ? x.intensity : 0) : `${x ? x.named : 0} of ${l.tasters}` } : null; }) }));
+      const wordOf = (a) => a.levels[Math.round(a.value * (a.levels.length - 1))];
+      const tasteAxes = total.attributes.filter((a) => a.category !== 'visual' && (!a.is_extra || a.value > 0)).map((a) => ({ name: a.name,
+        values: lines.map((l) => { const x = l.attributes.find((y) => y.code === a.code); return x ? { r: x.value, text: wordOf(x) } : null; }) }));
+
+      const legend = isSplit ? `<div class="ta-legend">${lines.map((l) => `<span><i style="background:${l.color}"></i>${esc(l.label)}</span>`).join('')}</div>` : '';
+      const table = (axes, head) => `<details><summary>Show the numbers</summary><div class="ta-scroll"><table class="ta-table"><thead><tr><th>${head}</th>${lines.map((l) => `<th>${isSplit ? esc(l.label) : 'Result'}</th>`).join('')}</tr></thead><tbody>${axes.map((a) => `<tr><td>${esc(a.name)}</td>${a.values.map((v) => `<td>${v ? v.text : '–'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>`;
+      const card = (id, title, sub, axes, head, extra = '') => `<section class="ta-card ta-chart" id="${id}"><div class="ta-row between wrap"><h2>${title}</h2>${extra}</div><p class="ta-small">${sub}</p>${legend}
+        ${axes.length > 2 ? '<div class="ta-spider"></div>' : `<p>${axes.length ? 'Too few for a diagram, it needs at least three.' : 'Nothing rated.'}</p>`}<div class="ta-tip" hidden></div>${axes.length ? table(axes, head) : ''}</section>`;
+      const noScore = total.samples - total.scoredSamples;
+      const aromaSub = `${scale === 'intensity' ? 'Average intensity of all tasters, 0 to 10. Somebody who did not name the aroma counts as 0.' : 'How many of the tasters named the aroma. The outer ring is everybody.'}${strongest.length > MAX_AROMAS ? ` The ${MAX_AROMAS} ${scale === 'intensity' ? 'strongest' : 'most named'} of ${strongest.length} aromas.` : ''}${
+        !total.scoredSamples ? ' These tastings have no intensity scores: they are from before the slider.' : scale === 'intensity' && noScore ? ` ${noScore} of the ${total.samples} chosen tastings have no intensity scores and do not count here.` : ''}`;
+      $('ta-result').innerHTML = `<section class="ta-card"><div class="ta-row between wrap"><h2>${esc(f.beer)}</h2>${tastings.length > 1 ? `<span class="ta-row"><button type="button" class="ta-link" data-act="tick-all">All</button><button type="button" class="ta-link" data-act="tick-none">None</button></span>` : ''}</div>
+          <p class="ta-small">Choose the tastings for the diagram.</p>
+          <div class="ta-tastings">${tastings.map((r) => `<label class="ta-check"><input type="checkbox" data-tasting="${r.id}"${leftOut.has(r.id) ? '' : ' checked'}><span class="ta-grow"><b>${esc(r.batch_number ? `Batch ${tastingBatchCode(r)}` : `Sample ${r.sample_code}`)}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}<br><span class="ta-small">${esc(r.test_name)} · ${day(r.opens_on)} · ${plural(r.tasters, 'taster', 'tasters')}</span></span></label>`).join('')}</div>
+          ${groups.length > 1 ? `<div class="ta-row wrap">${press('split', [['', 'All together', !isPerBatch], ['1', 'Per batch', isPerBatch]])}${isSplit && groups.length > lines.length ? `<span class="ta-small">Shows the ${lines.length} newest. Untick a tasting to see another batch.</span>` : ''}</div>` : ''}</section>
+        ${ticked.length ? `<div class="ta-two wide ta-spiders">${card('ta-aroma-card', 'Aroma', aromaSub, aromaAxes, 'Aroma', total.scoredSamples ? press('scale', [['intensity', 'Intensity', scale === 'intensity'], ['share', 'Times named', scale === 'share']]) : '')}
+          ${card('ta-taste-card', 'Taste and mouthfeel', 'Average of the tasters, from the lowest level in the middle to the highest level on the outside.', tasteAxes, 'Part')}</div>` : '<div class="ta-card"><p>Tick at least one tasting.</p></div>'}`;
+      if (!ticked.length) return;
+      spiderChart($('ta-aroma-card'), aromaAxes, lines, scale === 'intensity' ? ['2', '4', '6', '8', '10'] : ['20%', '40%', '60%', '80%', '100%']);
+      spiderChart($('ta-taste-card'), tasteAxes, lines, ['Low', 'Medium', 'High']);
+    }
+    // axes: [{ name, values: [{ r: 0-1, text } | null per line] }]; rings: labels from the inside out
+    function spiderChart(card, axes, lines, rings) {
+      const host = card.querySelector('.ta-spider');
+      if (!host) return;
+      const W = Math.max(280, host.clientWidth);
+      // a long name takes two lines
+      const names = axes.map((a) => {
+        const words = a.name.split(/(?<=[ /])/);
+        const half = a.name.length > 11 && words.length > 1 ? Math.ceil(words.length / 2) : words.length;
+        return [words.slice(0, half).join(''), words.slice(half).join('')].filter(Boolean).map((t) => t.trim());
+      });
+      // as large as the names beside it allow
+      const R = Math.max(50, Math.min(170, ...names.map((nameLines, i) => {
+        const cos = Math.abs(Math.cos((i / axes.length) * 2 * Math.PI - Math.PI / 2));
+        return cos < 0.05 ? 170 : (W / 2 - Math.max(...nameLines.map((t) => t.length)) * 6.7) / cos - 12;
+      })));
+      const H = 2 * R + 76;
+      const at = (i, r) => { const angle = (i / axes.length) * 2 * Math.PI - Math.PI / 2; return [W / 2 + Math.cos(angle) * r * R, H / 2 + Math.sin(angle) * r * R]; };
+      const shape = (r) => axes.map((_, i) => at(i, r).map((n) => n.toFixed(1)).join(',')).join(' ');
+      const parts = rings.map((_, n) => `<polygon points="${shape((n + 1) / rings.length)}" fill="none" class="grid"/>`);
+      axes.forEach((a, i) => {
+        const [x, y] = at(i, 1);
+        const [tx, ty] = at(i, 1 + 12 / R);
+        const side = Math.abs(tx - W / 2) < 6 ? 'middle' : tx > W / 2 ? 'start' : 'end';
+        const text = names[i];
+        const top = ty + 4 - (text.length - 1) * (side === 'middle' && ty < H / 2 ? 13 : side === 'middle' ? 0 : 6.5);
+        parts.push(`<line x1="${W / 2}" y1="${H / 2}" x2="${x}" y2="${y}" class="grid"/>${text.map((t, n) => `<text class="axis" x="${tx}" y="${top + n * 13}" text-anchor="${side}">${esc(t)}</text>`).join('')}`);
+      });
+      const points = [];
+      lines.forEach((l, n) => {
+        const own = axes.map((a, i) => ({ axis: a, line: l, v: a.values[n], at: at(i, a.values[n] ? a.values[n].r : 0) }));
+        if (own.every((p) => !p.v)) return;
+        parts.push(`<polygon points="${own.map((p) => p.at.map((c) => c.toFixed(1)).join(',')).join(' ')}" fill="${l.color}" fill-opacity="${lines.length > 1 ? 0.08 : 0.18}" stroke="${l.color}" stroke-width="2" stroke-linejoin="round"/>`);
+        points.push(...own.filter((p) => p.v));
+      });
+      points.forEach((p) => parts.push(`<circle cx="${p.at[0]}" cy="${p.at[1]}" r="4" fill="${p.line.color}" stroke="#fff" stroke-width="1.5"/>`));
+      rings.forEach((label, n) => parts.push(`<text class="ring" x="${W / 2 + 4}" y="${H / 2 - ((n + 1) / rings.length) * R + 12}">${label}</text>`));
+      points.forEach((p, i) => parts.push(`<circle cx="${p.at[0]}" cy="${p.at[1]}" r="12" fill="transparent" data-point="${i}" tabindex="0" role="img" aria-label="${esc(`${p.axis.name}: ${p.v.text}${lines.length > 1 ? `, ${p.line.label}` : ''}`)}"/>`));
+      host.innerHTML = `<svg class="ta-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="group" aria-label="Spider diagram">${parts.join('')}</svg>`;
+      addTips(host, card, card.querySelector('.ta-tip'), (i) => { const { axis } = points[i]; return `<b>${esc(axis.name)}</b>${lines.map((l, n) => `<br>${lines.length > 1 ? `${esc(l.label)}: ` : ''}${axis.values[n] ? axis.values[n].text : '–'}`).join('')}`; });
     }
 
     // ------------------------------------------------------------- attendance
@@ -276,12 +377,29 @@
     main.addEventListener('change', (e) => {
       const el = e.target;
       if (el.dataset.filter && el.dataset.filter !== 'search') onFilter(el);
+      else if (el.dataset.tasting) { if (el.checked) leftOut.delete(Number(el.dataset.tasting)); else leftOut.add(Number(el.dataset.tasting)); redrawSpider(); }
       else if (el.id === 'ta-everyone') { showEveryone = el.checked; drawAttendance(); }
     });
+    // A new drawing takes the focus and the opened tables away: put them back.
+    function redrawSpider(selector) {
+      const id = document.activeElement && document.activeElement.dataset.tasting;
+      const open = ['ta-aroma-card', 'ta-taste-card'].filter((c) => $(c) && $(c).querySelector('details[open]'));
+      const y = window.scrollY;
+      drawSpider();
+      open.forEach((c) => { const d = $(c) && $(c).querySelector('details'); if (d) d.open = true; });
+      const el = main.querySelector(id ? `[data-tasting="${id}"]` : selector || '#none');
+      if (el) el.focus({ preventScroll: true });
+      window.scrollTo(0, y);
+    }
     main.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.act === 'more') { shownBatches += 30; drawBatches(); }
+      else if (b.dataset.act === 'tick-all' || b.dataset.act === 'tick-none') {
+        chosenRows(filters.spider).forEach((r) => (b.dataset.act === 'tick-all' ? leftOut.delete(r.id) : leftOut.add(r.id)));
+        redrawSpider(`[data-act="${b.dataset.act}"]`);
+      } else if (b.dataset.split !== undefined) { isPerBatch = !!b.dataset.split; redrawSpider(`[data-split="${b.dataset.split}"]`); }
+      else if (b.dataset.scale) { aromaScale = b.dataset.scale; redrawSpider(`[data-scale="${b.dataset.scale}"]`); }
       else if (b.dataset.count) { isPerSample = b.dataset.count === 'samples'; drawAttendance(); }
       else if (b.dataset.beer !== undefined) {
         filters.scores.beer = b.dataset.beer;
@@ -293,10 +411,10 @@
     let resizeTimer = null;
     let lastWidth = window.innerWidth;
     window.addEventListener('resize', () => {
-      if (tab !== 'scores' || window.innerWidth === lastWidth) return;   // a phone also resizes on scroll
+      if (!['scores', 'spider'].includes(tab) || window.innerWidth === lastWidth) return;   // a phone also resizes on scroll
       lastWidth = window.innerWidth;
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => { if (tab === 'scores' && $('ta-chart')) drawScores(); }, 150);
+      resizeTimer = setTimeout(() => { if (tab === 'scores' && $('ta-chart')) drawScores(); else if (tab === 'spider') redrawSpider(); }, 150);
     });
     function drawPage() {
       const f = filters[tab];
@@ -317,9 +435,10 @@
         main.innerHTML = '<p class="ta-error">The reports need edit rights on "Tasting". You can still taste.</p><a class="ta-btn" href="tasting.html">Open the tests</a>';
         return;
       }
-      const { data, error } = await db.from('programs').select('id, name').order('id');
-      if (error) { main.innerHTML = errorHtml(error); return; }
-      programs = data;
+      const [progs, attrs] = await Promise.all([db.from('programs').select('id, name').order('id'), db.from('attributes').select('code, category, name, levels, is_extra').order('sort_order')]);
+      if (progs.error || attrs.error) { main.innerHTML = errorHtml(progs.error || attrs.error); return; }
+      programs = progs.data;
+      attributes = attrs.data;
       $('ta-tabs').hidden = false;
       window.addEventListener('hashchange', route);
       route();
