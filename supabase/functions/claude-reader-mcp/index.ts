@@ -60,12 +60,13 @@ const TOKEN_CACHE_MAX = 100;
 const RATE_LIMIT_PER_MINUTE = 120;      // per token, per function instance
 const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS = `Read-only access to the Jopen Batch Database (Jopen brewery, Haarlem): recipes, ingredients, batches, brew planning, inventory and process data in Postgres schema "public". Writing is impossible; never suggest that a change was made in the database. People data (users, audit logs) is not available through this connector.
+const INSTRUCTIONS = `Read-only access to the Jopen Batch Database (Jopen brewery, Haarlem): recipes, ingredients, batches, brew planning, inventory and process data in Postgres schema "public", and the tasting panel app in schema "sensory" (write it as sensory.<table>). Writing is impossible; never suggest that a change was made in the database. People data (users, audit logs, who tasted what) is not available through this connector.
 Workflow: list_tables -> describe_table for the tables you need -> query with a single SELECT.
 Documents (product sheets, certificates, CoAs, batch reports): find the row in ingredient_documents (ingredient_id, document_type_id -> document_types, status 'active'/'archived') or batch_documents (batch_id, document_type), then read_document with source 'ingredient' or 'batch' and that id. Long PDFs come in parts: call again with first_page = next_page.
 Recipes are versioned: recipes.status 'active' = current version, 'archived' = old versions (same recipe_group_id), 'draft' = not yet released. Unless asked otherwise, report active recipes only. Most recipe_* tables are 1:1 or 1:n on recipe_id.
 recipe_ingredients.addition_type is one of malt, boil_hop, dry_hop, yeast, brewhouse_addition, cellar_addition; ingredient names are in ingredients.name.
 Hop timing: recipe_ingredients.timing for boil_hop is minutes before end of boil, stored as text (numeric values, occasionally text like 'mash' or 'First runnings'). Boil time of a recipe = the highest numeric timing among its boil_hop rows (there is no separate boil time column). Whirlpool hop = boil_hop rows with timing '0'; whirlpool hop amount = sum of their quantity (mind the unit column). Cast timing safely, e.g. case when timing ~ '^\\\\d+$' then timing::int end.
+Tasting panel (schema sensory): programs -> tests (a tasting round, opens_on/closes_on) -> samples (a beer in a test: batch_id, tank_id, package_format, recipe_id) -> ratings (one taster's answer, submitted_at, is_excluded; who tasted is not readable) -> rating_aspects (aspect, is_true_to_brand, score, comment), rating_attributes (attribute_code -> attributes, level) and rating_aromas (aroma_id -> aromas). Only count ratings with submitted_at set and is_excluded false. sensory.sample_results is a ready summary per sample (tasters, aspects as JSON); sensory.taste_profiles holds the target profile per recipe_group_id.
 Select only the columns you need, give every output column a unique alias, and aggregate in SQL where possible - results are capped at ${MAX_ROWS} rows. Always include id columns (e.g. recipe_id, recipe_ingredients.id) in exports so edits can be matched back to the database.`;
 
 const TOOLS = [
@@ -80,7 +81,7 @@ const TOOLS = [
     description: "Columns (name, type, nullable, comment), primary/unique keys and foreign keys of one table or view.",
     inputSchema: {
       type: "object",
-      properties: { table: { type: "string", description: "Table or view name in schema public, e.g. recipe_ingredients" } },
+      properties: { table: { type: "string", description: "Table or view name in schema public (e.g. recipe_ingredients) or sensory.<name> (e.g. sensory.ratings)" } },
       required: ["table"],
       additionalProperties: false,
     },
@@ -240,22 +241,24 @@ async function readDocument(args: any): Promise<ToolResult> {
 async function runTool(name: string, args: any): Promise<ToolResult> {
   if (name === "list_tables") {
     const rows: unknown[] = await readOnly((tx) => tx`
-      select c.relname as name,
+      select case when n.nspname = 'public' then c.relname else n.nspname || '.' || c.relname end as name,
              case c.relkind when 'v' then 'view' when 'm' then 'materialized view' else 'table' end as kind,
              greatest(c.reltuples, 0)::bigint as approx_rows,
              obj_description(c.oid, 'pg_class') as description
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname = 'public' and c.relkind in ('r','v','m','p')
-        and has_table_privilege(c.oid, 'SELECT')
-      order by c.relname`);
+      where n.nspname in ('public', 'sensory') and c.relkind in ('r','v','m','p')
+        and (has_table_privilege(c.oid, 'SELECT') or has_any_column_privilege(c.oid, 'SELECT'))
+      order by n.nspname, c.relname`);
     return { text: JSON.stringify(rows), rowCount: rows.length };
   }
 
   if (name === "describe_table") {
     const table = String(args?.table ?? "").trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) throw new Error("Invalid table name");
+    const m = /^(?:(public|sensory)\.)?([A-Za-z_][A-Za-z0-9_]*)$/.exec(table);
+    if (!m) throw new Error("Invalid table name (use name or sensory.name)");
+    const qualified = `${m[1] ?? "public"}.${m[2]}`;
     const out = await readOnly(async (tx) => {
-      const rel = await tx`select to_regclass(${"public." + table})::oid as oid`;
+      const rel = await tx`select to_regclass(${qualified})::oid as oid`;
       const oid = rel[0]?.oid;
       if (!oid) throw new Error(`Unknown table or view: ${table}`);
       const columns = await tx`
@@ -263,6 +266,7 @@ async function runTool(name: string, args: any): Promise<ToolResult> {
                not a.attnotnull as nullable, col_description(a.attrelid, a.attnum) as comment
         from pg_attribute a
         where a.attrelid = ${oid} and a.attnum > 0 and not a.attisdropped
+          and has_column_privilege(a.attrelid, a.attnum, 'SELECT')
         order by a.attnum`;
       const constraints = await tx`
         select conname as name, case contype when 'p' then 'primary key' when 'u' then 'unique' else 'foreign key' end as kind,
