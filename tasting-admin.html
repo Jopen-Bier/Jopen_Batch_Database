@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261229u" />
-  <link rel="stylesheet" href="tasting.css?v=20261229u" />
+  <link rel="stylesheet" href="batch-report.css?v=20261229v" />
+  <link rel="stylesheet" href="tasting.css?v=20261229v" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -38,8 +38,8 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="beer-color.js"></script>
-  <script src="tasting.js?v=20261229u"></script>
-  <script src="tasting-reports.js?v=20261229u"></script>
+  <script src="tasting.js?v=20261229v"></script>
+  <script src="tasting-reports.js?v=20261229v"></script>
   <script>
     // Test managers: tests (new, results), taste profiles, aroma list, programs.
     // Views are in the hash: #tests, #new, #edit-3, #test-3, #types, #profiles,
@@ -182,6 +182,7 @@
     // --------------------------------------------------------- new / edit test
     // picked: key -> { test_type, … } so samples of several weeks can be combined
     let form = null;
+    const GUEST_TYPES = { hedonic: TASTING_TYPES.hedonic, description: TASTING_TYPES.description };
     const weekOf = (monday) => isoWeek(monday);
     const weekLabel = (monday) => `Week ${weekOf(monday).week} (${tastingDay(monday)} to ${tastingDay(tastingAddDays(monday, 6))})`;
 
@@ -227,18 +228,28 @@
         <h2>${form.id ? 'Add samples' : 'Samples'}</h2>
         <div class="jopen-seg" role="group" aria-label="Kind of sample" style="justify-self:start">
           <button type="button" data-source="filling" aria-pressed="${form.source === 'filling'}">Filled beer</button>
-          <button type="button" data-source="trial" aria-pressed="${form.source === 'trial'}">Trial sample</button></div>
+          <button type="button" data-source="trial" aria-pressed="${form.source === 'trial'}">Trial sample</button>
+          <button type="button" data-source="guest" aria-pressed="${form.source === 'guest'}">Other beer</button></div>
         ${form.source === 'filling' ? `<div class="ta-card"><div class="ta-two wide">
             <label class="ta-field">Filled in<select class="ta-input" id="ta-week">${weeks.map((w) => `<option value="${w}"${w === form.week ? ' selected' : ''}>${weekLabel(w)} ${w.slice(0, 4)}</option>`).join('')}</select></label>
             <label class="ta-field">Or find a batch number<input class="ta-input" type="search" inputmode="numeric" id="ta-batch" placeholder="26394" value="${esc(form.search)}"></label></div>
             <div id="ta-filled"><p class="ta-sub">Loading…</p></div></div>`
-          : `<div class="ta-card"><label class="ta-field">Recipe<select class="ta-input" id="ta-recipe"><option value="">Loading recipes…</option></select></label>
+          : `<div class="ta-card">${form.source === 'trial' ? `<div id="ta-recipe"></div>
             <div class="ta-two"><label class="ta-field">Sample numbers, with commas<input class="ta-input" type="text" id="ta-codes" placeholder="1, 2, 3"></label>
             <label class="ta-field">Test<select class="ta-input" id="ta-trial-type">${options(TASTING_TYPES, form.program.test_type)}</select></label></div>
-            <button type="button" class="ta-btn alt" data-act="add-trial">Add to session</button><div id="ta-trials"></div></div>`}
+            <button type="button" class="ta-btn alt" data-act="add-trial">Add to session</button>`
+    : `<p class="ta-small">A beer that we did not brew. It has no taste profile, so True to Brand is not possible.</p>
+            <div class="ta-two"><label class="ta-field">Brewery<input class="ta-input" type="text" id="ta-guest-brewery" maxlength="80" list="ta-guest-breweries" autocomplete="off"></label>
+            <label class="ta-field">Beer<input class="ta-input" type="text" id="ta-guest-beer" maxlength="80" list="ta-guest-beers" autocomplete="off"></label></div>
+            <div class="ta-two"><label class="ta-field">Sample number (optional)<input class="ta-input" type="text" id="ta-guest-code" maxlength="40"></label>
+            <label class="ta-field">Test<select class="ta-input" id="ta-trial-type">${options(GUEST_TYPES, form.program.test_type)}</select></label></div>
+            <datalist id="ta-guest-breweries"></datalist><datalist id="ta-guest-beers"></datalist>
+            <button type="button" class="ta-btn alt" data-act="add-guest">Add to session</button>`}<div id="ta-trials" style="display:grid; gap:8px;"></div></div>`}
         ${form.id ? deleteButton(form, form.existing.some((s) => s.ratings.length || s.drafts)) : ''}`,
       { hasFoot: `<a class="ta-btn alt" href="#tests">Cancel</a><button type="button" class="ta-btn grow" data-act="save-test">${form.id ? 'Save' : 'Create session'}</button>` });
-      if (form.source === 'trial') { fillRecipes(); renderTrials(); }
+      if (form.source === 'trial') fillRecipes();
+      if (form.source === 'guest') fillGuests();
+      if (form.source !== 'filling') renderTrials();
       showCount();
     }
     function showCount() {
@@ -257,16 +268,50 @@
       }
       return { data: recipeList };
     }
+    // Recipe of a trial sample: search in brewery and beer, in two columns
+    let recipeChoice = [];
+    let trialRecipe = null;      // the chosen one
     async function fillRecipes() {
       const { data, error } = await loadRecipes();
       const el = document.getElementById('ta-recipe');
       if (!el) return;
-      el.innerHTML = error ? `<option value="">${esc(tastingErrorText(error))}</option>` : '<option value="">Choose a recipe</option>' + data.map((r) => `<option value="${r.recipe_id}">${esc(r.beer_name)}</option>`).join('');
+      if (error) { el.innerHTML = errorHtml(error); return; }
+      const count = new Map();
+      data.forEach((r) => count.set(r.beer_name, (count.get(r.beer_name) || 0) + 1));
+      // two recipes with the same name: also show the recipe name
+      recipeChoice = data.map((r) => ({ ...splitBeerName(r), id: r.recipe_id, beer_name: r.beer_name, note: count.get(r.beer_name) > 1 ? r.recipe_name : '' }));
+      trialRecipe = null;
+      drawRecipeChoice();
     }
+    function drawRecipeChoice() {
+      document.getElementById('ta-recipe').innerHTML = trialRecipe
+        ? `<div class="ta-field"><span style="font-weight:700">Recipe</span><div class="ta-row between ta-chosen"><span class="grow"><b>${esc(trialRecipe.beer)}</b><br><span class="ta-small">${esc([trialRecipe.brewery, trialRecipe.note].filter(Boolean).join(' · '))}</span></span><button type="button" class="ta-btn alt small" data-act="change-recipe">Change</button></div></div>`
+        : `<label class="ta-field">Recipe<input class="ta-input" type="search" id="ta-recipe-search" placeholder="Search brewery or beer" autocomplete="off"></label>
+          <div class="ta-picks"><div class="ta-picks-head"><span>Brewery</span><span>Beer</span></div><div id="ta-recipe-list"></div></div>`;
+      if (!trialRecipe) drawRecipeList('');
+    }
+    function drawRecipeList(query) {
+      const found = findRecipes(recipeChoice, query);
+      document.getElementById('ta-recipe-list').innerHTML = found.map((r) => `<button type="button" data-recipe="${r.id}"><span>${esc(r.brewery || '–')}</span><b>${esc(r.beer)}${r.note ? `<br><span class="ta-small">${esc(r.note)}</span>` : ''}</b></button>`).join('')
+        || '<p class="ta-sub">No recipe found. Not our beer? Choose "Other beer" above.</p>';
+    }
+    function chooseRecipe(id) {
+      trialRecipe = recipeChoice.find((r) => r.id === id) || null;
+      drawRecipeChoice();
+      document.getElementById(trialRecipe ? 'ta-codes' : 'ta-recipe-search').focus();
+    }
+    // Names used before, so a beer that is tasted again gets the same name
+    async function fillGuests() {
+      const { data } = await fetchAllRows(db.from('samples').select('id, guest_brewery, guest_beer').not('guest_beer', 'is', null).order('id'));
+      const fill = (id, names) => { const el = document.getElementById(id); if (el) el.innerHTML = [...new Set(names.filter(Boolean))].sort((a, b) => a.localeCompare(b)).map((n) => `<option value="${esc(n)}"></option>`).join(''); };
+      fill('ta-guest-breweries', (data || []).map((s) => s.guest_brewery));
+      fill('ta-guest-beers', (data || []).map((s) => s.guest_beer));
+    }
+    const pickedSub = (s) => [s.sample_code ? `sample ${s.sample_code}` : '', s.guest_beer ? 'not brewed by us' : '', TASTING_TYPES[s.test_type]].filter(Boolean).join(' · ');
+    const pickedLine = ([key, s]) => `<div class="ta-row between"><span class="grow"><b>${esc(s.name)}</b><br><span class="ta-small">${esc(pickedSub(s))}</span></span><button type="button" class="ta-btn alt small" data-unpick="${esc(key)}">Remove</button></div>`;
     function renderTrials() {
       const el = document.getElementById('ta-trials');
-      const trials = [...form.picked].filter(([, s]) => s.recipe_id);
-      if (el) el.innerHTML = trials.map(([key, s]) => `<div class="ta-row between"><span class="grow"><b>${esc(s.name)}</b> <span class="ta-small">sample ${esc(s.sample_code)} · ${TASTING_TYPES[s.test_type]}</span></span><button type="button" class="ta-btn alt small" data-unpick="${esc(key)}">Remove</button></div>`).join('');
+      if (el) el.innerHTML = [...form.picked].filter(([, s]) => !s.batch_id).map(pickedLine).join('');
       showCount();
     }
 
@@ -310,8 +355,7 @@
       const without = new Set(rows.filter((r) => !r.has_target).map((r) => r.recipe_group_id)).size;
       el.innerHTML = `${without ? `<p class="ta-small">${without} ${without === 1 ? 'beer has' : 'beers have'} no complete taste description yet.</p>` : ''}${rows.length ? `<button type="button" class="ta-link" data-act="${all ? 'pick-none' : 'pick-all'}">${all ? 'Untick all' : `Tick all ${rows.length}`}</button>${rows.map((r) => line(r, filledSampleKey(r))).join('')}`
         : `<p class="ta-sub">${form.search ? 'No bottles or cans found for this batch number.' : 'No bottles or cans were filled in this week.'}</p>`}
-        ${elsewhere.length ? `<h3 style="margin-top:14px">Also chosen</h3>${elsewhere.map(([key, s]) => (s.recipe_id && !s.batch_id
-          ? `<div class="ta-row between"><span>${esc(s.name)} · sample ${esc(s.sample_code)}</span><button type="button" class="ta-btn alt small" data-unpick="${esc(key)}">Remove</button></div>` : line(s, key))).join('')}` : ''}`;
+        ${elsewhere.length ? `<h3 style="margin-top:14px">Also chosen</h3>${elsewhere.map(([key, s]) => (!s.batch_id ? pickedLine([key, s]) : line(s, key))).join('')}` : ''}`;
       showCount();
     }
 
@@ -319,7 +363,7 @@
       const value = (id) => document.getElementById(id).value;
       const samples = [...form.picked.values()].map((s) => (s.batch_id
         ? { test_type: s.test_type, batch_id: s.batch_id, tank_id: s.tank_id, package_format: s.package_format, filled_on: s.filled_on }
-        : { test_type: s.test_type, recipe_id: s.recipe_id, sample_code: s.sample_code }));
+        : { test_type: s.test_type, recipe_id: s.recipe_id, sample_code: s.sample_code, guest_brewery: s.guest_brewery, guest_beer: s.guest_beer }));
       if (!value('ta-name').trim()) return setState('Give the session a name', true);
       if (!value('ta-opens') || !value('ta-closes') || value('ta-closes') < value('ta-opens')) return setState('Check the dates: "Until" is before "Open from"', true);
       if (!samples.length && !form.existing.length) return setState('Choose at least one sample', true);
@@ -354,7 +398,7 @@
       const group = (code, name) => { const v = d.values.filter((x) => x.category === code); return v.length ? `<div><h3>${name}</h3>${v.map((x) => `<div class="ta-row between"><span>${esc(x.name)}</span><b>${esc(x.label)}</b></div>`).join('')}</div>` : ''; };
       return `<p class="ta-small">The middle value (median) of ${d.n} ${d.n === 1 ? 'rating' : 'ratings'}.${d.aromas.some((a) => a.intensity) ? ' Aroma: how often it was named, and the average intensity (1 to 10).' : ''}</p><div class="ta-values">${group('visual', 'Visual')}
         ${d.aromas.length ? `<div><h3>Aroma</h3>${d.aromas.map((a) => `<div class="ta-row between"><span>${esc(a.name)}</span><b>${a.count}×${a.intensity ? ` · ${a.intensity.toFixed(1)}` : ''}</b></div>`).join('')}</div>` : ''}${group('taste', 'Taste')}${group('mouthfeel', 'Mouthfeel')}</div>
-        <button type="button" class="ta-btn alt" data-act="to-profile" data-id="${s.id}">Use for the taste profile</button>`;
+        ${s.is_guest ? '' : `<button type="button" class="ta-btn alt" data-act="to-profile" data-id="${s.id}">Use for the taste profile</button>`}`;
     }
     function ratingLine(s, r) {
       let text;
@@ -663,13 +707,25 @@
         keepFields(); renderForm(); loadFilled();
       },
       'add-trial': () => {
-        const recipe = (recipeList || []).find((r) => r.recipe_id === Number(document.getElementById('ta-recipe').value));
+        const recipe = trialRecipe;
         const codes = document.getElementById('ta-codes').value.split(',').map((c) => c.trim()).filter(Boolean);
         if (!recipe || !codes.length) { setState(recipe ? 'Enter a sample number' : 'Choose a recipe', true); return; }
         const testType = document.getElementById('ta-trial-type').value;
-        codes.forEach((code) => form.picked.set(`trial|${recipe.recipe_id}|${code}`, { recipe_id: recipe.recipe_id, name: recipe.beer_name, sample_code: code, test_type: testType }));
+        codes.forEach((code) => form.picked.set(`trial|${recipe.id}|${code}`, { recipe_id: recipe.id, name: recipe.beer_name, sample_code: code, test_type: testType }));
         document.getElementById('ta-codes').value = '';
         renderTrials();
+      },
+      'change-recipe': () => chooseRecipe(null),
+      'add-guest': () => {
+        const el = (id) => document.getElementById(id);
+        const [brewery, beer, code] = ['ta-guest-brewery', 'ta-guest-beer', 'ta-guest-code'].map((id) => el(id).value.trim());
+        if (!beer) { setState('Enter the name of the beer', true); el('ta-guest-beer').focus(); return; }
+        const name = brewery ? `${brewery} // ${beer}` : beer;
+        form.picked.set(`guest|${name}|${code}`.toLowerCase(), { guest_brewery: brewery, guest_beer: beer, name, sample_code: code, test_type: el('ta-trial-type').value });
+        el('ta-guest-beer').value = '';
+        el('ta-guest-code').value = '';
+        renderTrials();
+        el('ta-guest-beer').focus();
       },
       'pick-all': () => { form.rows.forEach((r) => { if (!form.picked.has(filledSampleKey(r)) && !isInSession(r, form.existing)) pick(r); }); renderFilled(); },
       'pick-none': () => { form.rows.forEach((r) => form.picked.delete(filledSampleKey(r))); renderFilled(); },
@@ -713,7 +769,8 @@
       else if (d.go) location.hash = d.go;
       else if (d.program) { keepFields(); chooseProgram(programs.find((p) => p.id === Number(d.program)), renderNo); }
       else if (d.source) { keepFields(); form.source = d.source; form.isFresh = false; proposeName(); renderForm(); loadFilled(); }
-      else if (d.unpick) { form.picked.delete(d.unpick); if (form.source === 'trial') renderTrials(); else renderFilled(); }
+      else if (d.recipe) chooseRecipe(Number(d.recipe));
+      else if (d.unpick) { form.picked.delete(d.unpick); if (form.source === 'filling') renderFilled(); else renderTrials(); }
       else if (d.unlink) { aromaForm.links.delete(Number(d.unlink)); drawLinks(); }
     }
     [main, foot, sheet].forEach((el) => el.addEventListener('click', onClick));
@@ -724,6 +781,7 @@
       const el = e.target;
       if (el.id === 'ta-name') form.nameTouched = true;
       else if (el.id === 'ta-batch') { form.search = el.value.trim(); clearTimeout(batchTimer); batchTimer = setTimeout(() => loadFilled(), 300); }
+      else if (el.id === 'ta-recipe-search') drawRecipeList(el.value);
       else if (el.id === 'ta-test-search') { testSearch = el.value; shownTests = 20; drawTests(); }
       else if (el.id === 'ta-profile-search') { profileSearch = el.value; drawProfiles(); }
       else if (el.id === 'ta-aroma-find') { aromaSearch = el.value; drawAromaRows(); }

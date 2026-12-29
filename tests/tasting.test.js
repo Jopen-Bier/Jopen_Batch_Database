@@ -36,6 +36,13 @@ const inSession = (filled_on) => ['2026-11-23', '2026-11-30'].map((w) => t.isInS
 assert.deepStrictEqual(inSession('2026-11-27'), [true, false]);
 assert.deepStrictEqual(inSession(null), [true, true]);
 
+// A beer we did not brew
+assert.strictEqual(t.sampleLine({ beer_name: 'X // Y', is_guest: true, sample_code: null }), 'Not brewed by us');
+assert.strictEqual(t.sampleLine({ beer_name: 'X // Y', is_guest: true, sample_code: '2' }), 'Not brewed by us · sample 2');
+assert.deepStrictEqual([{ batch_number: '1', tank_code: 'HBT2' }, { sample_code: '3' }, { sample_code: null }].map(t.sampleShort), ['1/2', 'Sample 3', 'Not brewed by us']);
+assert.deepStrictEqual(t.splitBeerName({ beer_name: 'Jopen // Mooie Nel', brewery: 'Z' }), { brewery: 'Jopen', beer: 'Mooie Nel' });
+assert.deepStrictEqual(t.splitBeerName({ beer_name: 'Test 1', brewery: 'Jopen' }), { brewery: 'Jopen', beer: 'Test 1' });
+
 // Complete or not
 const r = t.emptyRating();
 assert.strictEqual(t.ratingMissing('hedonic', r), 'Choose a score');

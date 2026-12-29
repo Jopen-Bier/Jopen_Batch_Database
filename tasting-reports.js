@@ -9,6 +9,18 @@ function matchesSearch(query, texts) {
   return plainText(query).split(/\s+/).filter(Boolean).every((word) => hay.includes(word));
 }
 
+/**
+ * Recipes for a search in brewery and beer: every word occurs in one of the
+ * two. A beer that starts with the search comes first, then by brewery and beer.
+ * list: [{ brewery, beer, … }]
+ */
+function findRecipes(list, query) {
+  const q = plainText(query).trim();
+  const rank = (r) => (!q ? 0 : plainText(r.beer) === q ? 0 : plainText(r.beer).startsWith(q) ? 1 : 2);
+  return list.filter((r) => matchesSearch(query, [r.brewery, r.beer]))
+    .sort((a, b) => rank(a) - rank(b) || a.brewery.localeCompare(b.brewery) || a.beer.localeCompare(b.beer));
+}
+
 /** The different beers for a choice list: [{ brewery, beers: [{ beer_name, label }] }], label without the brewery. */
 function beersPerBrewery(rows) {
   const groups = new Map();
@@ -34,21 +46,21 @@ function combineAspects(rows) {
 
 /**
  * Samples per batch, all HBTs together, last tasted first. Trial samples have
- * no batch and go together per beer.
+ * no batch and go together per beer, just like beers we did not brew.
  * [{ key, batch_number, beer_name, brewery, image_path, last, hbts, results: [{ test_type, tasters, aspects }], rows }]
  */
 function reportByBatch(rows) {
   const groups = new Map();
   rows.forEach((row) => {
-    const key = row.batch_number ? `batch-${row.batch_number}` : `trial-${row.recipe_group_id}`;
+    const key = row.batch_number ? `batch-${row.batch_number}` : `trial-${row.recipe_group_id || row.beer_name}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   });
   return [...groups].map(([key, list]) => {
     const sorted = [...list].sort((a, b) => b.opens_on.localeCompare(a.opens_on) || String(a.tank_code || a.sample_code || '').localeCompare(String(b.tank_code || b.sample_code || ''), 'en', { numeric: true }) || a.id - b.id);
-    const { batch_number, beer_name, brewery, image_path } = sorted[0];
+    const { batch_number, beer_name, brewery, image_path, is_guest } = sorted[0];
     return {
-      key, batch_number, beer_name, brewery, image_path, last: sorted[0].opens_on, rows: sorted,
+      key, batch_number, beer_name, brewery, image_path, is_guest: !!is_guest, last: sorted[0].opens_on, rows: sorted,
       hbts: new Set(sorted.map((r) => r.tank_code).filter(Boolean)).size,
       results: ['true_to_brand', 'hedonic', 'description'].map((type) => {
         const ofType = sorted.filter((r) => r.test_type === type && r.tasters);
@@ -124,12 +136,12 @@ function profileGroups(rows) {
   const groups = new Map();
   [...rows].sort((a, b) => b.opens_on.localeCompare(a.opens_on) || b.id - a.id).forEach((r) => {
     const key = r.batch_number ? `batch-${r.batch_number}` : `sample-${r.id}`;
-    if (!groups.has(key)) groups.set(key, { key, label: r.batch_number ? `Batch ${r.batch_number}` : `Sample ${r.sample_code}, ${r.test_name}`, rows: [] });
+    if (!groups.has(key)) groups.set(key, { key, label: r.batch_number ? `Batch ${r.batch_number}` : `${r.sample_code ? `Sample ${r.sample_code}, ` : ''}${r.test_name}`, rows: [] });
     groups.get(key).rows.push(r);
   });
   return [...groups.values()];
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { matchesSearch, beersPerBrewery, combineAspects, reportByBatch, scorePoints, scoresPerBeer, tasteProfile, profileGroups };
+  module.exports = { matchesSearch, findRecipes, beersPerBrewery, combineAspects, reportByBatch, scorePoints, scoresPerBeer, tasteProfile, profileGroups };
 }

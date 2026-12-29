@@ -33,6 +33,14 @@ const points = t.scorePoints(rows);
 assert.deepStrictEqual(points.map((p) => [p.date, p.test_type, p.score, p.tasters]), [['2026-12-01', 'true_to_brand', 5, 3], ['2026-12-20', 'hedonic', 5.5, 2]]);
 assert.deepStrictEqual(t.scoresPerBeer(points), [{ beer_name: 'Jopen // Adriaan', last: '2026-12-20', true_to_brand: 5, hedonic: 5.5 }]);
 assert.deepStrictEqual(t.scorePoints([row(9, { aspects: { overall: aspect(2, 2, []) } })]), []);   // yes/no without a score
+// Recipe search: in brewery and beer, the beer itself first
+const recipes = [['Jopen', 'Mooie Nel Guava'], ['Bird', 'Kerstmus'], ['Jopen', 'Mooie Nel'], ['Anders', 'Oude Mooie Nel']].map(([brewery, beer]) => ({ brewery, beer }));
+assert.deepStrictEqual(t.findRecipes(recipes, 'mooie nel').map((r) => r.beer), ['Mooie Nel', 'Mooie Nel Guava', 'Oude Mooie Nel']);
+assert.deepStrictEqual(t.findRecipes(recipes, 'jopen guava').map((r) => r.beer), ['Mooie Nel Guava']);
+assert.deepStrictEqual(t.findRecipes(recipes, '').map((r) => r.brewery), ['Anders', 'Bird', 'Jopen', 'Jopen']);
+// Two beers we did not brew do not go together
+assert.strictEqual(t.reportByBatch(['A // One', 'B // Two'].map((beer_name, id) => ({ id, beer_name, is_guest: true, recipe_group_id: null, test_type: 'hedonic', tasters: 1, opens_on: '2026-01-01', aspects: {} }))).length, 2);
+
 // Spider diagram: who does not name an aroma counts as 0; samples without scores do not count for the intensity
 const attrs = [{ code: 'color', name: 'Color', category: 'visual', levels: null }, { code: 'sweet', name: 'Sweet', category: 'taste', levels: ['None', 'Low', 'Medium', 'High'] }, { code: 'body', name: 'Body', category: 'mouthfeel', levels: ['Thin', 'Medium', 'Thick'] }];
 const desc = (id, batch, tasters, aromas, attributes, date = '2026-05-01') => ({ id, batch_number: batch, sample_code: 'A', test_name: 'T', opens_on: date, tasters, profile: { aromas: aromas.map(([name, named, scored, sum]) => ({ name, named, scored, sum })), attributes } });

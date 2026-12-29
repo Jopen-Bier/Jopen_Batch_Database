@@ -199,10 +199,28 @@ details[open] > .ta-batch::after { transform: rotate(90deg); }
 .ta-people small { font-weight: 400; color: var(--br-muted); }
 .ta-spider { width: 100%; max-width: 520px; margin: 0 auto; }
 .ta-spiders { align-items: start; }
-.ta-tastings { display: grid; }
+.ta-drop { position: relative; flex: 1 1 260px; max-width: 460px; min-width: 0; }
+.ta-main .ta-drop > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; list-style: none; font-weight: 400; padding: 10px 12px; }
+.ta-drop > summary::-webkit-details-marker { display: none; }
+.ta-drop > summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ta-drop > summary::after { content: ''; flex: none; width: 8px; height: 8px; margin: -4px 4px 0 0; border: solid var(--br-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.ta-drop[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; }
+.ta-drop-panel { position: absolute; z-index: 10; left: 0; right: 0; top: calc(100% + 4px); background: #fff; border: 1px solid var(--br-line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); padding: 4px 12px; }
+.ta-tastings { display: grid; max-height: min(340px, 50vh); overflow-y: auto; }
 .ta-tastings .ta-check { border-top: 1px solid var(--br-line-soft); padding: 6px 0; }
 .ta-tastings .ta-check:first-child { border-top: 0; }
 .ta-info { display: grid; grid-template-columns: minmax(110px, 150px) minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 15px; }
 .ta-info dt { color: var(--br-muted); }
 .ta-info dd { margin: 0; }
 @media (max-width: 520px) { .ta-info { grid-template-columns: minmax(0, 1fr); gap: 2px; } .ta-info dd { margin-bottom: 8px; } }
+
+/* Recipe of a trial sample: brewery and beer */
+.ta-picks { border: 1px solid var(--br-line); border-radius: 8px; overflow: hidden; margin-top: 8px; }
+.ta-picks-head, .ta-picks button { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr); gap: 12px; width: 100%; padding: 8px 12px; text-align: left; }
+.ta-picks-head { background: var(--br-paper); color: var(--br-muted); font-size: 13px; font-weight: 700; }
+.ta-picks button { border: 0; border-top: 1px solid var(--br-line-soft); background: #fff; color: inherit; font: inherit; font-size: 15px; min-height: 44px; align-items: center; cursor: pointer; overflow-wrap: anywhere; }
+.ta-picks button:hover { background: var(--br-paper); }
+.ta-picks button:focus-visible { outline-offset: -2px; }
+#ta-recipe-list { max-height: 270px; overflow-y: auto; }
+#ta-recipe-list p { padding: 12px; }
+.ta-chosen { border: 1px solid var(--br-line); border-radius: 8px; padding: 8px 12px; }
