@@ -89,6 +89,8 @@ main.lab-main.lab-full { max-width: none; }
 #lab-results-table td.lab-cell .lab-val.out_of_spec { color: #8a0f0a; }
 #lab-results-table td.lab-cell .lab-lim { color: #3f3f3a; }
 #lab-results-table .lab-nowrap { white-space: nowrap; }
+/* value columns: a long name ("Residual extract") wraps, so the columns stay narrow */
+#lab-results-table th.lab-param { white-space: normal; min-width: 48px; max-width: 74px; line-height: 1.25; }
 #lab-results-table .lab-beer { min-width: 150px; }
 #lab-results-table .lab-note { min-width: 120px; max-width: 260px; font-size: 0.9em; color: #444; }
 @media (max-width: 699px) { main.lab-main { padding: 16px; } }
