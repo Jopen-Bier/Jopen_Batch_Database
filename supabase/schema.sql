@@ -31,6 +31,20 @@ CREATE SCHEMA public;
 
 
 --
+-- Name: sensory; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA sensory;
+
+
+--
+-- Name: SCHEMA sensory; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON SCHEMA sensory IS 'Tasting app: test programs, tests, samples, ratings, taste profiles, aroma list. Holds people data (who rated what).';
+
+
+--
 -- Name: brew_plan_group; Type: TYPE; Schema: public; Owner: -
 --
 
@@ -244,6 +258,29 @@ CREATE FUNCTION public.batch_cellar_step_lines_gone(p_step public.batch_cellar_s
        select 1 from public.batch_ingredients bi
        where bi.id = any(p_step.batch_ingredient_ids) and bi.batch_id = p_step.batch_id and not bi.is_removed
      );
+$$;
+
+
+--
+-- Name: batch_hbts_release_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.batch_hbts_release_guard() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  if coalesce(current_setting('jerp.lab_release', true), '') = 'on' then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    new.released_at := null;
+    new.released_by := null;
+  elsif new.released_at is distinct from old.released_at or new.released_by is distinct from old.released_by then
+    raise exception 'An HBT is released by Lab, in the Quality tab of the batch report';
+  end if;
+  return new;
+end;
 $$;
 
 
@@ -675,6 +712,31 @@ CREATE FUNCTION public.edit_lock_ttl() RETURNS interval
 
 
 --
+-- Name: filling_sessions_block_check(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.filling_sessions_block_check() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_reason text;
+  v_tank text;
+begin
+  if new.batch_hbt_id is null
+     or (tg_op = 'UPDATE' and new.batch_hbt_id is not distinct from old.batch_hbt_id)
+     or public.lab_hbt_state(new.batch_hbt_id) <> 'blocked' then
+    return new;
+  end if;
+  select d.reason into v_reason from public.lab_hbt_decisions d
+   where d.batch_hbt_id = new.batch_hbt_id order by d.id desc limit 1;
+  select t.code into v_tank from public.batch_hbts h join public.tanks t on t.id = h.tank_id where h.id = new.batch_hbt_id;
+  raise exception 'HBT % is blocked by Lab (%): filling cannot start', coalesce(v_tank, new.batch_hbt_id::text), v_reason;
+end;
+$$;
+
+
+--
 -- Name: generate_recipe_cellar_steps(bigint, boolean); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -931,6 +993,467 @@ CREATE FUNCTION public.is_admin() RETURNS boolean
     select 1 from users u join roles r on r.id = u.role_id
     where u.id = auth.uid() and u.is_active and r.name = 'admin'
   ) and mfa_satisfied();
+$$;
+
+
+--
+-- Name: lab_hbt_decide(bigint, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_hbt_decide(p_batch_hbt_id bigint, p_decision text, p_reason text DEFAULT NULL::text) RETURNS bigint
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_batch_id bigint;
+  v_state text;
+  v_reason text := nullif(btrim(p_reason), '');
+  v_id bigint;
+begin
+  if not public.can_edit('lab') then
+    raise exception 'Only Lab can release or block an HBT';
+  end if;
+  if p_decision not in ('released', 'blocked', 'withdrawn') then
+    raise exception 'Unknown decision %', p_decision;
+  end if;
+  select batch_id into v_batch_id from public.batch_hbts where id = p_batch_hbt_id for update;
+  if v_batch_id is null then
+    raise exception 'HBT % does not exist', p_batch_hbt_id;
+  end if;
+  v_state := public.lab_hbt_state(p_batch_hbt_id);
+  if p_decision = v_state then
+    raise exception 'This HBT is already %', p_decision;
+  end if;
+  if p_decision = 'withdrawn' and v_state = 'waiting' then
+    raise exception 'This HBT has no release or block to withdraw';
+  end if;
+  if v_reason is null and (p_decision <> 'released' or v_state = 'blocked') then
+    raise exception 'Give a reason';
+  end if;
+
+  insert into public.lab_hbt_decisions (batch_id, batch_hbt_id, decision, reason)
+  values (v_batch_id, p_batch_hbt_id, p_decision, v_reason)
+  returning id into v_id;
+
+  -- released_at follows the release; the guard below lets only this through
+  perform set_config('jerp.lab_release', 'on', true);
+  update public.batch_hbts
+     set released_at = case when p_decision = 'released' then now() end,
+         released_by = case when p_decision = 'released' then auth.uid() end
+   where id = p_batch_hbt_id;
+  perform set_config('jerp.lab_release', 'off', true);
+  return v_id;
+end;
+$$;
+
+
+--
+-- Name: lab_hbt_state(bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_hbt_state(p_batch_hbt_id bigint) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  select coalesce((
+    select case when d.decision = 'withdrawn' then 'waiting' else d.decision end
+    from public.lab_hbt_decisions d
+    where d.batch_hbt_id = p_batch_hbt_id
+    order by d.id desc
+    limit 1), 'waiting');
+$$;
+
+
+--
+-- Name: lab_import_samples(jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_import_samples(p_samples jsonb) RETURNS integer
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  s jsonb;
+  v_id bigint;
+  n integer := 0;
+begin
+  for s in select value from jsonb_array_elements(p_samples) loop
+    v_id := null;
+    insert into public.lab_samples (sample_type, batch_id, stage, tank_id, package_type, location_note, sampled_at, source, import_ref)
+    select x.sample_type, x.batch_id, x.stage, x.tank_id, x.package_type, x.location_note, x.sampled_at, 'import', x.import_ref
+    from jsonb_populate_record(null::public.lab_samples, s->'sample') x
+    on conflict (import_ref) do nothing
+    returning id into v_id;
+    if v_id is null then continue; end if;
+    insert into public.lab_results (sample_id, parameter_id, value_number, value_bool, target, tl_low, cl_low, cl_high, tl_high, comment, measured_at)
+    select v_id, r.parameter_id, r.value_number, r.value_bool, r.target, r.tl_low, r.cl_low, r.cl_high, r.tl_high, r.comment, r.measured_at
+    from jsonb_populate_recordset(null::public.lab_results, s->'results') r;
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+
+--
+-- Name: lab_judge(text, numeric, boolean, numeric, numeric, numeric, numeric); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_judge(p_value_type text, p_value_number numeric, p_value_bool boolean, p_tl_low numeric, p_cl_low numeric, p_cl_high numeric, p_tl_high numeric) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  select case
+    when p_value_type = 'number' then case
+      when p_value_number is null then 'no_value'
+      when coalesce(p_tl_low, p_cl_low, p_cl_high, p_tl_high) is null then 'no_spec'
+      when p_value_number < p_tl_low or p_value_number > p_tl_high then 'out_of_spec'
+      when p_value_number < p_cl_low or p_value_number > p_cl_high then 'warning'
+      else 'in_spec' end
+    when p_value_type = 'presence' then case
+      when p_value_bool is null then 'no_value'
+      when p_tl_high is null then 'no_spec'
+      when p_value_bool and p_tl_high = 0 then 'out_of_spec'
+      else 'in_spec' end
+    when p_value_type = 'pass_fail' then case
+      when p_value_bool is null then 'no_value'
+      when p_value_bool then 'in_spec'
+      else 'out_of_spec' end
+    else 'no_spec'  -- text values are not judged
+  end;
+$$;
+
+
+--
+-- Name: lab_micro_delete_round(bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_micro_delete_round(p_round_id bigint) RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_controls bigint[];
+begin
+  if exists (select 1 from public.lab_micro_plates p join public.lab_results r on r.sample_id = p.sample_id
+             where p.round_id = p_round_id and (r.colony_count is not null or r.value_number is not null or r.value_bool is not null)) then
+    raise exception 'This round has counts already: it cannot be undone';
+  end if;
+  select array_agg(sample_id) into v_controls from public.lab_micro_plates where round_id = p_round_id and position in (0, 6);
+  delete from public.lab_micro_rounds where id = p_round_id;
+  if not found then
+    raise exception 'Micro round % not found', p_round_id;
+  end if;
+  delete from public.lab_samples where id = any(v_controls);
+end;
+$$;
+
+
+--
+-- Name: lab_micro_start_round(date, jsonb, date); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_micro_start_round(p_plated_on date, p_samples jsonb, p_read_on date DEFAULT NULL::date) RETURNS bigint
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_round_id bigint;
+  v_round_no smallint;
+  v_pos smallint := 0;
+  v_all bigint[] := '{}';
+  v_ids bigint[];
+  s jsonb;
+  v_sample public.lab_samples;
+  v_control_id bigint;
+begin
+  if jsonb_typeof(p_samples) <> 'array' or jsonb_array_length(p_samples) not between 1 and 5 then
+    raise exception 'A round holds 1 to 5 samples';
+  end if;
+  -- the lowest free round of the day (an undone round frees its number)
+  select min(n) into v_round_no from generate_series(1, 4) n
+   where not exists (select 1 from public.lab_micro_rounds where plated_on = p_plated_on and round_no = n);
+  if v_round_no is null then
+    raise exception 'At most 4 rounds a day: % already has 4', to_char(p_plated_on, 'DD-MM-YYYY');
+  end if;
+  insert into public.lab_micro_rounds (plated_on, round_no, read_on)
+  values (p_plated_on, v_round_no, coalesce(p_read_on, p_plated_on + 5))
+  returning id into v_round_id;
+
+  for s in select * from jsonb_array_elements(p_samples) loop
+    v_pos := v_pos + 1;
+    select * into v_sample from public.lab_samples where id = (s->>'sample_id')::bigint;
+    if not found then
+      raise exception 'Sample % not found', s->>'sample_id';
+    end if;
+    if exists (select 1 from public.lab_micro_plates where sample_id = v_sample.id) then
+      raise exception 'Sample % is already plated', v_sample.id;
+    end if;
+    select coalesce(array_agg(x::bigint), '{}') into v_ids from jsonb_array_elements_text(s->'parameter_ids') x;
+    if not exists (select 1 from public.lab_parameters where id = any(v_ids) and category = 'micro') then
+      raise exception 'Choose at least one agar for sample %', v_sample.id;
+    end if;
+    delete from public.lab_results r using public.lab_parameters p
+     where r.sample_id = v_sample.id and p.id = r.parameter_id and p.category = 'micro'
+       and r.parameter_id <> all(v_ids)
+       and r.value_number is null and r.value_bool is null and r.colony_count is null;
+    insert into public.lab_results (sample_id, parameter_id)
+    select v_sample.id, p.id from public.lab_parameters p where p.id = any(v_ids) and p.category = 'micro'
+    on conflict (sample_id, parameter_id) do nothing;
+    insert into public.lab_micro_plates (round_id, position, sample_id, volume_ml)
+    values (v_round_id, v_pos, v_sample.id, coalesce((s->>'volume_ml')::numeric, 50));
+    v_all := v_all || v_ids;
+  end loop;
+
+  -- The two control plates, on every agar of the round; limit 0.
+  for v_pos in select unnest(array[0, 6]) loop
+    insert into public.lab_samples (sample_type, location_note, sampled_at)
+    values (case v_pos when 0 then 'flow_cabinet' else 'negative_control' end,
+            case v_pos when 0 then 'Flow cabinet' else 'Sterile water' end
+              || ' · round ' || v_round_no || ' · ' || to_char(p_plated_on, 'DD-MM-YYYY'),
+            now())
+    returning id into v_control_id;
+    insert into public.lab_micro_plates (round_id, position, sample_id, volume_ml)
+    values (v_round_id, v_pos, v_control_id, case v_pos when 0 then null else 100 end);
+    insert into public.lab_results (sample_id, parameter_id, tl_high)
+    select v_control_id, p.id, 0
+    from public.lab_parameters p where p.id = any(v_all) and p.category = 'micro';
+  end loop;
+  return v_round_id;
+end;
+$$;
+
+
+--
+-- Name: lab_request_taken(bigint, timestamp with time zone, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_request_taken(p_request_id bigint, p_sampled_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_comment text DEFAULT NULL::text) RETURNS bigint
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  r public.lab_requests;
+  v_sample_id bigint;
+begin
+  if not ((select public.can_edit('batches')) or (select public.can_edit('lab'))) then
+    raise exception 'Not allowed to mark a lab request as taken' using errcode = '42501';
+  end if;
+  update public.lab_requests
+     set status = 'taken', taken_at = now(), taken_by = auth.uid()
+   where id = p_request_id and status = 'open'
+  returning * into r;
+  if not found then
+    raise exception 'Lab request % is not open', p_request_id;
+  end if;
+  insert into public.lab_samples (sample_type, batch_id, stage, tank_id, batch_hbt_id, package_type, location_note,
+                                  sampled_at, lab_request_id, source, comment)
+  values ('beer', r.batch_id, r.stage, r.tank_id, r.batch_hbt_id, r.package_type, r.sample_point,
+          least(coalesce(p_sampled_at, now()), now()), r.id, 'request', nullif(btrim(coalesce(p_comment, '')), ''))
+  returning id into v_sample_id;
+  insert into public.lab_results (sample_id, parameter_id)
+  select v_sample_id, rp.parameter_id from public.lab_request_parameters rp where rp.request_id = r.id;
+  return v_sample_id;
+end;
+$$;
+
+
+--
+-- Name: lab_results_audit(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_results_audit() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_old jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
+  v_new jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
+begin
+  if tg_op = 'UPDATE' and v_old = v_new then
+    return null;
+  end if;
+  insert into public.batch_audit_log (batch_id, table_name, row_id, action, old_data, new_data)
+  select s.batch_id, tg_table_name, coalesce(new.id, old.id)::text, lower(tg_op), v_old, v_new
+  from (select 1) x
+  left join public.lab_samples s on s.id = coalesce(new.sample_id, old.sample_id);
+  return null;
+end;
+$$;
+
+
+--
+-- Name: lab_results_colony_count(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_results_colony_count() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_volume numeric;
+  v_plated boolean;
+begin
+  if new.colony_count is null then
+    if tg_op = 'UPDATE' and old.colony_count is not null then
+      new.value_number := null;   -- count cleared: the value goes with it
+    end if;
+    return new;
+  end if;
+  select true, p.volume_ml into v_plated, v_volume from public.lab_micro_plates p where p.sample_id = new.sample_id;
+  if v_plated is null then
+    raise exception 'A colony count needs the sample to be plated in a micro round';
+  end if;
+  new.value_number := case when v_volume is null then new.colony_count
+                           else least(100, round(new.colony_count * 100.0 / v_volume)) end;
+  return new;
+end;
+$$;
+
+
+--
+-- Name: lab_results_prepare(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_results_prepare() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare
+  v_sample public.lab_samples;
+  v_recipe_id bigint;
+  v_type text;
+  v_category text;
+  l record;
+begin
+  select value_type, category into v_type, v_category from public.lab_parameters where id = new.parameter_id;
+  select * into v_sample from public.lab_samples where id = new.sample_id;
+  if tg_op = 'INSERT' and not exists (
+    select 1 from public.lab_sample_type_parameters
+    where sample_type = v_sample.sample_type and parameter_id = new.parameter_id) then
+    raise exception 'This analysis is not set up for sample type %', v_sample.sample_type;
+  end if;
+  -- Only beer (a sample with a stage) is judged against the spec bible.
+  -- Physical imports bring the limits they were judged against (or none).
+  if tg_op = 'INSERT'
+     and v_sample.stage is not null
+     -- an import brings its own limits, except micro: the micro workbook has
+     -- none, so imported micro values are judged like counts entered in JERP
+     and (v_sample.source <> 'import' or v_category = 'micro')
+     and new.spec_rule_id is null
+     and coalesce(new.target, new.tl_low, new.cl_low, new.cl_high, new.tl_high) is null then
+    select recipe_id into v_recipe_id from public.batches where id = v_sample.batch_id;
+    select * into l
+    from public.lab_spec_limits(new.parameter_id, v_sample.stage, v_recipe_id, v_sample.package_type);
+    if found then
+      new.spec_rule_id := l.rule_id;
+      new.target := l.target;
+      new.tl_low := l.tl_low;
+      new.cl_low := l.cl_low;
+      new.cl_high := l.cl_high;
+      new.tl_high := l.tl_high;
+    end if;
+  end if;
+  new.verdict := public.lab_judge(v_type, new.value_number, new.value_bool,
+                                  new.tl_low, new.cl_low, new.cl_high, new.tl_high);
+  new.updated_at := now();
+  new.updated_by := auth.uid();
+  return new;
+end;
+$$;
+
+
+--
+-- Name: lab_spec_limits(bigint, text, bigint, text, smallint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_spec_limits(p_parameter_id bigint, p_stage text, p_recipe_id bigint, p_package_type text DEFAULT NULL::text, p_beer_group smallint DEFAULT NULL::smallint) RETURNS TABLE(rule_id bigint, target numeric, tl_low numeric, cl_low numeric, cl_high numeric, tl_high numeric)
+    LANGUAGE sql STABLE
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  with p as (
+    select * from public.lab_parameters where id = p_parameter_id
+  ), spec as (
+    select * from public.recipe_specs where recipe_id = p_recipe_id
+  ), recipe_target as (
+    -- Target of any parameter from the recipe (also used for the bands).
+    select lp.id as parameter_id,
+           case lp.recipe_target
+             when 'original_extract' then s.original_extract
+             when 'final_extract'    then s.final_extract
+             when 'alcohol'          then s.alcohol
+             when 'bitterness'       then s.bitterness
+             when 'color'            then s.color
+             when 'ph'               then s.ph
+             when 'adf_pct'          then s.adf_pct
+             when 'turbidity_lab'    then s.turbidity_lab
+             when 'headspace_o2'     then s.headspace_o2
+             when 'dissolved_o2'     then s.dissolved_o2
+             when 'co2_by_package'   then case p_package_type when 'bottle' then s.co2_bottle
+                                                              when 'can'    then s.co2_can
+                                                              when 'keg'    then s.co2_keg end
+           end as value
+    from public.lab_parameters lp left join spec s on true
+  ), rule as (
+    select r.*
+    from public.lab_spec_rules r
+    left join recipe_target bt on bt.parameter_id = r.band_parameter_id
+    where r.parameter_id = p_parameter_id and r.stage = p_stage and r.is_active
+      and (r.package_type is null or r.package_type = p_package_type)
+      and (r.beer_group is null or r.beer_group = p_beer_group)
+      and (r.band_parameter_id is null
+           or (bt.value is not null
+               and (r.band_from is null or bt.value >= r.band_from)
+               and (r.band_to is null or bt.value <= r.band_to)))
+    order by (r.package_type is not null) desc, (r.beer_group is not null) desc,
+             (r.band_parameter_id is not null) desc, r.id
+    limit 1
+  )
+  select r.id,
+         t.target,
+         case when r.limit_mode = 'deviation' then t.target - r.tl_low  else r.tl_low  end,
+         case when r.limit_mode = 'deviation' then t.target - r.cl_low  else r.cl_low  end,
+         case when r.limit_mode = 'deviation' then t.target + r.cl_high else r.cl_high end,
+         case when r.limit_mode = 'deviation' then t.target + r.tl_high else r.tl_high end
+  from rule r
+  cross join lateral (
+    select coalesce(r.target_value, (select value from recipe_target where parameter_id = p_parameter_id))
+           + r.target_offset as target
+  ) t
+  where r.limit_mode = 'absolute' or t.target is not null;
+$$;
+
+
+--
+-- Name: lab_spec_rules_log(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_spec_rules_log() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  insert into public.lab_spec_rules_history (rule_id, changed_by, action, old_values, new_values)
+  values (coalesce(new.id, old.id), auth.uid(), lower(tg_op),
+          case when tg_op <> 'INSERT' then to_jsonb(old) - 'updated_at' - 'updated_by' end,
+          case when tg_op <> 'DELETE' then to_jsonb(new) - 'updated_at' - 'updated_by' end);
+  return null;
+end;
+$$;
+
+
+--
+-- Name: lab_stamp(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lab_stamp() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+begin
+  new.updated_at := now();
+  new.updated_by := auth.uid();
+  return new;
+end;
 $$;
 
 
@@ -2542,6 +3065,395 @@ CREATE FUNCTION public.water_settings_stamp() RETURNS trigger
 
 
 --
+-- Name: attendance(date, date); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.attendance(p_from date, p_to date) RETURNS jsonb
+    LANGUAGE plpgsql STABLE
+    SET search_path TO ''
+    AS $$
+begin
+  if not public.can_edit('tasting') then raise exception 'No right to see the attendance.' using errcode = '42501'; end if;
+  return (
+    with done as (
+      select s.test_id, ra.sample_id, ra.user_id, lower(btrim(ra.taster_name)) as guest, btrim(ra.taster_name) as taster_name
+      from sensory.tests t
+      join sensory.samples s on s.test_id = t.id
+      join sensory.ratings ra on ra.sample_id = s.id and ra.submitted_at is not null
+      where (p_from is null or t.opens_on >= p_from) and (p_to is null or t.opens_on <= p_to)
+    ), person as (
+      select user_id, min(taster_name) as taster_name, count(distinct test_id) as tests, count(*) as samples from done group by user_id, guest
+    )
+    select jsonb_build_object(
+      'tests', (select count(distinct test_id) from done),
+      'samples', (select count(*) from sensory.samples s where s.test_id in (select test_id from done)),
+      'people', coalesce((select jsonb_agg(jsonb_build_object('name', coalesce(u.name, p.taster_name), 'tests', coalesce(p.tests, 0), 'samples', coalesce(p.samples, 0)) order by coalesce(u.name, p.taster_name))
+        from public.users u full join person p on p.user_id = u.id
+        where p.tests is not null or u.is_active), '[]'::jsonb)));
+end;
+$$;
+
+
+--
+-- Name: beer_name(bigint); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.beer_name(p_recipe_id bigint) RETURNS text
+    LANGUAGE sql STABLE
+    SET search_path TO ''
+    AS $$
+  select coalesce(nullif(btrim(tp.display_name), ''), p.name, r.name)
+  from public.recipes r
+  left join sensory.taste_profiles tp on tp.recipe_group_id = r.recipe_group_id
+  left join public.recipe_default_products dp on dp.recipe_group_id = r.recipe_group_id
+  left join public.products p on p.id = dp.product_id
+  where r.id = p_recipe_id;
+$$;
+
+
+--
+-- Name: delete_test(bigint); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.delete_test(p_test_id bigint) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+begin
+  if not public.can_delete('tasting_deletion') then
+    raise exception 'No right to delete a test with ratings.' using errcode = '42501';
+  end if;
+  delete from sensory.ratings where sample_id in (select id from sensory.samples where test_id = p_test_id);
+  delete from sensory.tests where id = p_test_id;
+  if not found then raise exception 'This test no longer exists.'; end if;
+end;
+$$;
+
+
+--
+-- Name: import_test(jsonb); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.import_test(p_test jsonb) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+declare
+  v_test bigint;
+  v_sample bigint;
+  v_rating bigint;
+  v_program bigint;
+  v_batch bigint;
+  v_tank bigint;
+  v_user uuid;
+  s jsonb;
+  r jsonb;
+  v_order integer := 0;
+begin
+  if not public.is_admin() then raise exception 'Only an admin can import tests.' using errcode = '42501'; end if;
+  if exists (select 1 from sensory.samples x where x.source_ref in (select e ->> 'ref' from jsonb_array_elements(p_test -> 'samples') e)) then
+    return 'skipped';
+  end if;
+  select id into v_program from sensory.programs where lower(btrim(name)) = lower(btrim(p_test ->> 'program'));
+  if v_program is null then raise exception 'Program "%" does not exist.', p_test ->> 'program'; end if;
+
+  -- Old results: closed, also when the last day is still to come.
+  insert into sensory.tests (program_id, name, opens_on, closes_on, closed_at)
+  values (v_program, p_test ->> 'name', (p_test ->> 'opens_on')::date, (p_test ->> 'closes_on')::date,
+    case when (p_test ->> 'closes_on')::date >= (now() at time zone 'Europe/Amsterdam')::date then now() end)
+  returning id into v_test;
+
+  for s in select value from jsonb_array_elements(p_test -> 'samples') loop
+    v_order := v_order + 10;
+    v_batch := null;
+    v_tank := null;
+    if s ->> 'batch' is not null then
+      select id into v_batch from public.batches where batch_number = s ->> 'batch';
+      if v_batch is null then raise exception 'Batch % does not exist.', s ->> 'batch'; end if;
+    end if;
+    if s ->> 'tank' is not null then
+      select id into v_tank from public.tanks where code = s ->> 'tank';
+      if v_tank is null then raise exception 'Tank % does not exist.', s ->> 'tank'; end if;
+    end if;
+    insert into sensory.samples (test_id, test_type, batch_id, tank_id, package_format, filled_on, recipe_id, sample_code, sort_order, source_ref)
+    values (v_test, s ->> 'test_type', v_batch, v_tank, s ->> 'package_format', (s ->> 'filled_on')::date,
+      (s ->> 'recipe_id')::bigint, s ->> 'sample_code', v_order, s ->> 'ref')
+    returning id into v_sample;
+
+    for r in select value from jsonb_array_elements(s -> 'ratings') loop
+      v_user := null;
+      select u.id into v_user from auth.users a join public.users u on u.id = a.id where lower(a.email) = lower(r ->> 'email');
+      insert into sensory.ratings (sample_id, user_id, taster_name, submitted_at, is_excluded)
+      values (v_sample, v_user, case when v_user is null then btrim(r ->> 'name') end,
+        (r ->> 'at')::timestamp at time zone 'Europe/Amsterdam', coalesce((r ->> 'is_excluded')::boolean, false))
+      returning id into v_rating;
+      insert into sensory.rating_aspects (rating_id, aspect, is_true_to_brand, score, comment)
+      select v_rating, a.key, (a.value ->> 'is_true_to_brand')::boolean, (a.value ->> 'score')::smallint, nullif(btrim(a.value ->> 'comment'), '')
+      from jsonb_each(coalesce(r -> 'aspects', '{}'::jsonb)) a;
+      insert into sensory.rating_attributes (rating_id, attribute_code, level)
+      select v_rating, a.key, a.value::smallint from jsonb_each_text(coalesce(r -> 'attributes', '{}'::jsonb)) a;
+      insert into sensory.rating_aromas (rating_id, aroma_id, custom_name)
+      select v_rating, l.id, case when l.id is null then left(btrim(a.name), 60) end
+      from (select distinct on (lower(btrim(value))) value as name, ord
+            from jsonb_array_elements_text(coalesce(r -> 'aromas', '[]'::jsonb)) with ordinality e(value, ord)
+            order by lower(btrim(value)), ord) a
+      left join sensory.aromas l on lower(btrim(l.name)) = lower(btrim(a.name))
+      order by a.ord;
+    end loop;
+  end loop;
+  return 'imported';
+end;
+$$;
+
+
+--
+-- Name: tests; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.tests (
+    id bigint NOT NULL,
+    program_id bigint NOT NULL,
+    name text NOT NULL,
+    opens_on date NOT NULL,
+    closes_on date NOT NULL,
+    closed_at timestamp with time zone,
+    is_blind boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT tests_dates_check CHECK ((closes_on >= opens_on)),
+    CONSTRAINT tests_name_check CHECK ((btrim(name) <> ''::text))
+);
+
+
+--
+-- Name: COLUMN tests.closed_at; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.tests.closed_at IS 'Closed by hand before closes_on; null = open from opens_on up to and including closes_on.';
+
+
+--
+-- Name: is_test_open(sensory.tests); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.is_test_open(p_test sensory.tests) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO ''
+    AS $$
+  select p_test.closed_at is null
+     and (now() at time zone 'Europe/Amsterdam')::date between p_test.opens_on and p_test.closes_on;
+$$;
+
+
+--
+-- Name: my_tests(boolean); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.my_tests(p_closed boolean DEFAULT false) RETURNS jsonb
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+begin
+  if not public.can_view('tasting') then raise exception 'No access to tastings.' using errcode = '42501'; end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+        'id', t.id, 'name', t.name, 'program', pr.name, 'opens_on', t.opens_on, 'closes_on', t.closes_on, 'is_blind', t.is_blind,
+        'samples', s.samples) order by t.closes_on desc, t.id desc)
+    from sensory.tests t
+    join sensory.programs pr on pr.id = t.program_id
+    cross join lateral (
+      select jsonb_agg(
+          jsonb_build_object('id', x.id, 'test_type', x.test_type, 'number', x.number, 'sample_code', x.sample_code, 'rating', sensory.rating_json(x.rating_id))
+          || case when t.is_blind and not p_closed then '{}'::jsonb else jsonb_build_object(
+            'beer_name', coalesce(x.guest_name, sensory.beer_name(x.recipe)), 'is_guest', x.guest_name is not null, 'batch_number', x.batch_number, 'tank_code', x.tank_code,
+            'package_format', x.package_format, 'filled_on', x.filled_on,
+            'image_path', x.image_path,
+            'target', case when x.test_type = 'true_to_brand' then
+              jsonb_build_object('visual', x.visual, 'aroma', x.aroma, 'taste', x.taste, 'mouthfeel', x.mouthfeel) end) end
+          order by x.number) as samples,
+        count(x.submitted_at) as submitted
+      from (
+        select sa.*, row_number() over (order by sa.sort_order, sa.id) as number, b.batch_number, tk.code as tank_code,
+          r.id as recipe, tp.image_path, tp.visual, tp.aroma, tp.taste, tp.mouthfeel, ra.id as rating_id, ra.submitted_at
+        from sensory.samples sa
+        left join public.batches b on b.id = sa.batch_id
+        left join public.tanks tk on tk.id = sa.tank_id
+        left join public.recipes r on r.id = coalesce(sa.recipe_id, b.recipe_id)
+        left join sensory.taste_profiles tp on tp.recipe_group_id = r.recipe_group_id
+        left join sensory.ratings ra on ra.sample_id = sa.id and ra.user_id = auth.uid()
+        where sa.test_id = t.id
+      ) x
+    ) s
+    where s.samples is not null
+      and case when p_closed
+        then s.submitted > 0 and not sensory.is_test_open(t) and t.closes_on > current_date - 366
+        else sensory.is_test_open(t) end
+  ), '[]'::jsonb);
+end;
+$$;
+
+
+--
+-- Name: rating_json(bigint); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.rating_json(p_rating_id bigint) RETURNS jsonb
+    LANGUAGE sql STABLE
+    SET search_path TO ''
+    AS $$
+  select jsonb_build_object(
+    'id', r.id, 'submitted_at', r.submitted_at, 'is_excluded', r.is_excluded,
+    'aspects', coalesce((select jsonb_object_agg(a.aspect, jsonb_build_object('is_true_to_brand', a.is_true_to_brand, 'score', a.score, 'comment', a.comment))
+                         from sensory.rating_aspects a where a.rating_id = r.id), '{}'::jsonb),
+    'attributes', coalesce((select jsonb_object_agg(a.attribute_code, a.level) from sensory.rating_attributes a where a.rating_id = r.id), '{}'::jsonb),
+    'aromas', coalesce((select jsonb_agg(jsonb_build_object('aroma_id', a.aroma_id, 'name', coalesce(l.name, a.custom_name), 'intensity', a.intensity) order by a.id)
+                        from sensory.rating_aromas a left join sensory.aromas l on l.id = a.aroma_id where a.rating_id = r.id), '[]'::jsonb))
+  from sensory.ratings r where r.id = p_rating_id;
+$$;
+
+
+--
+-- Name: save_rating(bigint, jsonb, boolean); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.save_rating(p_sample_id bigint, p_rating jsonb, p_submit boolean DEFAULT false) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO ''
+    AS $$
+declare
+  v_user uuid := auth.uid();
+  v_type text;
+  v_open boolean;
+  v_id bigint;
+  v_submitted timestamptz;
+begin
+  if not public.can_view('tasting') then raise exception 'No access to tastings.' using errcode = '42501'; end if;
+  select s.test_type, sensory.is_test_open(t) into v_type, v_open
+  from sensory.samples s join sensory.tests t on t.id = s.test_id where s.id = p_sample_id;
+  if v_type is null then raise exception 'This sample is no longer in the test.'; end if;
+  if not v_open then raise exception 'This test is closed.'; end if;
+
+  insert into sensory.ratings as r (sample_id, user_id, submitted_at)
+  values (p_sample_id, v_user, case when p_submit then now() end)
+  on conflict (sample_id, user_id) do update set submitted_at = coalesce(r.submitted_at, excluded.submitted_at)
+  returning id, submitted_at into v_id, v_submitted;
+
+  delete from sensory.rating_aspects where rating_id = v_id;
+  delete from sensory.rating_attributes where rating_id = v_id;
+  delete from sensory.rating_aromas where rating_id = v_id;
+
+  insert into sensory.rating_aspects (rating_id, aspect, is_true_to_brand, score, comment)
+  select v_id, a.key,
+    case when v_type = 'true_to_brand' then (a.value ->> 'is_true_to_brand')::boolean end,
+    case when v_type <> 'description' then (a.value ->> 'score')::smallint end,
+    left(nullif(btrim(a.value ->> 'comment'), ''), 4000)
+  from jsonb_each(coalesce(p_rating -> 'aspects', '{}'::jsonb)) a
+  where v_type = 'true_to_brand' or a.key = 'overall';
+
+  if v_type = 'description' then
+    insert into sensory.rating_attributes (rating_id, attribute_code, level)
+    select v_id, a.key, a.value::smallint from jsonb_each_text(coalesce(p_rating -> 'attributes', '{}'::jsonb)) a;
+    if exists (select 1 from sensory.rating_attributes ra join sensory.attributes at on at.code = ra.attribute_code
+               where ra.rating_id = v_id and not (case when at.levels is null then ra.level between 2 and 40
+                                                       else ra.level between 1 and cardinality(at.levels) end)) then
+      raise exception 'A slider has a value outside its scale.';
+    end if;
+    insert into sensory.rating_aromas (rating_id, aroma_id, custom_name, intensity)
+    select v_id, (a.value ->> 'aroma_id')::bigint,
+      case when a.value ->> 'aroma_id' is null then left(btrim(a.value ->> 'name'), 60) end,
+      (a.value ->> 'intensity')::smallint
+    from jsonb_array_elements(coalesce(p_rating -> 'aromas', '[]'::jsonb)) with ordinality a(value, ord)
+    order by a.ord;
+  end if;
+
+  if v_submitted is not null then
+    if v_type = 'true_to_brand' and (select count(*) from sensory.rating_aspects where rating_id = v_id and is_true_to_brand is not null) < 5 then
+      raise exception 'Answer yes or no for all five parts first.';
+    elsif v_type = 'hedonic' and not exists (select 1 from sensory.rating_aspects where rating_id = v_id and score is not null) then
+      raise exception 'Choose a score first.';
+    elsif v_type = 'description' and not exists (select 1 from sensory.rating_attributes where rating_id = v_id)
+      and not exists (select 1 from sensory.rating_aromas where rating_id = v_id) then
+      raise exception 'Rate at least one attribute or add an aroma first.';
+    end if;
+  end if;
+  return sensory.rating_json(v_id);
+end;
+$$;
+
+
+--
+-- Name: save_test(jsonb, jsonb); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.save_test(p_test jsonb, p_samples jsonb DEFAULT '[]'::jsonb) RETURNS bigint
+    LANGUAGE plpgsql
+    SET search_path TO ''
+    AS $$
+declare
+  v_id bigint := (p_test ->> 'id')::bigint;
+begin
+  if not public.can_edit('tasting') then raise exception 'No right to manage tests.' using errcode = '42501'; end if;
+  if v_id is null then
+    insert into sensory.tests (program_id, name, opens_on, closes_on, is_blind)
+    values ((p_test ->> 'program_id')::bigint, btrim(p_test ->> 'name'), (p_test ->> 'opens_on')::date, (p_test ->> 'closes_on')::date,
+            coalesce((p_test ->> 'is_blind')::boolean, false))
+    returning id into v_id;
+  else
+    update sensory.tests set name = btrim(p_test ->> 'name'), opens_on = (p_test ->> 'opens_on')::date,
+      closes_on = (p_test ->> 'closes_on')::date, is_blind = coalesce((p_test ->> 'is_blind')::boolean, false)
+    where id = v_id;
+    if not found then raise exception 'This test no longer exists.'; end if;
+  end if;
+
+  insert into sensory.samples (test_id, test_type, batch_id, tank_id, package_format, filled_on, recipe_id, sample_code, guest_brewery, guest_beer, sort_order)
+  select v_id, s.value ->> 'test_type', (s.value ->> 'batch_id')::bigint, (s.value ->> 'tank_id')::bigint, s.value ->> 'package_format',
+    (s.value ->> 'filled_on')::date, (s.value ->> 'recipe_id')::bigint, nullif(btrim(s.value ->> 'sample_code'), ''),
+    left(nullif(btrim(s.value ->> 'guest_brewery'), ''), 80), left(nullif(btrim(s.value ->> 'guest_beer'), ''), 80),
+    s.ord::integer + coalesce((select max(sort_order) from sensory.samples where test_id = v_id), 0)
+  from jsonb_array_elements(p_samples) with ordinality s(value, ord);
+
+  if not exists (select 1 from sensory.samples where test_id = v_id) then raise exception 'Choose at least one sample.'; end if;
+  if exists (select 1 from sensory.tests t join sensory.samples s on s.test_id = t.id
+             where t.id = v_id and t.is_blind and s.test_type = 'true_to_brand') then
+    raise exception 'A True to Brand test cannot be blind: the target shows which beer it is.';
+  end if;
+  return v_id;
+end;
+$$;
+
+
+--
+-- Name: test_results(bigint); Type: FUNCTION; Schema: sensory; Owner: -
+--
+
+CREATE FUNCTION sensory.test_results(p_test_id bigint) RETURNS jsonb
+    LANGUAGE plpgsql STABLE
+    SET search_path TO ''
+    AS $$
+begin
+  if not public.can_edit('tasting') then raise exception 'No right to see the results.' using errcode = '42501'; end if;
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+        'id', s.id, 'test_type', s.test_type, 'recipe_id', r.id, 'recipe_group_id', r.recipe_group_id, 'beer_name', coalesce(s.guest_name, sensory.beer_name(r.id)), 'is_guest', s.guest_name is not null,
+        'batch_number', b.batch_number, 'tank_code', tk.code, 'package_format', s.package_format, 'filled_on', s.filled_on,
+        'sample_code', s.sample_code, 'image_path', tp.image_path,
+        'drafts', (select count(*) from sensory.ratings ra where ra.sample_id = s.id and ra.submitted_at is null),
+        'ratings', coalesce((select jsonb_agg(sensory.rating_json(ra.id) || jsonb_build_object('user_name', coalesce(u.name, ra.taster_name)) order by ra.submitted_at)
+                             from sensory.ratings ra left join public.users u on u.id = ra.user_id
+                             where ra.sample_id = s.id and ra.submitted_at is not null), '[]'::jsonb))
+      order by s.sort_order, s.id)
+    from sensory.samples s
+    left join public.batches b on b.id = s.batch_id
+    left join public.tanks tk on tk.id = s.tank_id
+    left join public.recipes r on r.id = coalesce(s.recipe_id, b.recipe_id)
+    left join sensory.taste_profiles tp on tp.recipe_group_id = r.recipe_group_id
+    where s.test_id = p_test_id), '[]'::jsonb);
+end;
+$$;
+
+
+--
 -- Name: access_tokens; Type: TABLE; Schema: claude_connector; Owner: -
 --
 
@@ -2962,6 +3874,92 @@ ALTER TABLE public.batch_ingredients ALTER COLUMN id ADD GENERATED ALWAYS AS IDE
 
 
 --
+-- Name: batch_nano_readings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.batch_nano_readings (
+    id bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    measured_at timestamp with time zone NOT NULL,
+    ogw_added_hl numeric NOT NULL,
+    alcohol_pct numeric NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT batch_nano_readings_alcohol_pct_check CHECK ((alcohol_pct > (0)::numeric)),
+    CONSTRAINT batch_nano_readings_ogw_added_hl_check CHECK ((ogw_added_hl >= (0)::numeric))
+);
+
+
+--
+-- Name: TABLE batch_nano_readings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.batch_nano_readings IS 'Anton Paar readings during Nano Flavor dialysis: OGW added (hl) and alcohol (%) at a moment.';
+
+
+--
+-- Name: batch_nano_readings_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.batch_nano_readings ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.batch_nano_readings_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: batch_nano_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.batch_nano_runs (
+    id bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    initial_extract numeric,
+    initial_volume_hl numeric,
+    target_extract numeric,
+    target_alcohol numeric,
+    ogw_added_hl numeric,
+    permeate_flow_hl_h numeric,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT batch_nano_runs_initial_volume_hl_check CHECK ((initial_volume_hl > (0)::numeric)),
+    CONSTRAINT batch_nano_runs_ogw_added_hl_check CHECK ((ogw_added_hl >= (0)::numeric)),
+    CONSTRAINT batch_nano_runs_permeate_flow_hl_h_check CHECK ((permeate_flow_hl_h > (0)::numeric)),
+    CONSTRAINT batch_nano_runs_target_alcohol_check CHECK ((target_alcohol > (0)::numeric)),
+    CONSTRAINT batch_nano_runs_target_extract_check CHECK ((target_extract > (0)::numeric))
+);
+
+
+--
+-- Name: TABLE batch_nano_runs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.batch_nano_runs IS 'Nano Flavor de-alcoholisation run of a batch (one per batch): pre-concentration inputs and dialysis settings. Calculations in fermentation-log.js.';
+
+
+--
+-- Name: batch_nano_runs_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.batch_nano_runs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.batch_nano_runs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: batch_transfers; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3091,7 +4089,7 @@ CREATE TABLE public.cellar_action_tags (
     updated_by uuid,
     special_function text,
     CONSTRAINT cellar_action_tags_code_check CHECK ((code ~ '^[a-z0-9_]+$'::text)),
-    CONSTRAINT cellar_action_tags_special_function_check CHECK ((special_function = ANY (ARRAY['addition'::text, 'transfer'::text, 'transport'::text, 'processing_glt'::text, 'to_barrels'::text, 'cooling'::text])))
+    CONSTRAINT cellar_action_tags_special_function_check CHECK ((special_function = ANY (ARRAY['addition'::text, 'transfer'::text, 'transport'::text, 'processing_glt'::text, 'to_barrels'::text, 'cooling'::text, 'nano_flavor'::text])))
 );
 
 
@@ -4677,6 +5675,512 @@ ALTER TABLE public.inventory_audit_log ALTER COLUMN id ADD GENERATED ALWAYS AS I
 
 
 --
+-- Name: lab_hbt_decisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_hbt_decisions (
+    id bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    batch_hbt_id bigint NOT NULL,
+    decision text NOT NULL,
+    reason text,
+    decided_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_by uuid DEFAULT auth.uid() NOT NULL,
+    CONSTRAINT lab_hbt_decisions_check CHECK (((decision = 'released'::text) OR (NULLIF(btrim(reason), ''::text) IS NOT NULL))),
+    CONSTRAINT lab_hbt_decisions_decision_check CHECK ((decision = ANY (ARRAY['released'::text, 'blocked'::text, 'withdrawn'::text])))
+);
+
+
+--
+-- Name: TABLE lab_hbt_decisions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_hbt_decisions IS 'Lab release / block of an HBT, append only; the newest row per HBT is its state (withdrawn = waiting). Written by lab_hbt_decide().';
+
+
+--
+-- Name: lab_hbt_decisions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_hbt_decisions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_hbt_decisions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: lab_micro_plates; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_micro_plates (
+    id bigint NOT NULL,
+    round_id bigint NOT NULL,
+    "position" smallint NOT NULL,
+    sample_id bigint NOT NULL,
+    volume_ml numeric,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT lab_micro_plates_check CHECK ((("position" = 0) = (volume_ml IS NULL))),
+    CONSTRAINT lab_micro_plates_position_check CHECK ((("position" >= 0) AND ("position" <= 6))),
+    CONSTRAINT lab_micro_plates_volume_ml_check CHECK ((volume_ml > (0)::numeric))
+);
+
+
+--
+-- Name: TABLE lab_micro_plates; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_micro_plates IS 'A sample plated in a micro round. Position 0 = flow cabinet, 1–5 = samples, 6 = negative control. Plate number on the day sheet: (round_no - 1) * 6 + position.';
+
+
+--
+-- Name: lab_micro_plates_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_micro_plates ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_micro_plates_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: lab_micro_rounds; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_micro_rounds (
+    id bigint NOT NULL,
+    plated_on date DEFAULT CURRENT_DATE NOT NULL,
+    round_no smallint NOT NULL,
+    read_on date NOT NULL,
+    plated_by uuid DEFAULT auth.uid(),
+    counts_entered_at timestamp with time zone,
+    counts_entered_by uuid,
+    comment text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT lab_micro_rounds_check CHECK ((read_on >= plated_on)),
+    CONSTRAINT lab_micro_rounds_check1 CHECK (((counts_entered_at IS NULL) = (counts_entered_by IS NULL))),
+    CONSTRAINT lab_micro_rounds_round_no_check CHECK (((round_no >= 1) AND (round_no <= 4)))
+);
+
+
+--
+-- Name: TABLE lab_micro_rounds; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_micro_rounds IS 'A micro plating round: round 1–4 of a plating day, read on read_on.';
+
+
+--
+-- Name: lab_micro_rounds_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_micro_rounds ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_micro_rounds_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: lab_parameters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_parameters (
+    id bigint NOT NULL,
+    code text NOT NULL,
+    name text NOT NULL,
+    unit text,
+    category text NOT NULL,
+    value_type text DEFAULT 'number'::text NOT NULL,
+    decimals smallint,
+    agar text,
+    organism text,
+    recipe_target text,
+    instrument text NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT lab_parameters_agar_check CHECK ((agar = ANY (ARRAY['nbb_a'::text, 'nbb_b'::text, 'wln'::text, 'rr'::text, 'macconkey'::text, 'wld'::text]))),
+    CONSTRAINT lab_parameters_category_check CHECK ((category = ANY (ARRAY['physical'::text, 'micro'::text, 'sensory'::text]))),
+    CONSTRAINT lab_parameters_check CHECK (((category = 'micro'::text) OR ((agar IS NULL) AND (organism IS NULL)))),
+    CONSTRAINT lab_parameters_code_check CHECK ((code ~ '^[a-z0-9_]+$'::text)),
+    CONSTRAINT lab_parameters_decimals_check CHECK (((decimals >= 0) AND (decimals <= 4))),
+    CONSTRAINT lab_parameters_instrument_check CHECK ((btrim(instrument) <> ''::text)),
+    CONSTRAINT lab_parameters_name_check CHECK ((btrim(name) <> ''::text)),
+    CONSTRAINT lab_parameters_organism_check CHECK ((organism = ANY (ARRAY['bacteria'::text, 'yeast'::text]))),
+    CONSTRAINT lab_parameters_recipe_target_check CHECK ((recipe_target = ANY (ARRAY['original_extract'::text, 'final_extract'::text, 'alcohol'::text, 'bitterness'::text, 'color'::text, 'ph'::text, 'adf_pct'::text, 'turbidity_lab'::text, 'headspace_o2'::text, 'dissolved_o2'::text, 'co2_by_package'::text]))),
+    CONSTRAINT lab_parameters_value_type_check CHECK ((value_type = ANY (ARRAY['number'::text, 'presence'::text, 'pass_fail'::text, 'text'::text])))
+);
+
+
+--
+-- Name: TABLE lab_parameters; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_parameters IS 'Lab parameters (alcohol, RE, pH, WLN, ...). The target comes from recipe_specs (recipe_target) or from the spec rule.';
+
+
+--
+-- Name: COLUMN lab_parameters.recipe_target; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lab_parameters.recipe_target IS 'recipe_specs column with the beer''s target; null = the target is fixed in the spec rule.';
+
+
+--
+-- Name: lab_parameters_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_parameters ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_parameters_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: lab_request_parameters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_request_parameters (
+    request_id bigint NOT NULL,
+    parameter_id bigint NOT NULL
+);
+
+
+--
+-- Name: TABLE lab_request_parameters; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_request_parameters IS 'Analyses asked for in a lab request.';
+
+
+--
+-- Name: lab_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_requests (
+    id bigint NOT NULL,
+    batch_id bigint NOT NULL,
+    stage text NOT NULL,
+    tank_id bigint,
+    batch_hbt_id bigint,
+    package_type text,
+    sample_point text,
+    reason text,
+    due_at timestamp with time zone,
+    status text DEFAULT 'open'::text NOT NULL,
+    taken_at timestamp with time zone,
+    taken_by uuid,
+    cancelled_at timestamp with time zone,
+    cancelled_by uuid,
+    cancel_reason text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT lab_requests_check CHECK (((status = 'taken'::text) = ((taken_at IS NOT NULL) AND (taken_by IS NOT NULL)))),
+    CONSTRAINT lab_requests_check1 CHECK (((status = 'cancelled'::text) = ((cancelled_at IS NOT NULL) AND (cancelled_by IS NOT NULL)))),
+    CONSTRAINT lab_requests_package_type_check CHECK ((package_type = ANY (ARRAY['bottle'::text, 'can'::text, 'keg'::text]))),
+    CONSTRAINT lab_requests_stage_check CHECK ((stage = ANY (ARRAY['cellar'::text, 'processing'::text, 'hbt'::text, 'end_product'::text]))),
+    CONSTRAINT lab_requests_status_check CHECK ((status = ANY (ARRAY['open'::text, 'taken'::text, 'cancelled'::text])))
+);
+
+
+--
+-- Name: TABLE lab_requests; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_requests IS 'Lab asks for a sample of a batch. Shown on Active batches; marking it taken registers the sample (lab_samples.lab_request_id).';
+
+
+--
+-- Name: lab_requests_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_requests ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_requests_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: lab_results; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_results (
+    id bigint NOT NULL,
+    sample_id bigint NOT NULL,
+    parameter_id bigint NOT NULL,
+    value_number numeric,
+    value_bool boolean,
+    value_text text,
+    spec_rule_id bigint,
+    target numeric,
+    tl_low numeric,
+    cl_low numeric,
+    cl_high numeric,
+    tl_high numeric,
+    verdict text DEFAULT 'no_spec'::text NOT NULL,
+    comment text,
+    measured_at timestamp with time zone DEFAULT now() NOT NULL,
+    measured_by uuid DEFAULT auth.uid(),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    colony_count integer,
+    CONSTRAINT lab_results_check CHECK ((num_nonnulls(value_number, value_bool, value_text) <= 1)),
+    CONSTRAINT lab_results_colony_count_check CHECK ((colony_count >= 0)),
+    CONSTRAINT lab_results_verdict_check CHECK ((verdict = ANY (ARRAY['in_spec'::text, 'warning'::text, 'out_of_spec'::text, 'no_spec'::text, 'no_value'::text])))
+);
+
+
+--
+-- Name: TABLE lab_results; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_results IS 'One value per parameter of a lab sample, with a copy of the limits and the verdict.';
+
+
+--
+-- Name: COLUMN lab_results.value_bool; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lab_results.value_bool IS 'presence: true = detected; pass_fail: true = pass.';
+
+
+--
+-- Name: COLUMN lab_results.colony_count; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lab_results.colony_count IS 'Micro: colonies counted on the plate. value_number is then cfu/100 ml from the plated volume (capped at 100).';
+
+
+--
+-- Name: lab_results_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_results ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_results_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: lab_sample_type_parameters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_sample_type_parameters (
+    sample_type text NOT NULL,
+    parameter_id bigint NOT NULL
+);
+
+
+--
+-- Name: TABLE lab_sample_type_parameters; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_sample_type_parameters IS 'The analyses that can be done on a sample type.';
+
+
+--
+-- Name: lab_sample_types; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_sample_types (
+    code text NOT NULL,
+    name text NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    CONSTRAINT lab_sample_types_code_check CHECK ((code ~ '^[a-z0-9_]+$'::text)),
+    CONSTRAINT lab_sample_types_name_check CHECK ((btrim(name) <> ''::text))
+);
+
+
+--
+-- Name: TABLE lab_sample_types; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_sample_types IS 'Kinds of lab sample (beer; later CIP, water, swabs ...), each with its own analyses.';
+
+
+--
+-- Name: lab_samples; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_samples (
+    id bigint NOT NULL,
+    sample_type text DEFAULT 'beer'::text NOT NULL,
+    batch_id bigint,
+    stage text,
+    tank_id bigint,
+    batch_hbt_id bigint,
+    filling_session_id bigint,
+    package_type text,
+    location_note text,
+    sampled_at timestamp with time zone DEFAULT now() NOT NULL,
+    lab_request_id bigint,
+    source text DEFAULT 'manual'::text NOT NULL,
+    import_ref text,
+    comment text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT lab_samples_check CHECK (((batch_id IS NOT NULL) OR (btrim(COALESCE(location_note, ''::text)) <> ''::text))),
+    CONSTRAINT lab_samples_check1 CHECK (((sample_type = 'beer'::text) = (stage IS NOT NULL))),
+    CONSTRAINT lab_samples_check2 CHECK (((source = 'request'::text) = (lab_request_id IS NOT NULL))),
+    CONSTRAINT lab_samples_check3 CHECK (((source = 'import'::text) = (import_ref IS NOT NULL))),
+    CONSTRAINT lab_samples_package_type_check CHECK ((package_type = ANY (ARRAY['bottle'::text, 'can'::text, 'keg'::text]))),
+    CONSTRAINT lab_samples_source_check CHECK ((source = ANY (ARRAY['manual'::text, 'request'::text, 'import'::text]))),
+    CONSTRAINT lab_samples_stage_check CHECK ((stage = ANY (ARRAY['cellar'::text, 'processing'::text, 'hbt'::text, 'end_product'::text])))
+);
+
+
+--
+-- Name: TABLE lab_samples; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_samples IS 'A lab sample: beer of a batch (or a place) at a stage, or another sample_type. Added by hand for now.';
+
+
+--
+-- Name: COLUMN lab_samples.location_note; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lab_samples.location_note IS 'Where the sample came from when it is not a batch tank, or extra detail (e.g. "Can 33 cl, start of filling").';
+
+
+--
+-- Name: lab_samples_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_samples ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_samples_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: lab_spec_rules; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_spec_rules (
+    id bigint NOT NULL,
+    parameter_id bigint NOT NULL,
+    stage text NOT NULL,
+    band_parameter_id bigint,
+    band_from numeric,
+    band_to numeric,
+    beer_group smallint,
+    package_type text,
+    limit_mode text NOT NULL,
+    target_value numeric,
+    target_offset numeric DEFAULT 0 NOT NULL,
+    tl_low numeric,
+    cl_low numeric,
+    cl_high numeric,
+    tl_high numeric,
+    frequency text,
+    comment text,
+    bible_version text NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT lab_spec_rules_beer_group_check CHECK ((beer_group = ANY (ARRAY[1, 2]))),
+    CONSTRAINT lab_spec_rules_bible_version_check CHECK ((btrim(bible_version) <> ''::text)),
+    CONSTRAINT lab_spec_rules_check CHECK (((band_parameter_id IS NOT NULL) OR ((band_from IS NULL) AND (band_to IS NULL)))),
+    CONSTRAINT lab_spec_rules_check1 CHECK (((band_from IS NULL) OR (band_to IS NULL) OR (band_from <= band_to))),
+    CONSTRAINT lab_spec_rules_check2 CHECK (((limit_mode = 'absolute'::text) OR ((COALESCE(tl_low, (0)::numeric) >= (0)::numeric) AND (COALESCE(cl_low, (0)::numeric) >= (0)::numeric) AND (COALESCE(cl_high, (0)::numeric) >= (0)::numeric) AND (COALESCE(tl_high, (0)::numeric) >= (0)::numeric)))),
+    CONSTRAINT lab_spec_rules_check3 CHECK ((COALESCE(tl_low, cl_low, cl_high, tl_high) IS NOT NULL)),
+    CONSTRAINT lab_spec_rules_limit_mode_check CHECK ((limit_mode = ANY (ARRAY['deviation'::text, 'absolute'::text]))),
+    CONSTRAINT lab_spec_rules_package_type_check CHECK ((package_type = ANY (ARRAY['bottle'::text, 'can'::text, 'keg'::text]))),
+    CONSTRAINT lab_spec_rules_stage_check CHECK ((stage = ANY (ARRAY['cellar'::text, 'processing'::text, 'hbt'::text, 'end_product'::text])))
+);
+
+
+--
+-- Name: TABLE lab_spec_rules; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_spec_rules IS 'Spec bible: allowed deviation (TL-, CL-, CL+, TL+) per parameter and stage, optionally per band, beer group or package.';
+
+
+--
+-- Name: lab_spec_rules_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_spec_rules_history (
+    id bigint NOT NULL,
+    rule_id bigint NOT NULL,
+    changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    changed_by uuid,
+    action text NOT NULL,
+    old_values jsonb,
+    new_values jsonb,
+    CONSTRAINT lab_spec_rules_history_action_check CHECK ((action = ANY (ARRAY['insert'::text, 'update'::text, 'delete'::text])))
+);
+
+
+--
+-- Name: lab_spec_rules_history_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_spec_rules_history ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_spec_rules_history_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: lab_spec_rules_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_spec_rules ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_spec_rules_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: stock_movements; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4700,9 +6204,10 @@ CREATE TABLE public.stock_movements (
     batch_ingredient_id bigint,
     dosing_check_id bigint,
     log_entry_tag_id bigint,
+    CONSTRAINT stock_movements_batch_reason_check CHECK (((reason <> ALL (ARRAY['normal'::text, 'off_recipe'::text])) OR (batch_id IS NOT NULL))),
     CONSTRAINT stock_movements_movement_type_check CHECK ((movement_type = ANY (ARRAY['receipt'::text, 'reservation'::text, 'consumption'::text, 'correction'::text]))),
     CONSTRAINT stock_movements_picking_line_check CHECK (((source = 'manual'::text) OR ((batch_ingredient_id IS NOT NULL) AND (batch_id IS NOT NULL) AND (lot_id IS NOT NULL)))),
-    CONSTRAINT stock_movements_reason_check CHECK ((reason = ANY (ARRAY['normal'::text, 'off_recipe'::text, 'spoilage'::text, 'correction'::text]))),
+    CONSTRAINT stock_movements_reason_check CHECK ((reason = ANY (ARRAY['normal'::text, 'off_recipe'::text, 'spoilage'::text, 'correction'::text, 'on_loan'::text]))),
     CONSTRAINT stock_movements_source_check CHECK ((source = ANY (ARRAY['manual'::text, 'order_picking'::text, 'addition'::text])))
 );
 
@@ -5972,6 +7477,538 @@ ALTER TABLE public.water_settings_history ALTER COLUMN id ADD GENERATED ALWAYS A
 
 
 --
+-- Name: aroma_links; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.aroma_links (
+    compound_id bigint NOT NULL,
+    aroma_id bigint NOT NULL,
+    CONSTRAINT aroma_links_check CHECK ((compound_id <> aroma_id))
+);
+
+
+--
+-- Name: aromas; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.aromas (
+    id bigint NOT NULL,
+    parent_id bigint,
+    name text NOT NULL,
+    is_compound boolean DEFAULT false NOT NULL,
+    note text,
+    is_active boolean DEFAULT true NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT aromas_name_check CHECK ((btrim(name) <> ''::text)),
+    CONSTRAINT aromas_parent_check CHECK ((parent_id <> id))
+);
+
+
+--
+-- Name: TABLE aromas; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON TABLE sensory.aromas IS 'Aroma list (group > sub group > aroma) for the tastings and the recipe flavor keywords.';
+
+
+--
+-- Name: COLUMN aromas.is_compound; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.aromas.is_compound IS 'Chemical (Diacetyl, …); aroma_links says what it smells of.';
+
+
+--
+-- Name: COLUMN aromas.is_active; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.aromas.is_active IS 'false = hidden: no longer offered, kept in old ratings.';
+
+
+--
+-- Name: aromas_id_seq; Type: SEQUENCE; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.aromas ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME sensory.aromas_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: attributes; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.attributes (
+    code text NOT NULL,
+    category text NOT NULL,
+    name text NOT NULL,
+    levels text[],
+    is_extra boolean DEFAULT false NOT NULL,
+    sort_order integer NOT NULL,
+    CONSTRAINT attributes_category_check CHECK ((category = ANY (ARRAY['visual'::text, 'taste'::text, 'mouthfeel'::text])))
+);
+
+
+--
+-- Name: TABLE attributes; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON TABLE sensory.attributes IS 'Sliders of the Description test. levels: labels of level 1, 2, …; null = beer color, level is the SRM value (2-40).';
+
+
+--
+-- Name: samples; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.samples (
+    id bigint NOT NULL,
+    test_id bigint NOT NULL,
+    test_type text NOT NULL,
+    batch_id bigint,
+    tank_id bigint,
+    package_format text,
+    filled_on date,
+    recipe_id bigint,
+    sample_code text,
+    sort_order integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    source_ref text,
+    guest_brewery text,
+    guest_beer text,
+    guest_name text GENERATED ALWAYS AS ((COALESCE((guest_brewery || ' // '::text), ''::text) || guest_beer)) STORED,
+    CONSTRAINT samples_origin_check CHECK (
+CASE
+    WHEN (guest_beer IS NOT NULL) THEN ((btrim(guest_beer) <> ''::text) AND (batch_id IS NULL) AND (recipe_id IS NULL) AND (test_type <> 'true_to_brand'::text))
+    ELSE ((guest_brewery IS NULL) AND (((batch_id IS NOT NULL) AND (recipe_id IS NULL)) OR ((batch_id IS NULL) AND (recipe_id IS NOT NULL) AND (btrim(COALESCE(sample_code, ''::text)) <> ''::text))))
+END),
+    CONSTRAINT samples_test_type_check CHECK ((test_type = ANY (ARRAY['true_to_brand'::text, 'hedonic'::text, 'description'::text])))
+);
+
+
+--
+-- Name: TABLE samples; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON TABLE sensory.samples IS 'A beer in a test: a filled batch (recipe via the batch) or a trial sample (recipe_id + sample_code).';
+
+
+--
+-- Name: COLUMN samples.tank_id; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.samples.tank_id IS 'HBT the sample was filled from.';
+
+
+--
+-- Name: COLUMN samples.filled_on; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.samples.filled_on IS 'First filling day of this batch, HBT and package in the chosen week.';
+
+
+--
+-- Name: COLUMN samples.source_ref; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.samples.source_ref IS 'Test id in DraughtLab, for imported samples.';
+
+
+--
+-- Name: COLUMN samples.guest_beer; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.samples.guest_beer IS 'A beer we did not brew: no batch and no recipe.';
+
+
+--
+-- Name: COLUMN samples.guest_name; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.samples.guest_name IS 'Brewery // Beer, as beer_name() gives it for our own beers. Empty for our own beers.';
+
+
+--
+-- Name: taste_profiles; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.taste_profiles (
+    recipe_group_id uuid NOT NULL,
+    display_name text,
+    is_core boolean DEFAULT false NOT NULL,
+    visual text,
+    aroma text,
+    taste text,
+    mouthfeel text,
+    image_path text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid DEFAULT auth.uid()
+);
+
+
+--
+-- Name: TABLE taste_profiles; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON TABLE sensory.taste_profiles IS 'Target per recipe, for all its versions (recipes.recipe_group_id).';
+
+
+--
+-- Name: COLUMN taste_profiles.display_name; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.taste_profiles.display_name IS 'Name tasters see; empty = default product of the recipe, else the recipe name.';
+
+
+--
+-- Name: COLUMN taste_profiles.image_path; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.taste_profiles.image_path IS 'Picture in storage bucket tasting-images.';
+
+
+--
+-- Name: filled_samples; Type: VIEW; Schema: sensory; Owner: -
+--
+
+CREATE VIEW sensory.filled_samples WITH (security_invoker='true') AS
+ SELECT (date_trunc('week'::text, (fs.filling_date)::timestamp with time zone))::date AS week_start,
+    fs.batch_id,
+    b.batch_number,
+    h.tank_id,
+    tk.code AS tank_code,
+    fs.package_format,
+    min(fs.filling_date) AS filled_on,
+    max(fs.filling_date) AS last_filled_on,
+    b.recipe_id,
+    r.recipe_group_id,
+    sensory.beer_name(b.recipe_id) AS beer_name,
+    COALESCE(tp.is_core, false) AS is_core,
+    tp.image_path,
+    ((NULLIF(btrim(tp.visual), ''::text) IS NOT NULL) AND (NULLIF(btrim(tp.aroma), ''::text) IS NOT NULL) AND (NULLIF(btrim(tp.taste), ''::text) IS NOT NULL) AND (NULLIF(btrim(tp.mouthfeel), ''::text) IS NOT NULL)) AS has_target,
+    ( SELECT array_agg(DISTINCT t.name) AS array_agg
+           FROM (sensory.samples s
+             JOIN sensory.tests t ON ((t.id = s.test_id)))
+          WHERE ((s.batch_id = fs.batch_id) AND (NOT (s.tank_id IS DISTINCT FROM h.tank_id)) AND (s.package_format = fs.package_format))) AS test_names
+   FROM (((((public.filling_sessions fs
+     JOIN public.batches b ON ((b.id = fs.batch_id)))
+     JOIN public.recipes r ON ((r.id = b.recipe_id)))
+     LEFT JOIN public.batch_hbts h ON ((h.id = fs.batch_hbt_id)))
+     LEFT JOIN public.tanks tk ON ((tk.id = h.tank_id)))
+     LEFT JOIN sensory.taste_profiles tp ON ((tp.recipe_group_id = r.recipe_group_id)))
+  WHERE ((fs.package_format = ANY (ARRAY['bottle'::text, 'can'::text])) AND (fs.filling_date IS NOT NULL))
+  GROUP BY ((date_trunc('week'::text, (fs.filling_date)::timestamp with time zone))::date), fs.batch_id, b.batch_number, h.tank_id, tk.code, fs.package_format, b.recipe_id, r.recipe_group_id, tp.is_core, tp.image_path, tp.visual, tp.aroma, tp.taste, tp.mouthfeel;
+
+
+--
+-- Name: programs; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.programs (
+    id bigint NOT NULL,
+    name text NOT NULL,
+    test_type text NOT NULL,
+    sample_source text DEFAULT 'filling'::text NOT NULL,
+    weeks_back integer DEFAULT 1 NOT NULL,
+    is_blind boolean DEFAULT false NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    sort_order integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by uuid DEFAULT auth.uid(),
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT programs_name_check CHECK ((btrim(name) <> ''::text)),
+    CONSTRAINT programs_sample_source_check CHECK (((sample_source = ANY (ARRAY['filling'::text, 'trial'::text])) OR ((sample_source = 'guest'::text) AND (test_type <> 'true_to_brand'::text)))),
+    CONSTRAINT programs_test_type_check CHECK ((test_type = ANY (ARRAY['true_to_brand'::text, 'hedonic'::text, 'description'::text]))),
+    CONSTRAINT programs_weeks_back_check CHECK (((weeks_back >= 0) AND (weeks_back <= 104)))
+);
+
+
+--
+-- Name: TABLE programs; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON TABLE sensory.programs IS 'Why we taste (weekly core beer, warm room, complaint, …). Defaults for a new test.';
+
+
+--
+-- Name: COLUMN programs.weeks_back; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.programs.weeks_back IS 'Filling week proposed for a new test, in weeks before the current one.';
+
+
+--
+-- Name: programs_id_seq; Type: SEQUENCE; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.programs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME sensory.programs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: rating_aromas; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.rating_aromas (
+    id bigint NOT NULL,
+    rating_id bigint NOT NULL,
+    aroma_id bigint,
+    custom_name text,
+    intensity smallint,
+    CONSTRAINT rating_aromas_intensity_check CHECK (((intensity >= 1) AND (intensity <= 10))),
+    CONSTRAINT rating_aromas_one_check CHECK (((aroma_id IS NULL) <> (btrim(COALESCE(custom_name, ''::text)) = ''::text)))
+);
+
+
+--
+-- Name: COLUMN rating_aromas.intensity; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.rating_aromas.intensity IS 'How strong, 1 to 10. Empty: tasted before the slider existed.';
+
+
+--
+-- Name: rating_aromas_id_seq; Type: SEQUENCE; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.rating_aromas ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME sensory.rating_aromas_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: rating_aspects; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.rating_aspects (
+    rating_id bigint NOT NULL,
+    aspect text NOT NULL,
+    is_true_to_brand boolean,
+    score smallint,
+    comment text,
+    CONSTRAINT rating_aspects_aspect_check CHECK ((aspect = ANY (ARRAY['visual'::text, 'aroma'::text, 'taste'::text, 'mouthfeel'::text, 'overall'::text]))),
+    CONSTRAINT rating_aspects_score_check CHECK (((score >= 1) AND (score <= 9)))
+);
+
+
+--
+-- Name: COLUMN rating_aspects.score; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.rating_aspects.score IS 'Hedonic scale: 1 = Dislike Extremely, 5 = Neither Like Nor Dislike, 9 = Like Extremely.';
+
+
+--
+-- Name: rating_attributes; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.rating_attributes (
+    rating_id bigint NOT NULL,
+    attribute_code text NOT NULL,
+    level smallint NOT NULL
+);
+
+
+--
+-- Name: ratings; Type: TABLE; Schema: sensory; Owner: -
+--
+
+CREATE TABLE sensory.ratings (
+    id bigint NOT NULL,
+    sample_id bigint NOT NULL,
+    user_id uuid,
+    submitted_at timestamp with time zone,
+    is_excluded boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    taster_name text,
+    CONSTRAINT ratings_taster_check CHECK (((user_id IS NULL) <> (btrim(COALESCE(taster_name, ''::text)) = ''::text)))
+);
+
+
+--
+-- Name: COLUMN ratings.submitted_at; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.ratings.submitted_at IS 'null = draft: not in the results.';
+
+
+--
+-- Name: COLUMN ratings.is_excluded; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.ratings.is_excluded IS 'Left out of the averages by a test manager.';
+
+
+--
+-- Name: COLUMN ratings.taster_name; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON COLUMN sensory.ratings.taster_name IS 'Taster without an account (imported results); empty when user_id is filled.';
+
+
+--
+-- Name: ratings_id_seq; Type: SEQUENCE; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.ratings ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME sensory.ratings_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: recipe_profiles; Type: VIEW; Schema: sensory; Owner: -
+--
+
+CREATE VIEW sensory.recipe_profiles WITH (security_invoker='true') AS
+ SELECT r.id,
+    r.recipe_group_id,
+    r.name AS recipe_name,
+    r.beer_style,
+    sensory.beer_name(r.id) AS beer_name,
+    tp.display_name,
+    COALESCE(tp.is_core, false) AS is_core,
+    tp.visual,
+    tp.aroma,
+    tp.taste,
+    tp.mouthfeel,
+    tp.image_path,
+    r.flavor_description
+   FROM (public.recipes r
+     LEFT JOIN sensory.taste_profiles tp ON ((tp.recipe_group_id = r.recipe_group_id)))
+  WHERE (r.status = 'active'::text);
+
+
+--
+-- Name: sample_results; Type: VIEW; Schema: sensory; Owner: -
+--
+
+CREATE VIEW sensory.sample_results WITH (security_invoker='true') AS
+ SELECT s.id,
+    s.test_id,
+    t.name AS test_name,
+    t.program_id,
+    pr.name AS program_name,
+    t.opens_on,
+    t.closes_on,
+    s.test_type,
+    r.recipe_group_id,
+    COALESCE(s.guest_name, sensory.beer_name(r.id)) AS beer_name,
+    COALESCE(s.guest_brewery, br.name) AS brewery,
+    ( SELECT tp.image_path
+           FROM sensory.taste_profiles tp
+          WHERE (tp.recipe_group_id = r.recipe_group_id)) AS image_path,
+    s.batch_id,
+    b.batch_number,
+    tk.code AS tank_code,
+    s.package_format,
+    s.filled_on,
+    s.sample_code,
+    ( SELECT count(*) AS count
+           FROM sensory.ratings ra
+          WHERE ((ra.sample_id = s.id) AND (ra.submitted_at IS NOT NULL) AND (NOT ra.is_excluded))) AS tasters,
+    ( SELECT count(*) AS count
+           FROM sensory.ratings ra
+          WHERE ((ra.sample_id = s.id) AND (ra.submitted_at IS NOT NULL) AND ra.is_excluded)) AS left_out,
+    COALESCE(( SELECT jsonb_object_agg(x.aspect, jsonb_build_object('yes', x.yes, 'answered', x.answered, 'score_sum', x.score_sum, 'score_count', x.score_count)) AS jsonb_object_agg
+           FROM ( SELECT a.aspect,
+                    count(*) FILTER (WHERE a.is_true_to_brand) AS yes,
+                    count(a.is_true_to_brand) AS answered,
+                    COALESCE(sum(a.score), (0)::bigint) AS score_sum,
+                    count(a.score) AS score_count
+                   FROM (sensory.ratings ra
+                     JOIN sensory.rating_aspects a ON ((a.rating_id = ra.id)))
+                  WHERE ((ra.sample_id = s.id) AND (ra.submitted_at IS NOT NULL) AND (NOT ra.is_excluded))
+                  GROUP BY a.aspect) x), '{}'::jsonb) AS aspects,
+        CASE
+            WHEN (s.test_type = 'description'::text) THEN jsonb_build_object('aromas', COALESCE(( SELECT jsonb_agg(jsonb_build_object('name', x.name, 'named', x.named, 'scored', x.scored, 'sum', x.total) ORDER BY x.name) AS jsonb_agg
+               FROM ( SELECT COALESCE(l.name, a.custom_name) AS name,
+                        count(*) AS named,
+                        count(a.intensity) AS scored,
+                        COALESCE(sum(a.intensity), (0)::bigint) AS total
+                       FROM ((sensory.ratings ra
+                         JOIN sensory.rating_aromas a ON ((a.rating_id = ra.id)))
+                         LEFT JOIN sensory.aromas l ON ((l.id = a.aroma_id)))
+                      WHERE ((ra.sample_id = s.id) AND (ra.submitted_at IS NOT NULL) AND (NOT ra.is_excluded))
+                      GROUP BY COALESCE(l.name, a.custom_name)) x), '[]'::jsonb), 'attributes', COALESCE(( SELECT jsonb_object_agg(x.attribute_code, jsonb_build_object('count', x.n, 'sum', x.total)) AS jsonb_object_agg
+               FROM ( SELECT a.attribute_code,
+                        count(*) AS n,
+                        sum(a.level) AS total
+                       FROM (sensory.ratings ra
+                         JOIN sensory.rating_attributes a ON ((a.rating_id = ra.id)))
+                      WHERE ((ra.sample_id = s.id) AND (ra.submitted_at IS NOT NULL) AND (NOT ra.is_excluded))
+                      GROUP BY a.attribute_code) x), '{}'::jsonb))
+            ELSE NULL::jsonb
+        END AS profile,
+    (s.guest_name IS NOT NULL) AS is_guest
+   FROM ((((((sensory.samples s
+     JOIN sensory.tests t ON ((t.id = s.test_id)))
+     JOIN sensory.programs pr ON ((pr.id = t.program_id)))
+     LEFT JOIN public.batches b ON ((b.id = s.batch_id)))
+     LEFT JOIN public.tanks tk ON ((tk.id = s.tank_id)))
+     LEFT JOIN public.recipes r ON ((r.id = COALESCE(s.recipe_id, b.recipe_id))))
+     LEFT JOIN public.breweries br ON ((br.id = r.brewery_id)));
+
+
+--
+-- Name: VIEW sample_results; Type: COMMENT; Schema: sensory; Owner: -
+--
+
+COMMENT ON VIEW sensory.sample_results IS 'Tasting result per sample, for the reports and the search in tests. Only readable with edit rights on tasting.';
+
+
+--
+-- Name: samples_id_seq; Type: SEQUENCE; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.samples ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME sensory.samples_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: tests_id_seq; Type: SEQUENCE; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.tests ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME sensory.tests_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: access_tokens access_tokens_pkey; Type: CONSTRAINT; Schema: claude_connector; Owner: -
 --
 
@@ -6129,6 +8166,30 @@ ALTER TABLE ONLY public.batch_ingredients
 
 ALTER TABLE ONLY public.batch_ingredients
     ADD CONSTRAINT batch_ingredients_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: batch_nano_readings batch_nano_readings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_nano_readings
+    ADD CONSTRAINT batch_nano_readings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: batch_nano_runs batch_nano_runs_batch_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_nano_runs
+    ADD CONSTRAINT batch_nano_runs_batch_id_key UNIQUE (batch_id);
+
+
+--
+-- Name: batch_nano_runs batch_nano_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_nano_runs
+    ADD CONSTRAINT batch_nano_runs_pkey PRIMARY KEY (id);
 
 
 --
@@ -6481,6 +8542,158 @@ ALTER TABLE ONLY public.ingredients
 
 ALTER TABLE ONLY public.inventory_audit_log
     ADD CONSTRAINT inventory_audit_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_hbt_decisions lab_hbt_decisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_hbt_decisions
+    ADD CONSTRAINT lab_hbt_decisions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_micro_plates lab_micro_plates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_plates
+    ADD CONSTRAINT lab_micro_plates_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_micro_plates lab_micro_plates_round_id_position_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_plates
+    ADD CONSTRAINT lab_micro_plates_round_id_position_key UNIQUE (round_id, "position");
+
+
+--
+-- Name: lab_micro_plates lab_micro_plates_sample_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_plates
+    ADD CONSTRAINT lab_micro_plates_sample_id_key UNIQUE (sample_id);
+
+
+--
+-- Name: lab_micro_rounds lab_micro_rounds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_rounds
+    ADD CONSTRAINT lab_micro_rounds_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_micro_rounds lab_micro_rounds_plated_on_round_no_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_rounds
+    ADD CONSTRAINT lab_micro_rounds_plated_on_round_no_key UNIQUE (plated_on, round_no);
+
+
+--
+-- Name: lab_parameters lab_parameters_code_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_parameters
+    ADD CONSTRAINT lab_parameters_code_key UNIQUE (code);
+
+
+--
+-- Name: lab_parameters lab_parameters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_parameters
+    ADD CONSTRAINT lab_parameters_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_request_parameters lab_request_parameters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_request_parameters
+    ADD CONSTRAINT lab_request_parameters_pkey PRIMARY KEY (request_id, parameter_id);
+
+
+--
+-- Name: lab_requests lab_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_requests
+    ADD CONSTRAINT lab_requests_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_results lab_results_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_results
+    ADD CONSTRAINT lab_results_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_results lab_results_sample_id_parameter_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_results
+    ADD CONSTRAINT lab_results_sample_id_parameter_id_key UNIQUE (sample_id, parameter_id);
+
+
+--
+-- Name: lab_sample_type_parameters lab_sample_type_parameters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_sample_type_parameters
+    ADD CONSTRAINT lab_sample_type_parameters_pkey PRIMARY KEY (sample_type, parameter_id);
+
+
+--
+-- Name: lab_sample_types lab_sample_types_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_sample_types
+    ADD CONSTRAINT lab_sample_types_pkey PRIMARY KEY (code);
+
+
+--
+-- Name: lab_samples lab_samples_import_ref_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_import_ref_key UNIQUE (import_ref);
+
+
+--
+-- Name: lab_samples lab_samples_lab_request_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_lab_request_id_key UNIQUE (lab_request_id);
+
+
+--
+-- Name: lab_samples lab_samples_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_spec_rules_history lab_spec_rules_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_spec_rules_history
+    ADD CONSTRAINT lab_spec_rules_history_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_spec_rules lab_spec_rules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_spec_rules
+    ADD CONSTRAINT lab_spec_rules_pkey PRIMARY KEY (id);
 
 
 --
@@ -6892,6 +9105,110 @@ ALTER TABLE ONLY public.water_settings
 
 
 --
+-- Name: aroma_links aroma_links_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.aroma_links
+    ADD CONSTRAINT aroma_links_pkey PRIMARY KEY (compound_id, aroma_id);
+
+
+--
+-- Name: aromas aromas_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.aromas
+    ADD CONSTRAINT aromas_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: attributes attributes_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.attributes
+    ADD CONSTRAINT attributes_pkey PRIMARY KEY (code);
+
+
+--
+-- Name: programs programs_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.programs
+    ADD CONSTRAINT programs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: rating_aromas rating_aromas_aroma_key; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.rating_aromas
+    ADD CONSTRAINT rating_aromas_aroma_key UNIQUE (rating_id, aroma_id);
+
+
+--
+-- Name: rating_aromas rating_aromas_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.rating_aromas
+    ADD CONSTRAINT rating_aromas_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: rating_aspects rating_aspects_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.rating_aspects
+    ADD CONSTRAINT rating_aspects_pkey PRIMARY KEY (rating_id, aspect);
+
+
+--
+-- Name: rating_attributes rating_attributes_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.rating_attributes
+    ADD CONSTRAINT rating_attributes_pkey PRIMARY KEY (rating_id, attribute_code);
+
+
+--
+-- Name: ratings ratings_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.ratings
+    ADD CONSTRAINT ratings_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: ratings ratings_sample_user_key; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.ratings
+    ADD CONSTRAINT ratings_sample_user_key UNIQUE (sample_id, user_id);
+
+
+--
+-- Name: samples samples_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.samples
+    ADD CONSTRAINT samples_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: taste_profiles taste_profiles_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.taste_profiles
+    ADD CONSTRAINT taste_profiles_pkey PRIMARY KEY (recipe_group_id);
+
+
+--
+-- Name: tests tests_pkey; Type: CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.tests
+    ADD CONSTRAINT tests_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: query_log_at_idx; Type: INDEX; Schema: claude_connector; Owner: -
 --
 
@@ -7057,6 +9374,13 @@ CREATE INDEX idx_batch_ingredients_ingredient_id ON public.batch_ingredients USI
 --
 
 CREATE INDEX idx_batch_ingredients_recipe_ingredient_id ON public.batch_ingredients USING btree (recipe_ingredient_id);
+
+
+--
+-- Name: idx_batch_nano_readings_batch; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_batch_nano_readings_batch ON public.batch_nano_readings USING btree (batch_id, measured_at);
 
 
 --
@@ -7606,6 +9930,69 @@ CREATE UNIQUE INDEX ingredients_mdrank_code_current_key ON public.ingredients US
 
 
 --
+-- Name: lab_hbt_decisions_batch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lab_hbt_decisions_batch_idx ON public.lab_hbt_decisions USING btree (batch_id);
+
+
+--
+-- Name: lab_hbt_decisions_hbt_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lab_hbt_decisions_hbt_idx ON public.lab_hbt_decisions USING btree (batch_hbt_id, id);
+
+
+--
+-- Name: lab_micro_plates_round_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lab_micro_plates_round_idx ON public.lab_micro_plates USING btree (round_id);
+
+
+--
+-- Name: lab_requests_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lab_requests_open_idx ON public.lab_requests USING btree (batch_id) WHERE (status = 'open'::text);
+
+
+--
+-- Name: lab_results_parameter_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lab_results_parameter_idx ON public.lab_results USING btree (parameter_id, measured_at);
+
+
+--
+-- Name: lab_samples_batch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lab_samples_batch_idx ON public.lab_samples USING btree (batch_id, sampled_at);
+
+
+--
+-- Name: lab_samples_sampled_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lab_samples_sampled_at_idx ON public.lab_samples USING btree (sampled_at);
+
+
+--
+-- Name: lab_spec_rules_history_rule_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lab_spec_rules_history_rule_idx ON public.lab_spec_rules_history USING btree (rule_id);
+
+
+--
+-- Name: lab_spec_rules_parameter_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX lab_spec_rules_parameter_idx ON public.lab_spec_rules USING btree (parameter_id, stage);
+
+
+--
 -- Name: lots_purchase_order_line; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7708,6 +10095,97 @@ CREATE UNIQUE INDEX suppliers_name_lower_key ON public.suppliers USING btree (lo
 --
 
 CREATE UNIQUE INDEX users_initials_key ON public.users USING btree (upper(initials)) WHERE (initials IS NOT NULL);
+
+
+--
+-- Name: aromas_name_key; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE UNIQUE INDEX aromas_name_key ON sensory.aromas USING btree (lower(btrim(name)));
+
+
+--
+-- Name: idx_aroma_links_aroma; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE INDEX idx_aroma_links_aroma ON sensory.aroma_links USING btree (aroma_id);
+
+
+--
+-- Name: idx_aromas_parent; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE INDEX idx_aromas_parent ON sensory.aromas USING btree (parent_id);
+
+
+--
+-- Name: idx_rating_aromas_aroma; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE INDEX idx_rating_aromas_aroma ON sensory.rating_aromas USING btree (aroma_id);
+
+
+--
+-- Name: idx_rating_attributes_code; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE INDEX idx_rating_attributes_code ON sensory.rating_attributes USING btree (attribute_code);
+
+
+--
+-- Name: idx_ratings_user; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE INDEX idx_ratings_user ON sensory.ratings USING btree (user_id);
+
+
+--
+-- Name: idx_samples_batch; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE INDEX idx_samples_batch ON sensory.samples USING btree (batch_id);
+
+
+--
+-- Name: idx_samples_recipe; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE INDEX idx_samples_recipe ON sensory.samples USING btree (recipe_id);
+
+
+--
+-- Name: idx_samples_test; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE INDEX idx_samples_test ON sensory.samples USING btree (test_id);
+
+
+--
+-- Name: idx_tests_program; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE INDEX idx_tests_program ON sensory.tests USING btree (program_id);
+
+
+--
+-- Name: programs_name_key; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE UNIQUE INDEX programs_name_key ON sensory.programs USING btree (lower(btrim(name)));
+
+
+--
+-- Name: ratings_sample_taster_key; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE UNIQUE INDEX ratings_sample_taster_key ON sensory.ratings USING btree (sample_id, lower(btrim(taster_name))) WHERE (taster_name IS NOT NULL);
+
+
+--
+-- Name: samples_source_ref_key; Type: INDEX; Schema: sensory; Owner: -
+--
+
+CREATE UNIQUE INDEX samples_source_ref_key ON sensory.samples USING btree (source_ref) WHERE (source_ref IS NOT NULL);
 
 
 --
@@ -7868,6 +10346,13 @@ CREATE TRIGGER trg_batch_hbts_audit AFTER INSERT OR DELETE OR UPDATE ON public.b
 
 
 --
+-- Name: batch_hbts trg_batch_hbts_release_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_hbts_release_guard BEFORE INSERT OR UPDATE OF released_at, released_by ON public.batch_hbts FOR EACH ROW EXECUTE FUNCTION public.batch_hbts_release_guard();
+
+
+--
 -- Name: batch_hbts trg_batch_hbts_transport_delete; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -7921,6 +10406,34 @@ CREATE TRIGGER trg_batch_ingredients_sync_cellar_steps AFTER INSERT OR DELETE OR
 --
 
 CREATE TRIGGER trg_batch_ingredients_updated_at BEFORE UPDATE ON public.batch_ingredients FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: batch_nano_readings trg_batch_nano_readings_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_nano_readings_audit AFTER INSERT OR DELETE OR UPDATE ON public.batch_nano_readings FOR EACH ROW EXECUTE FUNCTION public.log_batch_change();
+
+
+--
+-- Name: batch_nano_readings trg_batch_nano_readings_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_nano_readings_updated_at BEFORE UPDATE ON public.batch_nano_readings FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: batch_nano_runs trg_batch_nano_runs_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_nano_runs_audit AFTER INSERT OR DELETE OR UPDATE ON public.batch_nano_runs FOR EACH ROW EXECUTE FUNCTION public.log_batch_change();
+
+
+--
+-- Name: batch_nano_runs trg_batch_nano_runs_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_batch_nano_runs_updated_at BEFORE UPDATE ON public.batch_nano_runs FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
@@ -8092,6 +10605,13 @@ CREATE TRIGGER trg_filling_sessions_audit AFTER INSERT OR DELETE OR UPDATE ON pu
 
 
 --
+-- Name: filling_sessions trg_filling_sessions_block_check; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_filling_sessions_block_check BEFORE INSERT OR UPDATE OF batch_hbt_id ON public.filling_sessions FOR EACH ROW EXECUTE FUNCTION public.filling_sessions_block_check();
+
+
+--
 -- Name: filling_sessions trg_filling_sessions_updated_at; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -8131,6 +10651,97 @@ CREATE TRIGGER trg_ingredients_mdrank_codes BEFORE INSERT OR UPDATE OF mdrank_co
 --
 
 CREATE TRIGGER trg_ingredients_updated_at BEFORE UPDATE ON public.ingredients FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: lab_hbt_decisions trg_lab_hbt_decisions_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_hbt_decisions_audit AFTER INSERT OR DELETE OR UPDATE ON public.lab_hbt_decisions FOR EACH ROW EXECUTE FUNCTION public.log_batch_change();
+
+
+--
+-- Name: lab_micro_plates trg_lab_micro_plates_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_micro_plates_audit AFTER INSERT OR DELETE OR UPDATE ON public.lab_micro_plates FOR EACH ROW EXECUTE FUNCTION public.lab_results_audit();
+
+
+--
+-- Name: lab_micro_rounds trg_lab_micro_rounds_stamp; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_micro_rounds_stamp BEFORE UPDATE ON public.lab_micro_rounds FOR EACH ROW EXECUTE FUNCTION public.lab_stamp();
+
+
+--
+-- Name: lab_parameters trg_lab_parameters_stamp; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_parameters_stamp BEFORE INSERT OR UPDATE ON public.lab_parameters FOR EACH ROW EXECUTE FUNCTION public.lab_stamp();
+
+
+--
+-- Name: lab_requests trg_lab_requests_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_requests_audit AFTER INSERT OR DELETE OR UPDATE ON public.lab_requests FOR EACH ROW EXECUTE FUNCTION public.log_batch_change();
+
+
+--
+-- Name: lab_requests trg_lab_requests_stamp; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_requests_stamp BEFORE UPDATE ON public.lab_requests FOR EACH ROW EXECUTE FUNCTION public.lab_stamp();
+
+
+--
+-- Name: lab_results trg_lab_results_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_results_audit AFTER INSERT OR DELETE OR UPDATE ON public.lab_results FOR EACH ROW EXECUTE FUNCTION public.lab_results_audit();
+
+
+--
+-- Name: lab_results trg_lab_results_count; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_results_count BEFORE INSERT OR UPDATE ON public.lab_results FOR EACH ROW EXECUTE FUNCTION public.lab_results_colony_count();
+
+
+--
+-- Name: lab_results trg_lab_results_prepare; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_results_prepare BEFORE INSERT OR UPDATE ON public.lab_results FOR EACH ROW EXECUTE FUNCTION public.lab_results_prepare();
+
+
+--
+-- Name: lab_samples trg_lab_samples_audit; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_samples_audit AFTER INSERT OR DELETE OR UPDATE ON public.lab_samples FOR EACH ROW EXECUTE FUNCTION public.log_batch_change();
+
+
+--
+-- Name: lab_samples trg_lab_samples_stamp; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_samples_stamp BEFORE UPDATE ON public.lab_samples FOR EACH ROW EXECUTE FUNCTION public.lab_stamp();
+
+
+--
+-- Name: lab_spec_rules trg_lab_spec_rules_log; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_spec_rules_log AFTER INSERT OR DELETE OR UPDATE ON public.lab_spec_rules FOR EACH ROW EXECUTE FUNCTION public.lab_spec_rules_log();
+
+
+--
+-- Name: lab_spec_rules trg_lab_spec_rules_stamp; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_spec_rules_stamp BEFORE INSERT OR UPDATE ON public.lab_spec_rules FOR EACH ROW EXECUTE FUNCTION public.lab_stamp();
 
 
 --
@@ -8362,6 +10973,41 @@ CREATE TRIGGER trg_water_settings_log AFTER INSERT OR UPDATE ON public.water_set
 --
 
 CREATE TRIGGER trg_water_settings_stamp BEFORE UPDATE ON public.water_settings FOR EACH ROW EXECUTE FUNCTION public.water_settings_stamp();
+
+
+--
+-- Name: aromas trg_aromas_updated_at; Type: TRIGGER; Schema: sensory; Owner: -
+--
+
+CREATE TRIGGER trg_aromas_updated_at BEFORE UPDATE ON sensory.aromas FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: programs trg_programs_updated_at; Type: TRIGGER; Schema: sensory; Owner: -
+--
+
+CREATE TRIGGER trg_programs_updated_at BEFORE UPDATE ON sensory.programs FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: ratings trg_ratings_updated_at; Type: TRIGGER; Schema: sensory; Owner: -
+--
+
+CREATE TRIGGER trg_ratings_updated_at BEFORE UPDATE ON sensory.ratings FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: taste_profiles trg_taste_profiles_updated_at; Type: TRIGGER; Schema: sensory; Owner: -
+--
+
+CREATE TRIGGER trg_taste_profiles_updated_at BEFORE UPDATE ON sensory.taste_profiles FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: tests trg_tests_updated_at; Type: TRIGGER; Schema: sensory; Owner: -
+--
+
+CREATE TRIGGER trg_tests_updated_at BEFORE UPDATE ON sensory.tests FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
@@ -8714,6 +11360,54 @@ ALTER TABLE ONLY public.batch_ingredients
 
 ALTER TABLE ONLY public.batch_ingredients
     ADD CONSTRAINT batch_ingredients_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: batch_nano_readings batch_nano_readings_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_nano_readings
+    ADD CONSTRAINT batch_nano_readings_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.batches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: batch_nano_readings batch_nano_readings_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_nano_readings
+    ADD CONSTRAINT batch_nano_readings_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: batch_nano_readings batch_nano_readings_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_nano_readings
+    ADD CONSTRAINT batch_nano_readings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: batch_nano_runs batch_nano_runs_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_nano_runs
+    ADD CONSTRAINT batch_nano_runs_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.batches(id) ON DELETE CASCADE;
+
+
+--
+-- Name: batch_nano_runs batch_nano_runs_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_nano_runs
+    ADD CONSTRAINT batch_nano_runs_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: batch_nano_runs batch_nano_runs_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.batch_nano_runs
+    ADD CONSTRAINT batch_nano_runs_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
 
 
 --
@@ -9421,6 +12115,294 @@ ALTER TABLE ONLY public.ingredients
 
 
 --
+-- Name: lab_hbt_decisions lab_hbt_decisions_batch_hbt_id_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_hbt_decisions
+    ADD CONSTRAINT lab_hbt_decisions_batch_hbt_id_batch_id_fkey FOREIGN KEY (batch_hbt_id, batch_id) REFERENCES public.batch_hbts(id, batch_id) ON DELETE CASCADE;
+
+
+--
+-- Name: lab_hbt_decisions lab_hbt_decisions_decided_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_hbt_decisions
+    ADD CONSTRAINT lab_hbt_decisions_decided_by_fkey FOREIGN KEY (decided_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_micro_plates lab_micro_plates_round_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_plates
+    ADD CONSTRAINT lab_micro_plates_round_id_fkey FOREIGN KEY (round_id) REFERENCES public.lab_micro_rounds(id) ON DELETE CASCADE;
+
+
+--
+-- Name: lab_micro_plates lab_micro_plates_sample_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_plates
+    ADD CONSTRAINT lab_micro_plates_sample_id_fkey FOREIGN KEY (sample_id) REFERENCES public.lab_samples(id) ON DELETE CASCADE;
+
+
+--
+-- Name: lab_micro_rounds lab_micro_rounds_counts_entered_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_rounds
+    ADD CONSTRAINT lab_micro_rounds_counts_entered_by_fkey FOREIGN KEY (counts_entered_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_micro_rounds lab_micro_rounds_plated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_rounds
+    ADD CONSTRAINT lab_micro_rounds_plated_by_fkey FOREIGN KEY (plated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_micro_rounds lab_micro_rounds_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_micro_rounds
+    ADD CONSTRAINT lab_micro_rounds_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_parameters lab_parameters_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_parameters
+    ADD CONSTRAINT lab_parameters_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_request_parameters lab_request_parameters_parameter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_request_parameters
+    ADD CONSTRAINT lab_request_parameters_parameter_id_fkey FOREIGN KEY (parameter_id) REFERENCES public.lab_parameters(id);
+
+
+--
+-- Name: lab_request_parameters lab_request_parameters_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_request_parameters
+    ADD CONSTRAINT lab_request_parameters_request_id_fkey FOREIGN KEY (request_id) REFERENCES public.lab_requests(id) ON DELETE CASCADE;
+
+
+--
+-- Name: lab_requests lab_requests_batch_hbt_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_requests
+    ADD CONSTRAINT lab_requests_batch_hbt_id_fkey FOREIGN KEY (batch_hbt_id) REFERENCES public.batch_hbts(id);
+
+
+--
+-- Name: lab_requests lab_requests_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_requests
+    ADD CONSTRAINT lab_requests_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.batches(id);
+
+
+--
+-- Name: lab_requests lab_requests_cancelled_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_requests
+    ADD CONSTRAINT lab_requests_cancelled_by_fkey FOREIGN KEY (cancelled_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_requests lab_requests_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_requests
+    ADD CONSTRAINT lab_requests_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_requests lab_requests_taken_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_requests
+    ADD CONSTRAINT lab_requests_taken_by_fkey FOREIGN KEY (taken_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_requests lab_requests_tank_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_requests
+    ADD CONSTRAINT lab_requests_tank_id_fkey FOREIGN KEY (tank_id) REFERENCES public.tanks(id);
+
+
+--
+-- Name: lab_requests lab_requests_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_requests
+    ADD CONSTRAINT lab_requests_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_results lab_results_measured_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_results
+    ADD CONSTRAINT lab_results_measured_by_fkey FOREIGN KEY (measured_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_results lab_results_parameter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_results
+    ADD CONSTRAINT lab_results_parameter_id_fkey FOREIGN KEY (parameter_id) REFERENCES public.lab_parameters(id);
+
+
+--
+-- Name: lab_results lab_results_sample_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_results
+    ADD CONSTRAINT lab_results_sample_id_fkey FOREIGN KEY (sample_id) REFERENCES public.lab_samples(id) ON DELETE CASCADE;
+
+
+--
+-- Name: lab_results lab_results_spec_rule_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_results
+    ADD CONSTRAINT lab_results_spec_rule_id_fkey FOREIGN KEY (spec_rule_id) REFERENCES public.lab_spec_rules(id) ON DELETE SET NULL;
+
+
+--
+-- Name: lab_results lab_results_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_results
+    ADD CONSTRAINT lab_results_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_sample_type_parameters lab_sample_type_parameters_parameter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_sample_type_parameters
+    ADD CONSTRAINT lab_sample_type_parameters_parameter_id_fkey FOREIGN KEY (parameter_id) REFERENCES public.lab_parameters(id);
+
+
+--
+-- Name: lab_sample_type_parameters lab_sample_type_parameters_sample_type_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_sample_type_parameters
+    ADD CONSTRAINT lab_sample_type_parameters_sample_type_fkey FOREIGN KEY (sample_type) REFERENCES public.lab_sample_types(code) ON UPDATE CASCADE;
+
+
+--
+-- Name: lab_samples lab_samples_batch_hbt_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_batch_hbt_id_fkey FOREIGN KEY (batch_hbt_id) REFERENCES public.batch_hbts(id);
+
+
+--
+-- Name: lab_samples lab_samples_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.batches(id);
+
+
+--
+-- Name: lab_samples lab_samples_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_samples lab_samples_filling_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_filling_session_id_fkey FOREIGN KEY (filling_session_id) REFERENCES public.filling_sessions(id);
+
+
+--
+-- Name: lab_samples lab_samples_lab_request_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_lab_request_id_fkey FOREIGN KEY (lab_request_id) REFERENCES public.lab_requests(id);
+
+
+--
+-- Name: lab_samples lab_samples_sample_type_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_sample_type_fkey FOREIGN KEY (sample_type) REFERENCES public.lab_sample_types(code) ON UPDATE CASCADE;
+
+
+--
+-- Name: lab_samples lab_samples_tank_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_tank_id_fkey FOREIGN KEY (tank_id) REFERENCES public.tanks(id);
+
+
+--
+-- Name: lab_samples lab_samples_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_samples
+    ADD CONSTRAINT lab_samples_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_spec_rules lab_spec_rules_band_parameter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_spec_rules
+    ADD CONSTRAINT lab_spec_rules_band_parameter_id_fkey FOREIGN KEY (band_parameter_id) REFERENCES public.lab_parameters(id);
+
+
+--
+-- Name: lab_spec_rules_history lab_spec_rules_history_changed_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_spec_rules_history
+    ADD CONSTRAINT lab_spec_rules_history_changed_by_fkey FOREIGN KEY (changed_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_spec_rules lab_spec_rules_parameter_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_spec_rules
+    ADD CONSTRAINT lab_spec_rules_parameter_id_fkey FOREIGN KEY (parameter_id) REFERENCES public.lab_parameters(id);
+
+
+--
+-- Name: lab_spec_rules lab_spec_rules_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_spec_rules
+    ADD CONSTRAINT lab_spec_rules_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
 -- Name: lots lots_contract_line_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10101,6 +13083,150 @@ ALTER TABLE ONLY public.water_settings
 
 
 --
+-- Name: aroma_links aroma_links_aroma_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.aroma_links
+    ADD CONSTRAINT aroma_links_aroma_id_fkey FOREIGN KEY (aroma_id) REFERENCES sensory.aromas(id) ON DELETE CASCADE;
+
+
+--
+-- Name: aroma_links aroma_links_compound_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.aroma_links
+    ADD CONSTRAINT aroma_links_compound_id_fkey FOREIGN KEY (compound_id) REFERENCES sensory.aromas(id) ON DELETE CASCADE;
+
+
+--
+-- Name: aromas aromas_parent_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.aromas
+    ADD CONSTRAINT aromas_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES sensory.aromas(id);
+
+
+--
+-- Name: programs programs_created_by_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.programs
+    ADD CONSTRAINT programs_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: rating_aromas rating_aromas_aroma_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.rating_aromas
+    ADD CONSTRAINT rating_aromas_aroma_id_fkey FOREIGN KEY (aroma_id) REFERENCES sensory.aromas(id);
+
+
+--
+-- Name: rating_aromas rating_aromas_rating_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.rating_aromas
+    ADD CONSTRAINT rating_aromas_rating_id_fkey FOREIGN KEY (rating_id) REFERENCES sensory.ratings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: rating_aspects rating_aspects_rating_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.rating_aspects
+    ADD CONSTRAINT rating_aspects_rating_id_fkey FOREIGN KEY (rating_id) REFERENCES sensory.ratings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: rating_attributes rating_attributes_attribute_code_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.rating_attributes
+    ADD CONSTRAINT rating_attributes_attribute_code_fkey FOREIGN KEY (attribute_code) REFERENCES sensory.attributes(code);
+
+
+--
+-- Name: rating_attributes rating_attributes_rating_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.rating_attributes
+    ADD CONSTRAINT rating_attributes_rating_id_fkey FOREIGN KEY (rating_id) REFERENCES sensory.ratings(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ratings ratings_sample_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.ratings
+    ADD CONSTRAINT ratings_sample_id_fkey FOREIGN KEY (sample_id) REFERENCES sensory.samples(id);
+
+
+--
+-- Name: ratings ratings_user_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.ratings
+    ADD CONSTRAINT ratings_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+
+--
+-- Name: samples samples_batch_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.samples
+    ADD CONSTRAINT samples_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES public.batches(id);
+
+
+--
+-- Name: samples samples_recipe_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.samples
+    ADD CONSTRAINT samples_recipe_id_fkey FOREIGN KEY (recipe_id) REFERENCES public.recipes(id);
+
+
+--
+-- Name: samples samples_tank_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.samples
+    ADD CONSTRAINT samples_tank_id_fkey FOREIGN KEY (tank_id) REFERENCES public.tanks(id);
+
+
+--
+-- Name: samples samples_test_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.samples
+    ADD CONSTRAINT samples_test_id_fkey FOREIGN KEY (test_id) REFERENCES sensory.tests(id) ON DELETE CASCADE;
+
+
+--
+-- Name: taste_profiles taste_profiles_updated_by_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.taste_profiles
+    ADD CONSTRAINT taste_profiles_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tests tests_created_by_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.tests
+    ADD CONSTRAINT tests_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: tests tests_program_id_fkey; Type: FK CONSTRAINT; Schema: sensory; Owner: -
+--
+
+ALTER TABLE ONLY sensory.tests
+    ADD CONSTRAINT tests_program_id_fkey FOREIGN KEY (program_id) REFERENCES sensory.programs(id);
+
+
+--
 -- Name: access_tokens; Type: ROW SECURITY; Schema: claude_connector; Owner: -
 --
 
@@ -10402,6 +13528,74 @@ CREATE POLICY batch_ingredients_select ON public.batch_ingredients FOR SELECT TO
 --
 
 CREATE POLICY batch_ingredients_update ON public.batch_ingredients FOR UPDATE TO authenticated USING (( SELECT public.can_edit('batches'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('batches'::text) AS can_edit));
+
+
+--
+-- Name: batch_nano_readings; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.batch_nano_readings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: batch_nano_readings batch_nano_readings_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_nano_readings_delete ON public.batch_nano_readings FOR DELETE TO authenticated USING (( SELECT public.can_edit('batches'::text) AS can_edit));
+
+
+--
+-- Name: batch_nano_readings batch_nano_readings_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_nano_readings_insert ON public.batch_nano_readings FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('batches'::text) AS can_edit));
+
+
+--
+-- Name: batch_nano_readings batch_nano_readings_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_nano_readings_select ON public.batch_nano_readings FOR SELECT TO authenticated USING (( SELECT public.can_view('batches'::text) AS can_view));
+
+
+--
+-- Name: batch_nano_readings batch_nano_readings_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_nano_readings_update ON public.batch_nano_readings FOR UPDATE TO authenticated USING (( SELECT public.can_edit('batches'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('batches'::text) AS can_edit));
+
+
+--
+-- Name: batch_nano_runs; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.batch_nano_runs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: batch_nano_runs batch_nano_runs_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_nano_runs_delete ON public.batch_nano_runs FOR DELETE TO authenticated USING (( SELECT public.can_edit('batches'::text) AS can_edit));
+
+
+--
+-- Name: batch_nano_runs batch_nano_runs_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_nano_runs_insert ON public.batch_nano_runs FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('batches'::text) AS can_edit));
+
+
+--
+-- Name: batch_nano_runs batch_nano_runs_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_nano_runs_select ON public.batch_nano_runs FOR SELECT TO authenticated USING (( SELECT public.can_view('batches'::text) AS can_view));
+
+
+--
+-- Name: batch_nano_runs batch_nano_runs_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY batch_nano_runs_update ON public.batch_nano_runs FOR UPDATE TO authenticated USING (( SELECT public.can_edit('batches'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('batches'::text) AS can_edit));
 
 
 --
@@ -11294,6 +14488,358 @@ ALTER TABLE public.inventory_audit_log ENABLE ROW LEVEL SECURITY;
 --
 
 CREATE POLICY inventory_audit_log_select ON public.inventory_audit_log FOR SELECT TO authenticated USING (( SELECT public.can_view('inventory'::text) AS can_view));
+
+
+--
+-- Name: lab_hbt_decisions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_hbt_decisions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_hbt_decisions lab_hbt_decisions_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_hbt_decisions_select ON public.lab_hbt_decisions FOR SELECT TO authenticated USING ((( SELECT public.can_view('lab'::text) AS can_view) OR ( SELECT public.can_view('batches'::text) AS can_view)));
+
+
+--
+-- Name: lab_micro_plates; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_micro_plates ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_micro_plates lab_micro_plates_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_micro_plates_delete ON public.lab_micro_plates FOR DELETE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_micro_plates lab_micro_plates_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_micro_plates_insert ON public.lab_micro_plates FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_micro_plates lab_micro_plates_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_micro_plates_select ON public.lab_micro_plates FOR SELECT TO authenticated USING ((( SELECT public.can_view('lab'::text) AS can_view) OR ( SELECT public.can_view('batches'::text) AS can_view)));
+
+
+--
+-- Name: lab_micro_plates lab_micro_plates_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_micro_plates_update ON public.lab_micro_plates FOR UPDATE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_micro_rounds; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_micro_rounds ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_micro_rounds lab_micro_rounds_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_micro_rounds_delete ON public.lab_micro_rounds FOR DELETE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_micro_rounds lab_micro_rounds_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_micro_rounds_insert ON public.lab_micro_rounds FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_micro_rounds lab_micro_rounds_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_micro_rounds_select ON public.lab_micro_rounds FOR SELECT TO authenticated USING ((( SELECT public.can_view('lab'::text) AS can_view) OR ( SELECT public.can_view('batches'::text) AS can_view)));
+
+
+--
+-- Name: lab_micro_rounds lab_micro_rounds_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_micro_rounds_update ON public.lab_micro_rounds FOR UPDATE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_parameters; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_parameters ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_parameters lab_parameters_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_parameters_delete ON public.lab_parameters FOR DELETE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_parameters lab_parameters_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_parameters_insert ON public.lab_parameters FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_parameters lab_parameters_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_parameters_select ON public.lab_parameters FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: lab_parameters lab_parameters_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_parameters_update ON public.lab_parameters FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_request_parameters; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_request_parameters ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_request_parameters lab_request_parameters_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_request_parameters_delete ON public.lab_request_parameters FOR DELETE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_request_parameters lab_request_parameters_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_request_parameters_insert ON public.lab_request_parameters FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_request_parameters lab_request_parameters_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_request_parameters_select ON public.lab_request_parameters FOR SELECT TO authenticated USING ((( SELECT public.can_view('lab'::text) AS can_view) OR ( SELECT public.can_view('batches'::text) AS can_view)));
+
+
+--
+-- Name: lab_requests; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_requests ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_requests lab_requests_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_requests_delete ON public.lab_requests FOR DELETE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_requests lab_requests_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_requests_insert ON public.lab_requests FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_requests lab_requests_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_requests_select ON public.lab_requests FOR SELECT TO authenticated USING ((( SELECT public.can_view('lab'::text) AS can_view) OR ( SELECT public.can_view('batches'::text) AS can_view)));
+
+
+--
+-- Name: lab_requests lab_requests_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_requests_update ON public.lab_requests FOR UPDATE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_results; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_results ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_results lab_results_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_results_delete ON public.lab_results FOR DELETE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_results lab_results_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_results_insert ON public.lab_results FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_results lab_results_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_results_select ON public.lab_results FOR SELECT TO authenticated USING ((( SELECT public.can_view('lab'::text) AS can_view) OR ( SELECT public.can_view('batches'::text) AS can_view)));
+
+
+--
+-- Name: lab_results lab_results_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_results_update ON public.lab_results FOR UPDATE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_sample_type_parameters; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_sample_type_parameters ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_sample_type_parameters lab_sample_type_parameters_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_sample_type_parameters_delete ON public.lab_sample_type_parameters FOR DELETE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_sample_type_parameters lab_sample_type_parameters_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_sample_type_parameters_insert ON public.lab_sample_type_parameters FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_sample_type_parameters lab_sample_type_parameters_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_sample_type_parameters_select ON public.lab_sample_type_parameters FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: lab_sample_types; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_sample_types ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_sample_types lab_sample_types_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_sample_types_delete ON public.lab_sample_types FOR DELETE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_sample_types lab_sample_types_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_sample_types_insert ON public.lab_sample_types FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_sample_types lab_sample_types_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_sample_types_select ON public.lab_sample_types FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: lab_sample_types lab_sample_types_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_sample_types_update ON public.lab_sample_types FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_samples; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_samples ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_samples lab_samples_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_samples_delete ON public.lab_samples FOR DELETE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_samples lab_samples_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_samples_insert ON public.lab_samples FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_samples lab_samples_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_samples_select ON public.lab_samples FOR SELECT TO authenticated USING ((( SELECT public.can_view('lab'::text) AS can_view) OR ( SELECT public.can_view('batches'::text) AS can_view)));
+
+
+--
+-- Name: lab_samples lab_samples_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_samples_update ON public.lab_samples FOR UPDATE TO authenticated USING (( SELECT public.can_edit('lab'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('lab'::text) AS can_edit));
+
+
+--
+-- Name: lab_spec_rules; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_spec_rules ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_spec_rules lab_spec_rules_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_spec_rules_delete ON public.lab_spec_rules FOR DELETE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_spec_rules_history; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_spec_rules_history ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_spec_rules_history lab_spec_rules_history_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_spec_rules_history_select ON public.lab_spec_rules_history FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: lab_spec_rules lab_spec_rules_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_spec_rules_insert ON public.lab_spec_rules FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_spec_rules lab_spec_rules_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_spec_rules_select ON public.lab_spec_rules FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: lab_spec_rules lab_spec_rules_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_spec_rules_update ON public.lab_spec_rules FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
 
 
 --
@@ -12531,6 +16077,282 @@ CREATE POLICY water_settings_update ON public.water_settings FOR UPDATE USING ((
 
 
 --
+-- Name: aroma_links; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.aroma_links ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: aroma_links aroma_links_delete; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY aroma_links_delete ON sensory.aroma_links FOR DELETE TO authenticated USING (( SELECT public.can_delete('tasting'::text) AS can_delete));
+
+
+--
+-- Name: aroma_links aroma_links_insert; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY aroma_links_insert ON sensory.aroma_links FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: aroma_links aroma_links_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY aroma_links_select ON sensory.aroma_links FOR SELECT TO authenticated USING ((( SELECT public.can_view('tasting'::text) AS can_view) OR ( SELECT public.can_view('recipes'::text) AS can_view)));
+
+
+--
+-- Name: aroma_links aroma_links_update; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY aroma_links_update ON sensory.aroma_links FOR UPDATE TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: aromas; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.aromas ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: aromas aromas_delete; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY aromas_delete ON sensory.aromas FOR DELETE TO authenticated USING (( SELECT public.can_delete('tasting'::text) AS can_delete));
+
+
+--
+-- Name: aromas aromas_insert; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY aromas_insert ON sensory.aromas FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: aromas aromas_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY aromas_select ON sensory.aromas FOR SELECT TO authenticated USING ((( SELECT public.can_view('tasting'::text) AS can_view) OR ( SELECT public.can_view('recipes'::text) AS can_view)));
+
+
+--
+-- Name: aromas aromas_update; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY aromas_update ON sensory.aromas FOR UPDATE TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: attributes; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.attributes ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: attributes attributes_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY attributes_select ON sensory.attributes FOR SELECT TO authenticated USING (( SELECT public.can_view('tasting'::text) AS can_view));
+
+
+--
+-- Name: programs; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.programs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: programs programs_delete; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY programs_delete ON sensory.programs FOR DELETE TO authenticated USING (( SELECT public.can_delete('tasting'::text) AS can_delete));
+
+
+--
+-- Name: programs programs_insert; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY programs_insert ON sensory.programs FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: programs programs_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY programs_select ON sensory.programs FOR SELECT TO authenticated USING ((( SELECT public.can_view('tasting'::text) AS can_view) OR ( SELECT public.can_view('recipes'::text) AS can_view)));
+
+
+--
+-- Name: programs programs_update; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY programs_update ON sensory.programs FOR UPDATE TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: rating_aromas; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.rating_aromas ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: rating_aromas rating_aromas_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY rating_aromas_select ON sensory.rating_aromas FOR SELECT TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: rating_aspects; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.rating_aspects ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: rating_aspects rating_aspects_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY rating_aspects_select ON sensory.rating_aspects FOR SELECT TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: rating_attributes; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.rating_attributes ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: rating_attributes rating_attributes_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY rating_attributes_select ON sensory.rating_attributes FOR SELECT TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: ratings; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.ratings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: ratings ratings_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY ratings_select ON sensory.ratings FOR SELECT TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: ratings ratings_update; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY ratings_update ON sensory.ratings FOR UPDATE TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: samples; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.samples ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: samples samples_delete; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY samples_delete ON sensory.samples FOR DELETE TO authenticated USING (( SELECT public.can_delete('tasting'::text) AS can_delete));
+
+
+--
+-- Name: samples samples_insert; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY samples_insert ON sensory.samples FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: samples samples_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY samples_select ON sensory.samples FOR SELECT TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: samples samples_update; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY samples_update ON sensory.samples FOR UPDATE TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: taste_profiles; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.taste_profiles ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: taste_profiles taste_profiles_delete; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY taste_profiles_delete ON sensory.taste_profiles FOR DELETE TO authenticated USING (( SELECT public.can_delete('tasting'::text) AS can_delete));
+
+
+--
+-- Name: taste_profiles taste_profiles_insert; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY taste_profiles_insert ON sensory.taste_profiles FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: taste_profiles taste_profiles_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY taste_profiles_select ON sensory.taste_profiles FOR SELECT TO authenticated USING ((( SELECT public.can_view('tasting'::text) AS can_view) OR ( SELECT public.can_view('recipes'::text) AS can_view)));
+
+
+--
+-- Name: taste_profiles taste_profiles_update; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY taste_profiles_update ON sensory.taste_profiles FOR UPDATE TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: tests; Type: ROW SECURITY; Schema: sensory; Owner: -
+--
+
+ALTER TABLE sensory.tests ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: tests tests_delete; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY tests_delete ON sensory.tests FOR DELETE TO authenticated USING (( SELECT public.can_delete('tasting'::text) AS can_delete));
+
+
+--
+-- Name: tests tests_insert; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY tests_insert ON sensory.tests FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: tests tests_select; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY tests_select ON sensory.tests FOR SELECT TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
+-- Name: tests tests_update; Type: POLICY; Schema: sensory; Owner: -
+--
+
+CREATE POLICY tests_update ON sensory.tests FOR UPDATE TO authenticated USING (( SELECT public.can_edit('tasting'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('tasting'::text) AS can_edit));
+
+
+--
 -- Name: SCHEMA claude_connector; Type: ACL; Schema: -; Owner: -
 --
 
@@ -12546,6 +16368,15 @@ GRANT USAGE ON SCHEMA public TO anon;
 GRANT USAGE ON SCHEMA public TO authenticated;
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT USAGE ON SCHEMA public TO claude_reader;
+
+
+--
+-- Name: SCHEMA sensory; Type: ACL; Schema: -; Owner: -
+--
+
+GRANT USAGE ON SCHEMA sensory TO authenticated;
+GRANT USAGE ON SCHEMA sensory TO service_role;
+GRANT USAGE ON SCHEMA sensory TO claude_reader;
 
 
 --
@@ -12606,6 +16437,15 @@ GRANT SELECT ON TABLE public.batch_cellar_steps TO claude_reader;
 REVOKE ALL ON FUNCTION public.batch_cellar_step_lines_gone(p_step public.batch_cellar_steps) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.batch_cellar_step_lines_gone(p_step public.batch_cellar_steps) TO service_role;
 GRANT ALL ON FUNCTION public.batch_cellar_step_lines_gone(p_step public.batch_cellar_steps) TO authenticated;
+
+
+--
+-- Name: FUNCTION batch_hbts_release_guard(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.batch_hbts_release_guard() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.batch_hbts_release_guard() TO service_role;
+GRANT ALL ON FUNCTION public.batch_hbts_release_guard() TO authenticated;
 
 
 --
@@ -12749,6 +16589,15 @@ GRANT ALL ON FUNCTION public.edit_lock_ttl() TO authenticated;
 
 
 --
+-- Name: FUNCTION filling_sessions_block_check(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.filling_sessions_block_check() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.filling_sessions_block_check() TO service_role;
+GRANT ALL ON FUNCTION public.filling_sessions_block_check() TO authenticated;
+
+
+--
 -- Name: FUNCTION generate_recipe_cellar_steps(p_recipe_id bigint, p_reset_order boolean); Type: ACL; Schema: public; Owner: -
 --
 
@@ -12764,6 +16613,124 @@ GRANT ALL ON FUNCTION public.generate_recipe_cellar_steps(p_recipe_id bigint, p_
 REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.is_admin() TO service_role;
 GRANT ALL ON FUNCTION public.is_admin() TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_hbt_decide(p_batch_hbt_id bigint, p_decision text, p_reason text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_hbt_decide(p_batch_hbt_id bigint, p_decision text, p_reason text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_hbt_decide(p_batch_hbt_id bigint, p_decision text, p_reason text) TO service_role;
+GRANT ALL ON FUNCTION public.lab_hbt_decide(p_batch_hbt_id bigint, p_decision text, p_reason text) TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_hbt_state(p_batch_hbt_id bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_hbt_state(p_batch_hbt_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_hbt_state(p_batch_hbt_id bigint) TO service_role;
+GRANT ALL ON FUNCTION public.lab_hbt_state(p_batch_hbt_id bigint) TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_import_samples(p_samples jsonb); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_import_samples(p_samples jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_import_samples(p_samples jsonb) TO service_role;
+GRANT ALL ON FUNCTION public.lab_import_samples(p_samples jsonb) TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_judge(p_value_type text, p_value_number numeric, p_value_bool boolean, p_tl_low numeric, p_cl_low numeric, p_cl_high numeric, p_tl_high numeric); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_judge(p_value_type text, p_value_number numeric, p_value_bool boolean, p_tl_low numeric, p_cl_low numeric, p_cl_high numeric, p_tl_high numeric) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_judge(p_value_type text, p_value_number numeric, p_value_bool boolean, p_tl_low numeric, p_cl_low numeric, p_cl_high numeric, p_tl_high numeric) TO service_role;
+GRANT ALL ON FUNCTION public.lab_judge(p_value_type text, p_value_number numeric, p_value_bool boolean, p_tl_low numeric, p_cl_low numeric, p_cl_high numeric, p_tl_high numeric) TO authenticated;
+GRANT ALL ON FUNCTION public.lab_judge(p_value_type text, p_value_number numeric, p_value_bool boolean, p_tl_low numeric, p_cl_low numeric, p_cl_high numeric, p_tl_high numeric) TO claude_reader;
+
+
+--
+-- Name: FUNCTION lab_micro_delete_round(p_round_id bigint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_micro_delete_round(p_round_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_micro_delete_round(p_round_id bigint) TO service_role;
+GRANT ALL ON FUNCTION public.lab_micro_delete_round(p_round_id bigint) TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_micro_start_round(p_plated_on date, p_samples jsonb, p_read_on date); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_micro_start_round(p_plated_on date, p_samples jsonb, p_read_on date) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_micro_start_round(p_plated_on date, p_samples jsonb, p_read_on date) TO service_role;
+GRANT ALL ON FUNCTION public.lab_micro_start_round(p_plated_on date, p_samples jsonb, p_read_on date) TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_request_taken(p_request_id bigint, p_sampled_at timestamp with time zone, p_comment text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_request_taken(p_request_id bigint, p_sampled_at timestamp with time zone, p_comment text) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_request_taken(p_request_id bigint, p_sampled_at timestamp with time zone, p_comment text) TO service_role;
+GRANT ALL ON FUNCTION public.lab_request_taken(p_request_id bigint, p_sampled_at timestamp with time zone, p_comment text) TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_results_audit(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_results_audit() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_results_audit() TO service_role;
+
+
+--
+-- Name: FUNCTION lab_results_colony_count(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_results_colony_count() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_results_colony_count() TO service_role;
+GRANT ALL ON FUNCTION public.lab_results_colony_count() TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_results_prepare(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_results_prepare() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_results_prepare() TO service_role;
+GRANT ALL ON FUNCTION public.lab_results_prepare() TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_spec_limits(p_parameter_id bigint, p_stage text, p_recipe_id bigint, p_package_type text, p_beer_group smallint); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_spec_limits(p_parameter_id bigint, p_stage text, p_recipe_id bigint, p_package_type text, p_beer_group smallint) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_spec_limits(p_parameter_id bigint, p_stage text, p_recipe_id bigint, p_package_type text, p_beer_group smallint) TO service_role;
+GRANT ALL ON FUNCTION public.lab_spec_limits(p_parameter_id bigint, p_stage text, p_recipe_id bigint, p_package_type text, p_beer_group smallint) TO authenticated;
+GRANT ALL ON FUNCTION public.lab_spec_limits(p_parameter_id bigint, p_stage text, p_recipe_id bigint, p_package_type text, p_beer_group smallint) TO claude_reader;
+
+
+--
+-- Name: FUNCTION lab_spec_rules_log(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_spec_rules_log() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_spec_rules_log() TO service_role;
+GRANT ALL ON FUNCTION public.lab_spec_rules_log() TO authenticated;
+
+
+--
+-- Name: FUNCTION lab_stamp(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lab_stamp() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.lab_stamp() TO service_role;
+GRANT ALL ON FUNCTION public.lab_stamp() TO authenticated;
 
 
 --
@@ -13214,6 +17181,107 @@ GRANT ALL ON FUNCTION public.water_settings_stamp() TO service_role;
 
 
 --
+-- Name: FUNCTION attendance(p_from date, p_to date); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.attendance(p_from date, p_to date) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.attendance(p_from date, p_to date) TO authenticated;
+GRANT ALL ON FUNCTION sensory.attendance(p_from date, p_to date) TO service_role;
+
+
+--
+-- Name: FUNCTION beer_name(p_recipe_id bigint); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.beer_name(p_recipe_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.beer_name(p_recipe_id bigint) TO authenticated;
+GRANT ALL ON FUNCTION sensory.beer_name(p_recipe_id bigint) TO service_role;
+GRANT ALL ON FUNCTION sensory.beer_name(p_recipe_id bigint) TO claude_reader;
+
+
+--
+-- Name: FUNCTION delete_test(p_test_id bigint); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.delete_test(p_test_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.delete_test(p_test_id bigint) TO authenticated;
+GRANT ALL ON FUNCTION sensory.delete_test(p_test_id bigint) TO service_role;
+
+
+--
+-- Name: FUNCTION import_test(p_test jsonb); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.import_test(p_test jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.import_test(p_test jsonb) TO authenticated;
+GRANT ALL ON FUNCTION sensory.import_test(p_test jsonb) TO service_role;
+
+
+--
+-- Name: TABLE tests; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE sensory.tests TO authenticated;
+GRANT ALL ON TABLE sensory.tests TO service_role;
+GRANT SELECT ON TABLE sensory.tests TO claude_reader;
+
+
+--
+-- Name: FUNCTION is_test_open(p_test sensory.tests); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.is_test_open(p_test sensory.tests) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.is_test_open(p_test sensory.tests) TO authenticated;
+GRANT ALL ON FUNCTION sensory.is_test_open(p_test sensory.tests) TO service_role;
+GRANT ALL ON FUNCTION sensory.is_test_open(p_test sensory.tests) TO claude_reader;
+
+
+--
+-- Name: FUNCTION my_tests(p_closed boolean); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.my_tests(p_closed boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.my_tests(p_closed boolean) TO authenticated;
+GRANT ALL ON FUNCTION sensory.my_tests(p_closed boolean) TO service_role;
+
+
+--
+-- Name: FUNCTION rating_json(p_rating_id bigint); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.rating_json(p_rating_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.rating_json(p_rating_id bigint) TO authenticated;
+GRANT ALL ON FUNCTION sensory.rating_json(p_rating_id bigint) TO service_role;
+
+
+--
+-- Name: FUNCTION save_rating(p_sample_id bigint, p_rating jsonb, p_submit boolean); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.save_rating(p_sample_id bigint, p_rating jsonb, p_submit boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.save_rating(p_sample_id bigint, p_rating jsonb, p_submit boolean) TO authenticated;
+GRANT ALL ON FUNCTION sensory.save_rating(p_sample_id bigint, p_rating jsonb, p_submit boolean) TO service_role;
+
+
+--
+-- Name: FUNCTION save_test(p_test jsonb, p_samples jsonb); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.save_test(p_test jsonb, p_samples jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.save_test(p_test jsonb, p_samples jsonb) TO authenticated;
+GRANT ALL ON FUNCTION sensory.save_test(p_test jsonb, p_samples jsonb) TO service_role;
+
+
+--
+-- Name: FUNCTION test_results(p_test_id bigint); Type: ACL; Schema: sensory; Owner: -
+--
+
+REVOKE ALL ON FUNCTION sensory.test_results(p_test_id bigint) FROM PUBLIC;
+GRANT ALL ON FUNCTION sensory.test_results(p_test_id bigint) TO authenticated;
+GRANT ALL ON FUNCTION sensory.test_results(p_test_id bigint) TO service_role;
+
+
+--
 -- Name: COLUMN access_tokens.id; Type: ACL; Schema: claude_connector; Owner: -
 --
 
@@ -13415,6 +17483,40 @@ GRANT SELECT ON TABLE public.batch_ingredients TO claude_reader;
 
 GRANT SELECT,USAGE ON SEQUENCE public.batch_ingredients_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.batch_ingredients_id_seq TO service_role;
+
+
+--
+-- Name: TABLE batch_nano_readings; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.batch_nano_readings TO authenticated;
+GRANT ALL ON TABLE public.batch_nano_readings TO service_role;
+GRANT SELECT ON TABLE public.batch_nano_readings TO claude_reader;
+
+
+--
+-- Name: SEQUENCE batch_nano_readings_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.batch_nano_readings_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.batch_nano_readings_id_seq TO service_role;
+
+
+--
+-- Name: TABLE batch_nano_runs; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.batch_nano_runs TO authenticated;
+GRANT ALL ON TABLE public.batch_nano_runs TO service_role;
+GRANT SELECT ON TABLE public.batch_nano_runs TO claude_reader;
+
+
+--
+-- Name: SEQUENCE batch_nano_runs_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.batch_nano_runs_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.batch_nano_runs_id_seq TO service_role;
 
 
 --
@@ -13958,6 +18060,186 @@ GRANT ALL ON SEQUENCE public.inventory_audit_log_id_seq TO service_role;
 
 
 --
+-- Name: TABLE lab_hbt_decisions; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.lab_hbt_decisions TO authenticated;
+GRANT ALL ON TABLE public.lab_hbt_decisions TO service_role;
+GRANT SELECT ON TABLE public.lab_hbt_decisions TO claude_reader;
+
+
+--
+-- Name: SEQUENCE lab_hbt_decisions_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_hbt_decisions_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_hbt_decisions_id_seq TO service_role;
+
+
+--
+-- Name: TABLE lab_micro_plates; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_micro_plates TO authenticated;
+GRANT ALL ON TABLE public.lab_micro_plates TO service_role;
+GRANT SELECT ON TABLE public.lab_micro_plates TO claude_reader;
+
+
+--
+-- Name: SEQUENCE lab_micro_plates_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_micro_plates_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_micro_plates_id_seq TO service_role;
+
+
+--
+-- Name: TABLE lab_micro_rounds; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_micro_rounds TO authenticated;
+GRANT ALL ON TABLE public.lab_micro_rounds TO service_role;
+GRANT SELECT ON TABLE public.lab_micro_rounds TO claude_reader;
+
+
+--
+-- Name: SEQUENCE lab_micro_rounds_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_micro_rounds_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_micro_rounds_id_seq TO service_role;
+
+
+--
+-- Name: TABLE lab_parameters; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_parameters TO authenticated;
+GRANT ALL ON TABLE public.lab_parameters TO service_role;
+GRANT SELECT ON TABLE public.lab_parameters TO claude_reader;
+
+
+--
+-- Name: SEQUENCE lab_parameters_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_parameters_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_parameters_id_seq TO service_role;
+
+
+--
+-- Name: TABLE lab_request_parameters; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_request_parameters TO authenticated;
+GRANT ALL ON TABLE public.lab_request_parameters TO service_role;
+GRANT SELECT ON TABLE public.lab_request_parameters TO claude_reader;
+
+
+--
+-- Name: TABLE lab_requests; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_requests TO authenticated;
+GRANT ALL ON TABLE public.lab_requests TO service_role;
+GRANT SELECT ON TABLE public.lab_requests TO claude_reader;
+
+
+--
+-- Name: SEQUENCE lab_requests_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_requests_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_requests_id_seq TO service_role;
+
+
+--
+-- Name: TABLE lab_results; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_results TO authenticated;
+GRANT ALL ON TABLE public.lab_results TO service_role;
+GRANT SELECT ON TABLE public.lab_results TO claude_reader;
+
+
+--
+-- Name: SEQUENCE lab_results_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_results_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_results_id_seq TO service_role;
+
+
+--
+-- Name: TABLE lab_sample_type_parameters; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_sample_type_parameters TO authenticated;
+GRANT ALL ON TABLE public.lab_sample_type_parameters TO service_role;
+GRANT SELECT ON TABLE public.lab_sample_type_parameters TO claude_reader;
+
+
+--
+-- Name: TABLE lab_sample_types; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_sample_types TO authenticated;
+GRANT ALL ON TABLE public.lab_sample_types TO service_role;
+GRANT SELECT ON TABLE public.lab_sample_types TO claude_reader;
+
+
+--
+-- Name: TABLE lab_samples; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_samples TO authenticated;
+GRANT ALL ON TABLE public.lab_samples TO service_role;
+GRANT SELECT ON TABLE public.lab_samples TO claude_reader;
+
+
+--
+-- Name: SEQUENCE lab_samples_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_samples_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_samples_id_seq TO service_role;
+
+
+--
+-- Name: TABLE lab_spec_rules; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_spec_rules TO authenticated;
+GRANT ALL ON TABLE public.lab_spec_rules TO service_role;
+GRANT SELECT ON TABLE public.lab_spec_rules TO claude_reader;
+
+
+--
+-- Name: TABLE lab_spec_rules_history; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT ON TABLE public.lab_spec_rules_history TO authenticated;
+GRANT ALL ON TABLE public.lab_spec_rules_history TO service_role;
+GRANT SELECT ON TABLE public.lab_spec_rules_history TO claude_reader;
+
+
+--
+-- Name: SEQUENCE lab_spec_rules_history_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_spec_rules_history_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_spec_rules_history_id_seq TO service_role;
+
+
+--
+-- Name: SEQUENCE lab_spec_rules_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_spec_rules_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_spec_rules_id_seq TO service_role;
+
+
+--
 -- Name: TABLE stock_movements; Type: ACL; Schema: public; Owner: -
 --
 
@@ -14472,6 +18754,165 @@ GRANT SELECT ON TABLE public.water_settings_history TO claude_reader;
 
 GRANT SELECT,USAGE ON SEQUENCE public.water_settings_history_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.water_settings_history_id_seq TO service_role;
+
+
+--
+-- Name: TABLE aroma_links; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE sensory.aroma_links TO authenticated;
+GRANT ALL ON TABLE sensory.aroma_links TO service_role;
+GRANT SELECT ON TABLE sensory.aroma_links TO claude_reader;
+
+
+--
+-- Name: TABLE aromas; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE sensory.aromas TO authenticated;
+GRANT ALL ON TABLE sensory.aromas TO service_role;
+GRANT SELECT ON TABLE sensory.aromas TO claude_reader;
+
+
+--
+-- Name: TABLE attributes; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT ON TABLE sensory.attributes TO authenticated;
+GRANT ALL ON TABLE sensory.attributes TO service_role;
+GRANT SELECT ON TABLE sensory.attributes TO claude_reader;
+
+
+--
+-- Name: TABLE samples; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE sensory.samples TO authenticated;
+GRANT ALL ON TABLE sensory.samples TO service_role;
+GRANT SELECT ON TABLE sensory.samples TO claude_reader;
+
+
+--
+-- Name: TABLE taste_profiles; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE sensory.taste_profiles TO authenticated;
+GRANT ALL ON TABLE sensory.taste_profiles TO service_role;
+GRANT SELECT ON TABLE sensory.taste_profiles TO claude_reader;
+
+
+--
+-- Name: TABLE filled_samples; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT ON TABLE sensory.filled_samples TO authenticated;
+GRANT SELECT ON TABLE sensory.filled_samples TO service_role;
+GRANT SELECT ON TABLE sensory.filled_samples TO claude_reader;
+
+
+--
+-- Name: TABLE programs; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE sensory.programs TO authenticated;
+GRANT ALL ON TABLE sensory.programs TO service_role;
+GRANT SELECT ON TABLE sensory.programs TO claude_reader;
+
+
+--
+-- Name: TABLE rating_aromas; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT ON TABLE sensory.rating_aromas TO authenticated;
+GRANT ALL ON TABLE sensory.rating_aromas TO service_role;
+GRANT SELECT ON TABLE sensory.rating_aromas TO claude_reader;
+
+
+--
+-- Name: TABLE rating_aspects; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT ON TABLE sensory.rating_aspects TO authenticated;
+GRANT ALL ON TABLE sensory.rating_aspects TO service_role;
+GRANT SELECT ON TABLE sensory.rating_aspects TO claude_reader;
+
+
+--
+-- Name: TABLE rating_attributes; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT ON TABLE sensory.rating_attributes TO authenticated;
+GRANT ALL ON TABLE sensory.rating_attributes TO service_role;
+GRANT SELECT ON TABLE sensory.rating_attributes TO claude_reader;
+
+
+--
+-- Name: TABLE ratings; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT ON TABLE sensory.ratings TO authenticated;
+GRANT ALL ON TABLE sensory.ratings TO service_role;
+
+
+--
+-- Name: COLUMN ratings.id; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT(id) ON TABLE sensory.ratings TO claude_reader;
+
+
+--
+-- Name: COLUMN ratings.sample_id; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT(sample_id) ON TABLE sensory.ratings TO claude_reader;
+
+
+--
+-- Name: COLUMN ratings.submitted_at; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT(submitted_at) ON TABLE sensory.ratings TO claude_reader;
+
+
+--
+-- Name: COLUMN ratings.is_excluded; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT UPDATE(is_excluded) ON TABLE sensory.ratings TO authenticated;
+GRANT SELECT(is_excluded) ON TABLE sensory.ratings TO claude_reader;
+
+
+--
+-- Name: COLUMN ratings.created_at; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT(created_at) ON TABLE sensory.ratings TO claude_reader;
+
+
+--
+-- Name: COLUMN ratings.updated_at; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT(updated_at) ON TABLE sensory.ratings TO claude_reader;
+
+
+--
+-- Name: TABLE recipe_profiles; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT ON TABLE sensory.recipe_profiles TO authenticated;
+GRANT SELECT ON TABLE sensory.recipe_profiles TO service_role;
+GRANT SELECT ON TABLE sensory.recipe_profiles TO claude_reader;
+
+
+--
+-- Name: TABLE sample_results; Type: ACL; Schema: sensory; Owner: -
+--
+
+GRANT SELECT ON TABLE sensory.sample_results TO authenticated;
+GRANT SELECT ON TABLE sensory.sample_results TO service_role;
+GRANT SELECT ON TABLE sensory.sample_results TO claude_reader;
 
 
 --
