@@ -228,7 +228,7 @@ async function showAdditionLotsDialog(opts) {
             <span class="pk-need">${line.need && line.need.q > 0 ? `Calculated <b>${escapeHtml(formatAmount(line.need))}</b>` : 'No amount in the recipe · <b>type what you added</b>'}</span></div>
           ${choices.length ? `<table class="pk-lots"><tbody>${rowHtml}</tbody></table>
             <div class="pk-add-row"><button class="br-ghost" type="button" data-al-add="${line.id}">+ Lot</button></div>`
-            : '<div class="pk-msg err">No lot of this ingredient in stock. Book it in first (Inventory › Book in material).</div>'}</div>`;
+            : '<div class="pk-msg err">No lot of this ingredient in stock. Book it in first (Inventory › Stock overview › Book in material).</div>'}</div>`;
       }).join('');
       overlay.innerHTML = `<div class="br-dialog pk-dialog single" role="dialog" aria-modal="true" aria-labelledby="al-title">
         <div class="br-dialog-title" id="al-title">${escapeHtml(opts.title)}</div>

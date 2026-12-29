@@ -53,12 +53,13 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Suppliers & brewers', href: 'suppliers.html', description: 'The suppliers of our materials and the breweries we brew for.', moduleKey: 'suppliers' },
   ]},
   { naam: 'Inventory', items: [
-      { naam: 'Stock overview', href: 'voorraad-overzicht.html', description: 'Current stock, low-stock alerts and projected shortages.', moduleKey: 'inventory' },
-      { naam: 'Book in material', href: 'voorraad-inboeken.html', description: 'Book in deliveries of raw materials.', moduleKey: 'inventory' },
-      { naam: 'Book out material', href: 'voorraad-uitboeken.html', description: 'Book out Cellar additions / Yeast / off-recipe usage, and accounting sign-off.', moduleKey: 'inventory' },
+      // Book in material has no menu item of its own (29-12-2026): it opens from the
+      // Stock overview ("+ Book in material") and from Ordering ("Book in" per line).
+      { naam: 'Stock overview', href: 'voorraad-overzicht.html', description: 'Current stock, low-stock alerts and projected shortages; book in material from here.', pages: ['voorraad-inboeken.html', 'stock-bookings.html'], moduleKey: 'inventory' },
+      { naam: 'Manual booking', href: 'voorraad-uitboeken.html', description: 'Book out material by hand: batch additions, spoilage, corrections and material on loan.', moduleKey: 'inventory' },
+      { naam: 'Accounting sign-off', href: 'voorraad-uitboeken.html#accounting', description: 'Sign off the book-outs per month for the accounts.', moduleKey: 'inventory' },
       // Ordering: two pages with folder tabs (Order materials / Ordered materials)
-      { naam: 'Ordering', href: 'order-materials.html', description: 'Order materials at a supplier (the email opens in Outlook), follow what is still to come and book deliveries in.', pages: ['ordered-materials.html'], moduleKey: 'inventory' },
-      { naam: 'Contracts', href: 'contracts.html', description: 'Contracts for raw materials, and what is left of them.', moduleKey: 'inventory' },
+      { naam: 'Ordering', href: 'order-materials.html', description: 'Order materials at a supplier (the email opens in Outlook), follow what is still to come, book deliveries in and keep the contracts.', pages: ['ordered-materials.html', 'contracts.html'], moduleKey: 'inventory' },
       { naam: 'Consumption forecast', href: 'verbruiksprognose.html', description: 'Raw material consumption based on the brew planning.', moduleKey: 'brewing_planning' },
   ]},
   { naam: 'Lab', items: [
@@ -191,6 +192,30 @@ async function vereisIngelogd() {
   return true;
 }
 
+// Which menu item is the current page. An item with a #hash (e.g. Accounting
+// sign-off, Micro trends) is active only on that hash; then the item for the
+// same page without a hash is not.
+function jopenIsOpItem(groepen, pagina, hash) {
+  const alle = groepen.flatMap((g) => g.items);
+  const hashTreffer = (m) => m.href.includes('#') && m.href === pagina + hash;
+  const viaHash = alle.some(hashTreffer);
+  return (m) => (m.href.includes('#') ? hashTreffer(m)
+    : !viaHash && (m.href === pagina || (m.pages || []).includes(pagina)));
+}
+
+// A menu link to another #hash of the same page does not reload it: move the
+// highlight along (the dropdown items are in the same order as the groups).
+let jopenNavZichtbaar = [];
+window.addEventListener('hashchange', () => {
+  const isOp = jopenIsOpItem(jopenNavZichtbaar, window.location.pathname.split('/').pop(), window.location.hash);
+  jopenNavZichtbaar.forEach((groep, i) => {
+    const btn = document.querySelector(`.jopen-nav-categorie-btn[data-categorie-idx="${i}"]`);
+    const links = document.querySelectorAll(`.jopen-nav-categorie-menu[data-categorie-idx="${i}"] a.jopen-nav-dropdown-item`);
+    if (btn) btn.classList.toggle('actief', groep.items.some(isOp));
+    groep.items.forEach((m, j) => { if (links[j]) links[j].classList.toggle('actief', isOp(m)); });
+  });
+});
+
 async function renderNav(huidigeGebruiker) {
   const container = document.getElementById('jopen-nav');
   if (!container) return;
@@ -214,7 +239,8 @@ async function renderNav(huidigeGebruiker) {
 
   const categorieenHtml = zichtbareGroepen.map((groep, i) => {
     // pages: other pages that belong to the same menu item (e.g. tabs)
-    const isOpItem = (m) => m.href === huidigePagina || (m.pages || []).includes(huidigePagina);
+    const isOpItem = jopenIsOpItem(zichtbareGroepen, huidigePagina, window.location.hash);
+    jopenNavZichtbaar = zichtbareGroepen;
     const bevatActieve = groep.items.some(isOpItem);
     const itemsHtml = groep.items.map(m => {
       const isActief = isOpItem(m);
