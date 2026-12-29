@@ -52,7 +52,7 @@ function sampleLine(sample) {
   if (!sample.beer_name) return 'Blind sample';
   if (!sample.batch_number) return `Trial sample ${sample.sample_code}`;
   return [`Batch ${tastingBatchCode(sample)}`, TASTING_PACKAGES[sample.package_format] || sample.package_format,
-    sample.filled_on ? `filled ${tastingDay(sample.filled_on)}` : ''].filter(Boolean).join(' · ');
+    sample.filled_on ? `filled ${tastingDay(sample.filled_on)}` : '', sample.sample_code].filter(Boolean).join(' · ');
 }
 
 /** Two letters for a beer without a picture. */

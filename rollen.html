@@ -80,11 +80,12 @@
     const RL_LOCKED_MODULES = ['user_management', 'role_management'];
     // Modules that are one right, not view/edit/delete: one tick ("Allowed").
     // batch_deletion = deleting a whole batch (All batches, Batch creation).
-    const RL_SINGLE_RIGHT_MODULES = ['batch_deletion'];
+    // tasting_deletion = deleting a test with its ratings (Manage tests).
+    const RL_SINGLE_RIGHT_MODULES = ['batch_deletion', 'tasting_deletion'];
     // Tabs = the menu headers (nav.js JOPEN_MODULE_GROEPEN): a module is under
     // the first header that has a page for it. Modules without a menu item
     // of their own are placed here; anything else lands under "Other".
-    const RL_EXTRA_GROUPS = { batch_deletion: 'Batch reports', product_sheets: 'Databases', user_management: 'Configuration', role_management: 'Configuration' };
+    const RL_EXTRA_GROUPS = { batch_deletion: 'Batch reports', tasting_deletion: 'Sensory', product_sheets: 'Databases', user_management: 'Configuration', role_management: 'Configuration' };
     function moduleGroup(key) {
       const fromNav = JOPEN_MODULE_GROEPEN.find((g) => g.items.some((i) => i.moduleKey === key || (i.moduleKeys || []).includes(key)));
       return fromNav ? fromNav.naam : (RL_EXTRA_GROUPS[key] || 'Other');
