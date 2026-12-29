@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="lab.css?v=20261229" />
+  <link rel="stylesheet" href="lab.css?v=20261229b" />
 </head>
 <body>
 
@@ -126,7 +126,7 @@
     const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return dayIso(d); };
     const timeText = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     // Physical results columns (mockup); other physical parameters are listed per sample under "Other".
-    const RESULT_COLUMNS = ['alcohol', 'final_extract', 'original_extract', 'ph', 'turbidity_lab', 'color', 'bitterness', 'co2'];
+    const RESULT_COLUMNS = ['alcohol', 'final_extract', 'original_extract', 'ph', 'turbidity_lab', 'color', 'bitterness', 'foam', 'co2', 'headspace_o2', 'dissolved_o2', 'tpo'];
 
     // ---------- loading -------------------------------------------------
     const SAMPLE_SELECT = `id, sample_type, sampled_at, stage, package_type, location_note, comment, source, batch_id, tank_id, batch_hbt_id,
@@ -566,7 +566,7 @@
       if (!list.length) { table.innerHTML = '<tbody><tr><td class="lab-empty">No results for these filters.</td></tr></tbody>'; return; }
       const cols = RESULT_COLUMNS.map(c => page.params.find(p => p.code === c)).filter(Boolean);
       table.innerHTML = `<thead><tr><th>Sampled</th><th>Beer</th><th>Batch</th><th>Location</th><th>Comment</th><th>Time</th><th>Analysed</th>
-        ${cols.map(p => `<th>${escapeHtml(p.name)}<span class="lab-unit">${escapeHtml(p.unit || '')}</span></th>`).join('')}<th>Other</th><th class="n">FTR</th></tr></thead><tbody>` +
+        ${cols.map(p => `<th class="lab-param">${escapeHtml(p.name)}<span class="lab-unit">${escapeHtml(p.unit || '')}</span></th>`).join('')}<th>Other</th><th class="n">FTR</th></tr></thead><tbody>` +
         list.map(s => {
           const by = new Map(s.results.map(r => [r.code, r]));
           const other = s.results.filter(r => !RESULT_COLUMNS.includes(r.code) && r.verdict !== 'no_value');
