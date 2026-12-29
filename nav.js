@@ -75,6 +75,8 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Micro', href: 'lab-micro.html', moduleKey: 'lab' },
       // Control charts & weekly FTR report (view lab or batches)
       { naam: 'Control charts & FTR', href: 'lab-charts.html', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
+      // Spec bible: lives in Settings › Quality Assurance (module settings_qa)
+      { naam: 'Spec bible', href: 'settings.html#spec-bible', moduleKey: 'settings_qa' },
   ]},
   { naam: 'Configuration', items: [
       // Settings: each group has its own module (settings.html SETTINGS_GROUP_MODULES)

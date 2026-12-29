@@ -161,7 +161,10 @@
         const plate = (s.lab_micro_plates || [])[0];
         const round = plate && plate.lab_micro_rounds;
         const byParam = new Map(s.results.map(r => [r.parameter_id, r]));
-        const status = !round ? '<span class="lab-chip no_value">In the queue</span>'
+        const microResults = s.results.filter(r => r.param.category === 'micro');
+        const status = !round && s.source === 'import'
+          ? `<span class="lab-chip ${LabReport.verdictCounts(microResults).out_of_spec ? 'out_of_spec">Out of spec' : 'in_spec">Read'}</span><span class="lab-lim">Excel import</span>`
+          : !round ? '<span class="lab-chip no_value">In the queue</span>'
           : s.results.filter(r => r.param.category === 'micro').every(LabMicro.hasReading) ? `<span class="lab-chip ${LabReport.verdictCounts(s.results.filter(r => r.param.category === 'micro')).out_of_spec ? 'out_of_spec">Out of spec' : 'in_spec">Read'}</span>`
           : `<span class="lab-chip no_value">${today >= round.read_on ? 'To read' : 'Incubating'} · read ${escapeHtml(formatDate(round.read_on))}</span>`;
         return `<tr><td class="lab-sample"><b>${escapeHtml(when(s.sampled_at))}</b><span>${escapeHtml(labStageLabel(s.stage))}${placeOf(s) ? ' · ' + escapeHtml(placeOf(s)) : ''}</span></td>
