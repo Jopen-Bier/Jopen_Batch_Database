@@ -6,6 +6,11 @@ assert.ok(t.matchesSearch('manana 26394', ['GDV // Mango Mañana', '26394/16']))
 assert.ok(t.matchesSearch('  ', ['x']));
 assert.ok(!t.matchesSearch('mango 26395', ['GDV // Mango Mañana', '26394/16']));
 
+assert.deepStrictEqual(t.beersPerBrewery([{ beer_name: 'Jopen // Mooie Nel Guava' }, { beer_name: 'Jopen // Mooie Nel' }, { beer_name: 'Jopen // Mooie Nel' }, { beer_name: 'Krab', brewery: 'Schelde' }, { beer_name: 'Loose' }]), [
+  { brewery: 'Jopen', beers: [{ beer_name: 'Jopen // Mooie Nel', label: 'Mooie Nel' }, { beer_name: 'Jopen // Mooie Nel Guava', label: 'Mooie Nel Guava' }] },
+  { brewery: 'Other', beers: [{ beer_name: 'Loose', label: 'Loose' }] },
+  { brewery: 'Schelde', beers: [{ beer_name: 'Krab', label: 'Krab' }] }]);
+
 const aspect = (yes, answered, scores) => ({ yes, answered, score_sum: scores.reduce((s, x) => s + x, 0), score_count: scores.length });
 const row = (id, over) => ({ id, test_id: 1, test_name: 'Week 1', opens_on: '2026-12-01', test_type: 'true_to_brand', recipe_group_id: 'a', beer_name: 'Jopen // Adriaan',
   brewery: 'Jopen', image_path: null, batch_number: '26001', tank_code: 'HBT15', sample_code: null, tasters: 2, aspects: { overall: aspect(2, 2, [8, 6]) }, ...over });
