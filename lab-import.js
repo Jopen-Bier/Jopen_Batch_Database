@@ -237,6 +237,9 @@ const MIC = {
   bacteriaCategory: 27, bacteriaConclusion: 28,
   nbbAYeast: 29, nbbAYeastNote: 30, nbbAYeastSed: 31, nbbAYeastSedNote: 32, wlnYeast: 33, wlnYeastNote: 34,
   wlnYeastSed: 35, wlnYeastSedNote: 36, yeastCategory: 38, yeastConclusion: 39, mould: 40,
+  // plate counts behind the cfu columns, the plated volume and filter part
+  nbbACount: 45, rrCount: 46, wlnCount: 47, wldCount: 48, nbbAYeastCount: 49, wlnYeastCount: 50,
+  volume: 51, filterPart: 52,
   category: 57,
 };
 
@@ -274,15 +277,25 @@ function microValues(row) {
     const cat = text(category);
     return join(cat && !/^clean$/i.test(cat) ? `Conclusion: ${cat}` : '', textCol);
   };
+  // The cfu cells are formulas: count / volume × 100 × filter part, at most 100.
+  // ExcelJS drops a formula result of 0, so a cfu cell without a value but
+  // with a plate count is worked out again the same way.
+  const cfu = (col, countCol) => {
+    const v = num(row[col]);
+    if (v !== null) return v;
+    const count = num(row[countCol]), volume = num(row[MIC.volume]), part = num(row[MIC.filterPart]);
+    if (count === null || !volume || part === null) return null;
+    return Math.min(100, (count / volume) * 100 * part);
+  };
   const mould = num(row[MIC.mould]);
-  add('nbb_a_bacteria', row[MIC.nbbA], row[MIC.nbbANote], sed(row[MIC.nbbASed], row[MIC.nbbASedNote]),
+  add('nbb_a_bacteria', cfu(MIC.nbbA, MIC.nbbACount), row[MIC.nbbANote], sed(row[MIC.nbbASed], row[MIC.nbbASedNote]),
     conclusion(row[MIC.bacteriaCategory], row[MIC.bacteriaConclusion]), text(row[MIC.pcr]) ? `PCR: ${text(row[MIC.pcr])}` : '');
-  add('rr_bacteria', row[MIC.rr], row[MIC.rrNote], sed(row[MIC.rrSed], row[MIC.rrSedNote]));
-  add('wln_bacteria', row[MIC.wln], row[MIC.wlnNote], sed(row[MIC.wlnSed], row[MIC.wlnSedNote]), mould > 0 ? `Mould ${mould}` : '');
-  add('wld_bacteria', row[MIC.wld], row[MIC.wldNote]);
-  add('nbb_a_yeast', row[MIC.nbbAYeast], row[MIC.nbbAYeastNote], sed(row[MIC.nbbAYeastSed], row[MIC.nbbAYeastSedNote]),
+  add('rr_bacteria', cfu(MIC.rr, MIC.rrCount), row[MIC.rrNote], sed(row[MIC.rrSed], row[MIC.rrSedNote]));
+  add('wln_bacteria', cfu(MIC.wln, MIC.wlnCount), row[MIC.wlnNote], sed(row[MIC.wlnSed], row[MIC.wlnSedNote]), mould > 0 ? `Mould ${mould}` : '');
+  add('wld_bacteria', cfu(MIC.wld, MIC.wldCount), row[MIC.wldNote]);
+  add('nbb_a_yeast', cfu(MIC.nbbAYeast, MIC.nbbAYeastCount), row[MIC.nbbAYeastNote], sed(row[MIC.nbbAYeastSed], row[MIC.nbbAYeastSedNote]),
     conclusion(row[MIC.yeastCategory], row[MIC.yeastConclusion]));
-  add('wln_yeast', row[MIC.wlnYeast], row[MIC.wlnYeastNote], sed(row[MIC.wlnYeastSed], row[MIC.wlnYeastSedNote]));
+  add('wln_yeast', cfu(MIC.wlnYeast, MIC.wlnYeastCount), row[MIC.wlnYeastNote], sed(row[MIC.wlnYeastSed], row[MIC.wlnYeastSedNote]));
   return out;
 }
 
