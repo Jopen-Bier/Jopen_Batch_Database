@@ -96,7 +96,7 @@
 
     <div id="od-content" style="display:none;">
       <div class="od-toolbar">
-        <input type="search" id="od-search" placeholder="Search order number, supplier or material…" aria-label="Search orders" />
+        <input type="search" id="od-search" placeholder="Search order number, supplier, person or material…" aria-label="Search orders" />
         <select id="od-supplier" aria-label="Supplier"><option value="">All suppliers</option></select>
         <span id="od-chips" role="group" aria-label="Status"></span>
         <span class="od-spacer"></span>
@@ -109,12 +109,13 @@
             <th><button type="button" data-sort="order_date">Order date</button></th>
             <th><button type="button" data-sort="order_number">Order number</button></th>
             <th><button type="button" data-sort="supplier">Supplier</button></th>
+            <th class="od-hide-narrow"><button type="button" data-sort="ordered_by">Ordered by</button></th>
             <th><button type="button" data-sort="expected_delivery_date">Expected delivery</button></th>
             <th class="n od-hide-narrow">Articles</th>
             <th><button type="button" data-sort="status">Status</button></th>
             <th></th>
           </tr></thead>
-          <tbody id="od-body"><tr><td colspan="7" class="od-empty">Loading…</td></tr></tbody>
+          <tbody id="od-body"><tr><td colspan="8" class="od-empty">Loading…</td></tr></tbody>
         </table>
       </div>
       <p class="od-muted"><span class="od-mark done">✓</span> booked in &nbsp; <span class="od-mark partial">~</span> partly delivered, still open &nbsp; <span class="od-mark open">○</span> not yet delivered.
@@ -150,15 +151,17 @@
     // Loading
     // ----------------------------------------------------------------
     async function loadAll() {
-      const [orders, lines, lots] = await Promise.all([
+      const [orders, lines, lots, people] = await Promise.all([
         fetchAllRows(supabaseClient.from('purchase_order_status').select('*').order('id')),
         fetchAllRows(supabaseClient.from('purchase_order_line_status').select('*').order('id')),
         fetchAllRows(supabaseClient.from('lots').select('id, purchase_order_line_id, lot_code, quantity_received, unit, received_date')
           .not('purchase_order_line_id', 'is', null).order('received_date').order('id')),
+        // Who placed each order (purchase_order_status does not carry created_by).
+        fetchAllRows(supabaseClient.from('purchase_orders').select('id, users!purchase_orders_created_by_fkey(name)').order('id')),
       ]);
-      const failed = [orders, lines, lots].find((r) => r.error);
+      const failed = [orders, lines, lots, people].find((r) => r.error);
       if (failed) {
-        $('od-body').innerHTML = `<tr><td colspan="7" class="od-empty">Could not load the orders: ${escapeHtml(failed.error.message)}</td></tr>`;
+        $('od-body').innerHTML = `<tr><td colspan="8" class="od-empty">Could not load the orders: ${escapeHtml(failed.error.message)}</td></tr>`;
         return;
       }
       const ids = [...new Set((lines.data || []).map((l) => l.ingredient_id))].filter((id) => !page.ingredients.has(id));
@@ -178,7 +181,8 @@
         if (!linesByOrder.has(l.purchase_order_id)) linesByOrder.set(l.purchase_order_id, []);
         linesByOrder.get(l.purchase_order_id).push(line);
       });
-      page.orders = (orders.data || []).map((o) => ({ ...o, book_ins: Number(o.book_ins), line_count: Number(o.line_count),
+      const orderedBy = new Map((people.data || []).map((p) => [p.id, (p.users && p.users.name) || '']));
+      page.orders = (orders.data || []).map((o) => ({ ...o, ordered_by: orderedBy.get(o.id) || '', book_ins: Number(o.book_ins), line_count: Number(o.line_count),
         lines: (linesByOrder.get(o.id) || []).sort((a, b) => a.sort_order - b.sort_order || a.id - b.id) }));
       const suppliers = [...new Set(page.orders.map((o) => o.supplier))].sort((a, b) => a.localeCompare(b));
       const sel = $('od-supplier');
@@ -238,17 +242,18 @@
           <td>${dmy(o.order_date)}</td>
           <td class="od-num"><b>${escapeHtml(o.order_number)}</b></td>
           <td>${escapeHtml(o.supplier)}</td>
+          <td class="od-hide-narrow">${o.ordered_by ? escapeHtml(o.ordered_by) : '<span class="od-muted">—</span>'}</td>
           <td>${o.expected_delivery_date ? `<span class="${late ? 'od-late' : ''}"${late ? ' title="The expected date has passed"' : ''}>${dmy(o.expected_delivery_date)}</span>` : '<span class="od-muted">not known yet</span>'}</td>
           <td class="n od-hide-narrow">${o.line_count}</td>
           <td><span class="od-status ${o.status}">${poStatusLabel(o.status)}</span></td>
           <td style="text-align:right;">${page.canEdit ? `<button type="button" class="od-btn od-btn-small" data-edit="${o.id}">Edit</button>` : ''}</td></tr>
-          ${open ? `<tr class="od-detail"><td colspan="7">
+          ${open ? `<tr class="od-detail"><td colspan="8">
             ${o.status === 'cancelled' ? `<div class="od-muted" style="margin-bottom:6px;">Cancelled${o.cancel_reason ? ': ' + escapeHtml(o.cancel_reason) : ''}</div>` : ''}
             ${o.note ? `<div class="od-muted" style="margin-bottom:6px;">Note: ${escapeHtml(o.note)}</div>` : ''}
             ${!o.email_language ? '<div class="od-muted" style="margin-bottom:6px;">Ordered without email (e.g. in a webshop).</div>' : ''}
             <table class="od-lines"><thead><tr><th style="width:30px;"></th><th>Material</th><th class="n">Ordered</th><th class="n">Booked in</th><th class="n od-hide-narrow">Still open</th><th class="od-hide-narrow">Lots</th><th></th></tr></thead>
             <tbody>${o.lines.map((l) => lineRow(o, l)).join('')}</tbody></table></td></tr>` : ''}`;
-      }).join('') || '<tr><td colspan="7" class="od-empty">No orders match.</td></tr>';
+      }).join('') || '<tr><td colspan="8" class="od-empty">No orders match.</td></tr>';
     }
 
     // ----------------------------------------------------------------
