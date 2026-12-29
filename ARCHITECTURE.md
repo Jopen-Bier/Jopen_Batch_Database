@@ -255,7 +255,7 @@ Agreed table and column names per table: `supabase/rename-map.json`.
 
 | Page | Permission module | Main tables / views |
 |---|---|---|
-| `index.html` | — (tiles per module) | |
+| `index.html` | — (tiles from `JOPEN_MODULE_GROEPEN` in `nav.js`, same as the menu bar) | |
 | `login.html`, `accept-invite.html`, `mfa.html` | — | auth only (`mfa.html`: two-factor set-up and code, see `docs/security/mfa.md`) |
 | `recept-invoer.html` | recipes | recipes, recipe_* (brewing_specs, fermentation, water, ingredients, costs, process_steps, specs, packaging, comments, revisions), ingredients, units, water_settings, breweries. Ingredient lines are saved with `save_recipe_ingredients()` (one transaction; existing lines keep their id); the cellar plan (`recipe_cellar_steps`, via `recipe-cellar-plan.js`) with `save_recipe_cellar_steps()`, which regenerates it; base beer lines (`addition_type = base_beer`, `recipe-base-beer.js`) go with the ingredient lines |
 | `receptoverzicht.html` | recipes | recipes, recipe_*, breweries, recipe_cellar_steps, cellar_action_tags, cellar_plan_parts, product_sheet_status (view), batches; cross-contamination flag via `recipe-vital.js` (recipe_ingredients, ingredients, vital_settings, vital_reference_doses, recipe_vital_checks) |
