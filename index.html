@@ -21,151 +21,8 @@
     <h1>Jopen — Database</h1>
     <p class="jopen-subtitel">Choose a module to continue.</p>
 
-    <!-- Only visible with view rights on module 'batches' (role matrix). -->
-    <div class="jopen-groep" id="group-batch-reports" style="display:none;">
-      <h2 class="jopen-groep-titel">Batch reports</h2>
-      <div class="jopen-tegels">
-        <a class="jopen-tegel" href="batchcreation.html">
-          <div class="jopen-tegel-titel">Batch creation</div>
-          <p class="jopen-tegel-omschrijving">Pick a recipe and assign a batch number.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="active-batches.html">
-          <div class="jopen-tegel-titel">Active batches</div>
-          <p class="jopen-tegel-omschrijving">Every batch in progress, by stage.</p>
-          <span class="jopen-tegel-status actief" id="tile-active-count">Active</span>
-        </a>
-        <a class="jopen-tegel" href="all-batches.html">
-          <div class="jopen-tegel-titel">All batches</div>
-          <p class="jopen-tegel-omschrijving">Table of all batch reports · search and filter.</p>
-          <span class="jopen-tegel-status actief" id="tile-total-count">Active</span>
-        </a>
-      </div>
-    </div>
-
-    <div class="jopen-groep" id="group-tasting" style="display:none;">
-      <h2 class="jopen-groep-titel">Sensory</h2>
-      <div class="jopen-tegels">
-        <a class="jopen-tegel" href="tasting.html">
-          <div class="jopen-tegel-titel">Tasting</div>
-          <p class="jopen-tegel-omschrijving">The open tests: rate the beers on your phone.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="tasting-admin.html" id="tile-tasting-admin" style="display:none;">
-          <div class="jopen-tegel-titel">Manage tests</div>
-          <p class="jopen-tegel-omschrijving">New tests, results, taste profiles and the aroma list.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="tasting-reports.html" id="tile-tasting-reports" style="display:none;">
-          <div class="jopen-tegel-titel">Reports</div>
-          <p class="jopen-tegel-omschrijving">Results per batch, scores over time and attendance.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-      </div>
-    </div>
-
-    <div class="jopen-groep">
-      <h2 class="jopen-groep-titel">Planning</h2>
-      <div class="jopen-tegels">
-        <a class="jopen-tegel" href="brouwplanning.html">
-          <div class="jopen-tegel-titel">Brewing planning</div>
-          <p class="jopen-tegel-omschrijving">Long-term brewing schedule: JK, WP 60HL, WP 120HL, WP 320HL.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="filling-overview.html" id="tile-filling-overview" style="display:none;">
-          <div class="jopen-tegel-titel">Filling overview</div>
-          <p class="jopen-tegel-omschrijving">What was filled per week, per package and client.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-      </div>
-    </div>
-
-    <div class="jopen-groep">
-      <h2 class="jopen-groep-titel">Databases</h2>
-      <div class="jopen-tegels">
-        <a class="jopen-tegel" href="packaging.html" id="tile-packaged-goods" style="display:none;">
-          <div class="jopen-tegel-titel">Packaged goods</div>
-          <p class="jopen-tegel-omschrijving">Products &amp; EAN, SKUs and packaging materials.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="receptoverzicht.html">
-          <div class="jopen-tegel-titel">Recipes</div>
-          <p class="jopen-tegel-omschrijving">View, search, and (after logging in) edit recipes.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-
-        <a class="jopen-tegel" href="ingredienten.html">
-          <div class="jopen-tegel-titel">Ingredients</div>
-          <p class="jopen-tegel-omschrijving">View, search, and (after logging in) edit raw materials.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-      </div>
-    </div>
-
-    <div class="jopen-groep">
-      <h2 class="jopen-groep-titel">Inventory</h2>
-      <div class="jopen-tegels">
-        <a class="jopen-tegel" href="voorraad-overzicht.html">
-          <div class="jopen-tegel-titel">Stock overview</div>
-          <p class="jopen-tegel-omschrijving">Current stock, low-stock alerts, and projected shortages. Book in material / Book out material / Consumption forecast are all reachable from here.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="voorraad-uitboeken.html">
-          <div class="jopen-tegel-titel">Book out material</div>
-          <p class="jopen-tegel-omschrijving">Book out Cellar additions / Yeast / off-recipe usage, and accounting sign-off.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="ordered-materials.html">
-          <div class="jopen-tegel-titel">Ordering</div>
-          <p class="jopen-tegel-omschrijving">Order materials at a supplier (the email opens in Outlook), follow what is still to come and book deliveries in.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="verbruiksprognose.html">
-          <div class="jopen-tegel-titel">Consumption forecast</div>
-          <p class="jopen-tegel-omschrijving">Raw material consumption based on the brew planning.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-      </div>
-    </div>
-
-    <!-- Alleen zichtbaar met view-recht op de module 'analytics' (rollenmatrix). -->
-    <div class="jopen-groep" id="groep-analytics" style="display:none;">
-      <h2 class="jopen-groep-titel">Analytics</h2>
-      <div class="jopen-tegels">
-        <a class="jopen-tegel" href="analytics.html">
-          <div class="jopen-tegel-titel">Quality Assurance</div>
-          <p class="jopen-tegel-omschrijving">Intake control of book-ins (CoA sign-off), product sheet status and allergen declarations.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="recipe-analytics.html">
-          <div class="jopen-tegel-titel">Recipe analytics</div>
-          <p class="jopen-tegel-omschrijving">Losses per recipe over its closed batches · compare recipes.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-      </div>
-    </div>
-
-    <!-- Only visible with view rights on module 'lab' (role matrix). -->
-    <div class="jopen-groep" id="group-lab" style="display:none;">
-      <h2 class="jopen-groep-titel">Lab</h2>
-      <div class="jopen-tegels">
-        <a class="jopen-tegel" href="lab.html">
-          <div class="jopen-tegel-titel">Lab results</div>
-          <p class="jopen-tegel-omschrijving">Add samples, enter results against the spec, status by tank and physical results.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="lab-micro.html">
-          <div class="jopen-tegel-titel">Micro</div>
-          <p class="jopen-tegel-omschrijving">Plating rounds, the day sheet, plate counts and micro results.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-        <a class="jopen-tegel" href="lab-charts.html">
-          <div class="jopen-tegel-titel">Control charts &amp; FTR</div>
-          <p class="jopen-tegel-omschrijving">Control chart per beer and parameter, and the weekly First Time Right report.</p>
-          <span class="jopen-tegel-status actief">Active</span>
-        </a>
-      </div>
-    </div>
+    <!-- One box per group of the top bar, filled from the list in nav.js -->
+    <div id="home-groups"></div>
 
     <div class="jopen-groep">
       <h2 class="jopen-groep-titel">Documentation</h2>
@@ -182,7 +39,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
-  <script src="nav.js"></script>
+  <script src="nav.js?v=20261229a"></script>
   <script>
     // Counts on the Batch reports tiles. "!" only shows once attention rules
     // exist (docs/batch-report/open-questions.md #1).
@@ -196,26 +53,23 @@
       if (total !== null) document.getElementById('tile-total-count').textContent = `${total} in total`;
     }
 
-    document.addEventListener('DOMContentLoaded', async () => {
-      const gebruiker = await getCurrentUser();
-      if (gebruiker && await magBekijkenModule('lab')) {
-        document.getElementById('group-lab').style.display = '';
-      }
-      if (gebruiker && await magBekijkenModule('analytics')) {
-        document.getElementById('groep-analytics').style.display = '';
-      }
-      if (gebruiker && await magBekijkenModule('batches')) {
-        document.getElementById('group-batch-reports').style.display = '';
-        document.getElementById('tile-filling-overview').style.display = '';
-        showBatchCounts();
-      }
-      if (gebruiker && await magBekijkenModule('tasting')) {
-        document.getElementById('group-tasting').style.display = '';
-        if (await magBewerkenModule('tasting')) ['tile-tasting-admin', 'tile-tasting-reports'].forEach((id) => { document.getElementById(id).style.display = ''; });
-      }
-      if (gebruiker && (await magBekijkenModule('products') || await magBekijkenModule('packaging'))) {
-        document.getElementById('tile-packaged-goods').style.display = '';
-      }
+    // nav.js sends the groups this user may see, in the order of the top bar
+    const COUNT_IDS = { 'active-batches.html': 'tile-active-count', 'all-batches.html': 'tile-total-count' };
+    let shownHtml = '';
+    document.addEventListener('jopen:menu', (e) => {
+      const tile = (m) => `<a class="jopen-tegel" href="${m.href}">
+          <div class="jopen-tegel-titel">${escapeHtml(m.naam)}</div>
+          <p class="jopen-tegel-omschrijving">${escapeHtml(m.description || '')}</p>
+          <span class="jopen-tegel-status actief"${COUNT_IDS[m.href] ? ` id="${COUNT_IDS[m.href]}"` : ''}>Active</span>
+        </a>`;
+      const html = e.detail.map((group) => `<div class="jopen-groep">
+        <h2 class="jopen-groep-titel">${escapeHtml(group.naam)}</h2>
+        <div class="jopen-tegels">${group.items.map(tile).join('')}</div>
+      </div>`).join('');
+      if (html === shownHtml) return;   // the bar is drawn again after a login event
+      shownHtml = html;
+      document.getElementById('home-groups').innerHTML = html;
+      if (document.getElementById('tile-active-count')) showBatchCounts();
     });
   </script>
 </body>

@@ -25,7 +25,9 @@ if (!JOPEN_PUBLIEKE_PAGINAS.includes(window.location.pathname.split('/').pop()))
   document.documentElement.appendChild(overlay);
 }
 
-// Zelfde indeling als de homepage-tegels (index.html), zodat de navigatiebalk
+// The Home page (index.html) makes its boxes from this list: same groups, same
+// order, same rights; `description` is the text on the tile.
+// Ingedeeld in groepen, zodat de navigatiebalk
 // niet blijft groeien met losse links naarmate er modules bijkomen. Nieuwe
 // module toevoegen? Voeg 'm toe aan de juiste groep hieronder (of maak een
 // nieuwe groep als het ergens anders bij hoort) -- verschijnt dan automatisch
@@ -35,52 +37,52 @@ if (!JOPEN_PUBLIEKE_PAGINAS.includes(window.location.pathname.split('/').pop()))
 // heeft voor die module. Items zonder moduleKey worden nooit verborgen.
 const JOPEN_MODULE_GROEPEN = [
   { naam: 'Batch reports', items: [
-      { naam: 'Batch creation', href: 'batchcreation.html', moduleKey: 'batches' },
-      { naam: 'Active batches', href: 'active-batches.html', moduleKey: 'batches' },
-      { naam: 'All batches', href: 'all-batches.html', moduleKey: 'batches' },
+      { naam: 'Batch creation', href: 'batchcreation.html', description: 'Pick a recipe and assign a batch number.', moduleKey: 'batches' },
+      { naam: 'Active batches', href: 'active-batches.html', description: 'Every batch in progress, by stage.', moduleKey: 'batches' },
+      { naam: 'All batches', href: 'all-batches.html', description: 'Table of all batch reports · search and filter.', moduleKey: 'batches' },
   ]},
   { naam: 'Planning', items: [
-      { naam: 'Brewing planning', href: 'brouwplanning.html', moduleKey: 'brewing_planning' },
-      { naam: 'Filling overview', href: 'filling-overview.html', moduleKey: 'batches' },
+      { naam: 'Brewing planning', href: 'brouwplanning.html', description: 'Long-term brewing schedule: JK, WP 60HL, WP 120HL, WP 320HL.', moduleKey: 'brewing_planning' },
+      { naam: 'Filling overview', href: 'filling-overview.html', description: 'What was filled per week, per package and client.', moduleKey: 'batches' },
   ]},
   { naam: 'Databases', items: [
-      { naam: 'Recipes', href: 'receptoverzicht.html', moduleKey: 'recipes' },
-      { naam: 'Ingredients', href: 'ingredienten.html', moduleKey: 'ingredients' },
+      { naam: 'Recipes', href: 'receptoverzicht.html', description: 'View, search and edit recipes.', moduleKey: 'recipes' },
+      { naam: 'Ingredients', href: 'ingredienten.html', description: 'View, search and edit raw materials.', moduleKey: 'ingredients' },
       // Packaged goods: tab Products & EAN (module products) + SKUs / Materials (module packaging)
-      { naam: 'Packaged goods', href: 'packaging.html', moduleKey: 'packaging', moduleKeys: ['products', 'packaging'] },
-      { naam: 'Suppliers & brewers', href: 'suppliers.html', moduleKey: 'suppliers' },
+      { naam: 'Packaged goods', href: 'packaging.html', description: 'Products & EAN, SKUs and packaging materials.', moduleKey: 'packaging', moduleKeys: ['products', 'packaging'] },
+      { naam: 'Suppliers & brewers', href: 'suppliers.html', description: 'The suppliers of our materials and the breweries we brew for.', moduleKey: 'suppliers' },
   ]},
   { naam: 'Inventory', items: [
-      { naam: 'Stock overview', href: 'voorraad-overzicht.html', moduleKey: 'inventory' },
-      { naam: 'Book in material', href: 'voorraad-inboeken.html', moduleKey: 'inventory' },
-      { naam: 'Book out material', href: 'voorraad-uitboeken.html', moduleKey: 'inventory' },
+      { naam: 'Stock overview', href: 'voorraad-overzicht.html', description: 'Current stock, low-stock alerts and projected shortages.', moduleKey: 'inventory' },
+      { naam: 'Book in material', href: 'voorraad-inboeken.html', description: 'Book in deliveries of raw materials.', moduleKey: 'inventory' },
+      { naam: 'Book out material', href: 'voorraad-uitboeken.html', description: 'Book out Cellar additions / Yeast / off-recipe usage, and accounting sign-off.', moduleKey: 'inventory' },
       // Ordering: two pages with folder tabs (Order materials / Ordered materials)
-      { naam: 'Ordering', href: 'order-materials.html', pages: ['ordered-materials.html'], moduleKey: 'inventory' },
-      { naam: 'Contracts', href: 'contracts.html', moduleKey: 'inventory' },
-      { naam: 'Consumption forecast', href: 'verbruiksprognose.html', moduleKey: 'brewing_planning' },
+      { naam: 'Ordering', href: 'order-materials.html', description: 'Order materials at a supplier (the email opens in Outlook), follow what is still to come and book deliveries in.', pages: ['ordered-materials.html'], moduleKey: 'inventory' },
+      { naam: 'Contracts', href: 'contracts.html', description: 'Contracts for raw materials, and what is left of them.', moduleKey: 'inventory' },
+      { naam: 'Consumption forecast', href: 'verbruiksprognose.html', description: 'Raw material consumption based on the brew planning.', moduleKey: 'brewing_planning' },
   ]},
   { naam: 'Lab', items: [
       // Lab: result entry, status by tank and physical results (module lab)
-      { naam: 'Lab results', href: 'lab.html', moduleKey: 'lab' },
+      { naam: 'Lab results', href: 'lab.html', description: 'Add samples, enter results against the spec, status by tank and physical results.', moduleKey: 'lab' },
       // Micro: plating rounds, day sheet, plate counts and micro results (module lab)
-      { naam: 'Micro', href: 'lab-micro.html', moduleKey: 'lab' },
+      { naam: 'Micro', href: 'lab-micro.html', description: 'Plating rounds, the day sheet, plate counts and micro results.', moduleKey: 'lab' },
       // Control charts & weekly FTR report (view lab or batches)
-      { naam: 'Control charts & FTR', href: 'lab-charts.html', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
+      { naam: 'Control charts & FTR', href: 'lab-charts.html', description: 'Control chart per beer and parameter, and the weekly First Time Right report.', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
       // Micro trends: failure rate per place, as the Dashboard of the micro workbook
-      { naam: 'Micro trends', href: 'lab-charts.html#micro', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
+      { naam: 'Micro trends', href: 'lab-charts.html#micro', description: 'Failure rate of the micro samples per place.', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
   ]},
   { naam: 'Sensory', items: [
-      { naam: 'Tasting', href: 'tasting.html', moduleKey: 'tasting' },
-      { naam: 'Manage tests', href: 'tasting-admin.html', moduleKey: 'tasting', needsEdit: true },
-      { naam: 'Reports', href: 'tasting-reports.html', moduleKey: 'tasting', needsEdit: true },
+      { naam: 'Tasting', href: 'tasting.html', description: 'The open tests: rate the beers on your phone.', moduleKey: 'tasting' },
+      { naam: 'Manage tests', href: 'tasting-admin.html', description: 'Test sessions, results, taste profiles and the aroma list.', moduleKey: 'tasting', needsEdit: true },
+      { naam: 'Reports', href: 'tasting-reports.html', description: 'Results per batch, scores over time, spider diagram and attendance.', moduleKey: 'tasting', needsEdit: true },
   ]},
   { naam: 'Analytics', items: [
-      { naam: 'Quality Assurance', href: 'analytics.html', moduleKey: 'analytics' },
-      { naam: 'Recipe analytics', href: 'recipe-analytics.html', moduleKey: 'analytics' },
+      { naam: 'Quality Assurance', href: 'analytics.html', description: 'Intake control of book-ins (CoA sign-off), product sheet status and allergen declarations.', moduleKey: 'analytics' },
+      { naam: 'Recipe analytics', href: 'recipe-analytics.html', description: 'Losses per recipe over its closed batches · compare recipes.', moduleKey: 'analytics' },
   ]},
   { naam: 'Configuration', items: [
       // Settings: each group has its own module (settings.html SETTINGS_GROUP_MODULES)
-      { naam: 'Settings', href: 'settings.html', moduleKey: 'settings', moduleKeys: ['settings', 'settings_qa'] },
+      { naam: 'Settings', href: 'settings.html', description: 'The lists and defaults that the other pages use.', moduleKey: 'settings', moduleKeys: ['settings', 'settings_qa'] },
   ]},
 ];
 
@@ -207,6 +209,8 @@ async function renderNav(huidigeGebruiker) {
       return !keys.length || keys.some(k => rechten[k] && (m.needsEdit ? rechten[k].edit : rechten[k].view));
     }) }))
     .filter(groep => groep.items.length > 0);
+  // Home shows the same groups as tiles
+  document.dispatchEvent(new CustomEvent('jopen:menu', { detail: zichtbareGroepen }));
 
   const categorieenHtml = zichtbareGroepen.map((groep, i) => {
     // pages: other pages that belong to the same menu item (e.g. tabs)
