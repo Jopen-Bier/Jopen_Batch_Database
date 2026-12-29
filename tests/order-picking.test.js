@@ -12,7 +12,7 @@ assert.strictEqual(p.reasonLabel('on_loan'), 'On loan');
 assert.strictEqual(p.reasonLabel('spoilage'), 'Spoilage');
 assert.strictEqual(p.needsSignOff({ source: 'order_picking', reason: 'normal' }), false);
 assert.strictEqual(p.needsSignOff({ source: 'order_picking', reason: 'correction' }), true);
-assert.strictEqual(p.needsSignOff({ source: 'manual', reason: 'normal' }), true);   // Book out material: always
+assert.strictEqual(p.needsSignOff({ source: 'manual', reason: 'normal' }), true);   // Manual booking: always
 // yeast goes to Mdrank with the other raw materials: no sign-off, also not for its return
 assert.strictEqual(p.needsSignOff({ source: 'addition', reason: 'normal', batch_ingredients: { addition_type: 'yeast' } }), false);
 assert.strictEqual(p.needsSignOff({ source: 'addition', reason: 'correction', batch_ingredients: { addition_type: 'yeast' } }), false);

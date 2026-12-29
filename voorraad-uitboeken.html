@@ -6,7 +6,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Jopen — Book out material</title>
+<title>Jopen — Manual booking</title>
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
@@ -28,8 +28,6 @@
   .vr-titel { font-size: 32px; margin: 0 0 4px; }
   .vr-meta { font-family: var(--mono); font-size: 13px; color: #6b6355; margin: 0 0 8px; }
 
-  /* Page tabs: shared .jopen-tabs (jopen-shared.css) */
-  .vr-tabs { margin-bottom: 18px; }
   .vr-tab-panel { display: none; }
   .vr-tab-panel.actief { display: block; }
   section.vr-block {
@@ -150,18 +148,14 @@
   <div id="jopen-nav"></div>
 
   <main class="vr-main">
-    <h1 class="vr-titel">Book out material</h1>
-    <p class="vr-meta">Manual/ad-hoc stock bookings, and accounting sign-off.</p>
-
-    <nav class="jopen-tabs vr-tabs" role="tablist">
-      <button type="button" class="vr-tab-btn actief" data-tab="handmatig">Manual booking</button>
-      <button type="button" class="vr-tab-btn" data-tab="boekhouding">Accounting sign-off</button>
-    </nav>
+    <!-- One page, two menu items (29-12-2026): Inventory › Manual booking and
+         Inventory › Accounting sign-off (#accounting). -->
+    <h1 class="vr-titel" id="vr-titel">Manual booking</h1>
+    <p class="vr-meta" id="vr-ondertitel">Book out material by hand.</p>
 
     <!-- ===================== MANUAL BOOKING ===================== -->
     <div class="vr-tab-panel actief" data-tab="handmatig">
       <section class="vr-block">
-        <h2>Manual booking</h2>
         <p class="vr-meta">
           Use this for a batch addition that is not ticked on the batch itself (normal or off-recipe), and for administrative bookings: spoilage, corrections and material on loan. Malt, hops and brewing additions are picked on the batch Overview ("Pick lots"). Every booking here goes to accounting for sign-off.
         </p>
@@ -207,7 +201,6 @@
     <!-- ===================== BOEKHOUDING ===================== -->
     <div class="vr-tab-panel" data-tab="boekhouding">
       <section class="vr-block">
-        <h2>Accounting sign-off</h2>
         <p class="vr-meta">
           Bookings are grouped by month to match how sign-off is actually done — once a month, in bulk, per raw
           material. Open a month to see the totals per ingredient; expand an ingredient to see (and click into) the
@@ -244,16 +237,24 @@
     let geselecteerdIngredientManu = null;
 
     // ---------------------------------------------------------------------
-    // Tabs
+    // View: Manual booking (no hash) or Accounting sign-off (#accounting).
+    // Both are their own item in the Inventory menu.
     // ---------------------------------------------------------------------
-    document.querySelectorAll('.vr-tab-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const tab = btn.dataset.tab;
-        document.querySelectorAll('.vr-tab-btn').forEach(b => b.classList.toggle('actief', b === btn));
-        document.querySelectorAll('.vr-tab-panel').forEach(p => p.classList.toggle('actief', p.dataset.tab === tab));
-        if (tab === 'boekhouding') laadBoekhouding();
-      });
-    });
+    const VR_VIEWS = {
+      handmatig: { titel: 'Manual booking', ondertitel: 'Book out material by hand.' },
+      boekhouding: { titel: 'Accounting sign-off', ondertitel: 'Sign off the book-outs per month for the accounts.' },
+    };
+    function toonView() {
+      const tab = location.hash === '#accounting' ? 'boekhouding' : 'handmatig';
+      document.getElementById('vr-titel').textContent = VR_VIEWS[tab].titel;
+      document.getElementById('vr-ondertitel').textContent = VR_VIEWS[tab].ondertitel;
+      document.title = 'Jopen — ' + VR_VIEWS[tab].titel;
+      document.querySelectorAll('.vr-tab-panel').forEach(p => p.classList.toggle('actief', p.dataset.tab === tab));
+      if (tab === 'boekhouding' && vrPaginaKlaar) laadBoekhouding();
+    }
+    let vrPaginaKlaar = false;
+    window.addEventListener('hashchange', toonView);
+    toonView();
 
     // ---------------------------------------------------------------------
     // Eenheden-conversie: massa <-> massa, volume <-> volume altijd; massa <-> volume
@@ -815,6 +816,8 @@
       await laadIngredienten();
       await laadOpenBatches();
       werkManuKnopBij();
+      vrPaginaKlaar = true;
+      toonView();
     });
   </script>
 </body>

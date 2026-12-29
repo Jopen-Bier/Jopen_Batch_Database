@@ -826,7 +826,7 @@
       const late = !fromStock();
       const saved = await openAdditionLotsDialog({
         title: `${ingredientName(r)} · book a lot`, okLabel: 'Book out',
-        intro: booked ? `Already booked: ${additionLotCodes(r)}. This books an extra lot on top (to return stock, untick the addition or use Book out material › Correction). ${signOff}`
+        intro: booked ? `Already booked: ${additionLotCodes(r)}. This books an extra lot on top (to return stock, untick the addition or use Inventory › Manual booking › Correction). ${signOff}`
           : late ? `Which lot did you use? It is booked out of stock. ${signOff}`
             : `Normally the lot is chosen when the addition is ticked. Use this when there is no tick for it. ${signOff}`,
         lines: [{ id: r.id, name: ingredientName(r), ingredientId: r.ingredient_id, need: booked ? null : summaryAmount(r, amountCtx(), ingredientName(r)) }],
