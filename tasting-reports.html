@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228h" />
-  <link rel="stylesheet" href="tasting.css?v=20261228h" />
+  <link rel="stylesheet" href="batch-report.css?v=20261229r" />
+  <link rel="stylesheet" href="tasting.css?v=20261229r" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -32,8 +32,8 @@
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
-  <script src="tasting.js?v=20261228h"></script>
-  <script src="tasting-reports.js?v=20261228h"></script>
+  <script src="tasting.js?v=20261229r"></script>
+  <script src="tasting-reports.js?v=20261229r"></script>
   <script>
     // Test managers: results per batch, score tracker, attendance. Read-only.
     // Views are in the hash: #batches, #scores, #attendance.
@@ -51,8 +51,8 @@
     const errorHtml = (error) => `<p class="ta-error">${esc(tastingErrorText(error))}</p>`;
     // Filters per tab, kept while switching tabs
     const filters = {
-      batches: { period: '90', from: '', to: '', program: '', type: '', search: '' },
-      scores: { period: '365', from: '', to: '', program: '', type: '', search: '' },
+      batches: { period: '90', from: '', to: '', program: '', type: '', beer: '', search: '' },
+      scores: { period: '365', from: '', to: '', program: '', type: '', beer: '' },
       attendance: { period: '30', from: '', to: '' },
     };
     let tab = 'batches';
@@ -75,12 +75,16 @@
       return `<label class="ta-field">Period<select class="ta-input" data-filter="period">${PERIODS.map(([k, l]) => `<option value="${k}"${k === f.period ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
         ${f.period === 'own' ? `<label class="ta-field">From<input class="ta-input" type="date" data-filter="from" value="${esc(f.from)}"></label><label class="ta-field">Until<input class="ta-input" type="date" data-filter="to" value="${esc(f.to)}"></label>` : ''}`;
     }
-    function filtersHtml(f, types, placeholder) {
+    function filtersHtml(f, types) {
       return `<div class="ta-two">${periodHtml(f)}
         <label class="ta-field">Program<select class="ta-input" data-filter="program"><option value="">All programs</option>${programs.map((p) => `<option value="${p.id}"${String(p.id) === f.program ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
         <label class="ta-field">Test type<select class="ta-input" data-filter="type"><option value="">All types</option>${options(types, f.type)}</select></label>
-        <label class="ta-field">Search<input class="ta-input" type="search" data-filter="search" list="ta-beers" placeholder="${placeholder}" value="${esc(f.search)}"></label></div><datalist id="ta-beers"></datalist>`;
+        <label class="ta-field">Beer<select class="ta-input" data-filter="beer" id="ta-beers">${beerOptions(f)}</select></label>
+        ${f.search === undefined ? '' : `<label class="ta-field">Search<input class="ta-input" type="search" data-filter="search" placeholder="Batch or part of a name" value="${esc(f.search)}"></label>`}</div>`;
     }
+    // The beers of this period, per brewery. The chosen one stays, also without results.
+    const beerOptions = (f) => `<option value="">All beers</option>${beersPerBrewery(f.beer && !rows.some((r) => r.beer_name === f.beer) ? [...rows, { beer_name: f.beer }] : rows)
+      .map((g) => `<optgroup label="${esc(g.brewery)}">${g.beers.map((b) => `<option value="${esc(b.beer_name)}"${b.beer_name === f.beer ? ' selected' : ''}>${esc(b.label)}</option>`).join('')}</optgroup>`).join('')}`;
     const inPeriod = (query, { from, to }) => {
       let q = query;
       if (from) q = q.gte('opens_on', from);
@@ -88,7 +92,7 @@
       return q;
     };
     const chosenRows = (f) => rows.filter((r) => (!f.program || String(r.program_id) === f.program) && (!f.type || r.test_type === f.type)
-      && matchesSearch(f.search, [r.beer_name, tastingBatchCode(r)]));
+      && (!f.beer || r.beer_name === f.beer) && matchesSearch(f.search, [r.beer_name, tastingBatchCode(r)]));
 
     // ---------------------------------------------------------------- loading
     async function render() {
@@ -113,7 +117,7 @@
         if (wanted.length) images = new Map([...images, ...await loadTastingImages(supabaseClient, wanted)]);
         if (no !== renderNo) return;
       }
-      $('ta-beers').innerHTML = [...new Set(rows.map((r) => r.beer_name))].sort((a, b) => a.localeCompare(b)).map((n) => `<option value="${esc(n)}"></option>`).join('');
+      $('ta-beers').innerHTML = beerOptions(f);
       drawResult();
     }
     const drawResult = () => ({ batches: drawBatches, scores: drawScores, attendance: drawAttendance }[tab]());
@@ -147,7 +151,7 @@
           <span class="ta-grow"><b>${esc(b.beer_name)}</b><br><span class="ta-small">${[b.batch_number ? `Batch ${esc(b.batch_number)}` : 'Trial samples', b.hbts ? plural(b.hbts, 'HBT', 'HBTs') : '', day(b.last)].filter(Boolean).join(' · ')}</span>
           <span class="ta-row wrap ta-pills">${b.results.map(resultPill).join('') || '<span class="ta-pill">No ratings yet</span>'}</span></span></summary>${batchDetail(b)}</details>`;
       $('ta-result').innerHTML = `<p class="ta-small">${plural(list.filter((b) => b.batch_number).length, 'batch', 'batches')}. All HBTs of a batch are counted together; open a batch to see them apart. True to Brand 5/6 · 7.2 means: 5 of 6 tasters said yes, average score 7.2.</p>
-        ${list.slice(0, shownBatches).map(line).join('') || '<div class="ta-card"><p>No tasted batches found. Try a longer period or another search.</p></div>'}
+        ${list.slice(0, shownBatches).map(line).join('') || '<div class="ta-card"><p>No tasted batches found. Try a longer period or other filters.</p></div>'}
         ${list.length > shownBatches ? `<button type="button" class="ta-btn alt" data-act="more">Show more (${list.length - shownBatches})</button>` : ''}`;
     }
 
@@ -156,13 +160,13 @@
       const f = filters.scores;
       const points = scorePoints(chosenRows(f));
       const beers = scoresPerBeer(points);
-      if (!points.length) { $('ta-result').innerHTML = '<div class="ta-card"><p>No scores found. Try a longer period or another search.</p></div>'; return; }
+      if (!points.length) { $('ta-result').innerHTML = '<div class="ta-card"><p>No scores found. Try a longer period or other filters.</p></div>'; return; }
       const isOne = beers.length === 1;
       const types = Object.keys(TYPE_COLORS).filter((t) => points.some((p) => p.test_type === t));
       const table = isOne
         ? `<thead><tr><th>Date</th><th>Score</th><th>Type</th><th class="wide">Test</th><th>Batch</th><th>Tasters</th></tr></thead><tbody>${[...points].reverse().map((p) => `<tr><td class="nowrap">${day(p.date)}</td><td><b>${oneDecimal(p.score)}</b></td><td class="nowrap">${TASTING_TYPES[p.test_type]}</td><td><a href="tasting-admin.html#test-${p.test_id}">${esc(p.test_name)}</a></td><td>${esc([...new Set(p.rows.map((r) => (r.batch_number ? tastingBatchCode(r) : `Sample ${r.sample_code}`)))].join(', '))}</td><td>${p.tasters}</td></tr>`).join('')}</tbody>`
         : `<thead><tr><th class="wide">Beer</th><th>True to Brand</th><th>Hedonic</th><th>Last test</th></tr></thead><tbody>${beers.map((b) => `<tr><td><button type="button" class="ta-link" data-beer="${esc(b.beer_name)}">${esc(b.beer_name)}</button></td><td>${oneDecimal(b.true_to_brand)}</td><td>${oneDecimal(b.hedonic)}</td><td class="nowrap">${day(b.last)}</td></tr>`).join('')}</tbody>`;
-      $('ta-result').innerHTML = `<section class="ta-card ta-chart" id="ta-chart-card"><div class="ta-row between wrap"><h2>${isOne ? esc(beers[0].beer_name) : `${beers.length} beers`}</h2>${isOne && f.search ? '<button type="button" class="ta-link" data-beer="">All beers</button>' : ''}</div>
+      $('ta-result').innerHTML = `<section class="ta-card ta-chart" id="ta-chart-card"><div class="ta-row between wrap"><h2>${isOne ? esc(beers[0].beer_name) : `${beers.length} beers`}</h2>${isOne && f.beer ? '<button type="button" class="ta-link" data-beer="">All beers</button>' : ''}</div>
           <p class="ta-small">Average overall score per test, 1 to 9. ${isOne ? '' : 'Choose one beer below to see its line over time.'}</p>
           <div class="ta-legend">${types.map((t) => `<span><i style="background:${TYPE_COLORS[t]}"></i>${TASTING_TYPES[t]}</span>`).join('')}</div>
           <div id="ta-chart"></div><div class="ta-tip" id="ta-tip" hidden></div></section>
@@ -280,8 +284,8 @@
       if (b.dataset.act === 'more') { shownBatches += 30; drawBatches(); }
       else if (b.dataset.count) { isPerSample = b.dataset.count === 'samples'; drawAttendance(); }
       else if (b.dataset.beer !== undefined) {
-        filters.scores.search = b.dataset.beer;
-        document.querySelector('[data-filter="search"]').value = b.dataset.beer;
+        filters.scores.beer = b.dataset.beer;
+        $('ta-beers').value = b.dataset.beer;
         drawScores();
         $('ta-chart-card').scrollIntoView({ block: 'nearest' });
       }
@@ -297,7 +301,7 @@
     function drawPage() {
       const f = filters[tab];
       const types = tab === 'scores' ? { true_to_brand: TASTING_TYPES.true_to_brand, hedonic: TASTING_TYPES.hedonic } : TASTING_TYPES;
-      main.innerHTML = `${tab === 'attendance' ? `<div class="ta-two">${periodHtml(f)}</div>` : filtersHtml(f, types, tab === 'batches' ? 'Beer or batch' : 'Beer')}<div id="ta-result" class="ta-result"></div>`;
+      main.innerHTML = `${tab === 'attendance' ? `<div class="ta-two">${periodHtml(f)}</div>` : filtersHtml(f, types)}<div id="ta-result" class="ta-result"></div>`;
       render();
     }
     function route() {

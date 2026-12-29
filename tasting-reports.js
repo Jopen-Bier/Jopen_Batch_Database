@@ -9,6 +9,19 @@ function matchesSearch(query, texts) {
   return plainText(query).split(/\s+/).filter(Boolean).every((word) => hay.includes(word));
 }
 
+/** The different beers for a choice list: [{ brewery, beers: [{ beer_name, label }] }], label without the brewery. */
+function beersPerBrewery(rows) {
+  const groups = new Map();
+  rows.forEach((row) => {
+    const [first, ...rest] = row.beer_name.split(' // ');
+    const brewery = rest.length ? first : row.brewery || 'Other';
+    if (!groups.has(brewery)) groups.set(brewery, new Map());
+    groups.get(brewery).set(row.beer_name, rest.join(' // ') || first);
+  });
+  return [...groups].sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([brewery, beers]) => ({ brewery, beers: [...beers].map(([beer_name, label]) => ({ beer_name, label })).sort((a, b) => a.label.localeCompare(b.label)) }));
+}
+
 /** Result of several samples together: every rating counts once. { code: { yes, answered, score } } */
 function combineAspects(rows) {
   const total = {};
@@ -75,5 +88,5 @@ function scoresPerBeer(points) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { matchesSearch, combineAspects, reportByBatch, scorePoints, scoresPerBeer };
+  module.exports = { matchesSearch, beersPerBrewery, combineAspects, reportByBatch, scorePoints, scoresPerBeer };
 }
