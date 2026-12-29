@@ -53,8 +53,11 @@ function tastingTestName(program, week) {
 }
 
 // ----------------------------------------------------------------- samples
-/** One filled sample: batch + HBT + package. */
-const filledSampleKey = (row) => [row.batch_id, row.tank_id || '', row.package_format].join('|');
+/** One filled sample: batch + HBT + package + week. Filled before and after a weekend = two samples. */
+const filledSampleKey = (row) => [row.batch_id, row.tank_id || '', row.package_format, row.week_start || ''].join('|');
+/** Is this filled sample already in the session? A sample without a filling day stands for every week. */
+const isInSession = (row, samples) => samples.some((s) => s.batch_number === row.batch_number && (s.tank_code || '') === (row.tank_code || '')
+  && s.package_format === row.package_format && (!s.filled_on || tastingWeekStart(s.filled_on) === row.week_start));
 
 /** '26394/16', as written on the sample. */
 function tastingBatchCode(sample) {
@@ -250,7 +253,7 @@ function tastingErrorText(error) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { TASTING_TYPES, TASTING_TYPE_INFO, aromaText, HEDONIC_LABELS, TASTING_ASPECTS, tastingAddDays, tastingWeekStart, tastingToday, tastingTestState, tastingTestName,
-    filledSampleKey, tastingBatchCode, sampleTitle, sampleLine, beerInitials, proposedSampleKeys, emptyRating, ratingMissing,
+    filledSampleKey, isInSession, tastingBatchCode, sampleTitle, sampleLine, beerInitials, proposedSampleKeys, emptyRating, ratingMissing,
     buildAromaTree, recipeFlavorTree, compoundAromas, searchAromas, tastingMean, tastingMedian, trueToBrandSummary, hedonicSummary,
     descriptionSummary, tastingErrorText };
 }

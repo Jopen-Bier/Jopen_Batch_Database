@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261229t" />
-  <link rel="stylesheet" href="tasting.css?v=20261229t" />
+  <link rel="stylesheet" href="batch-report.css?v=20261229u" />
+  <link rel="stylesheet" href="tasting.css?v=20261229u" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -33,8 +33,8 @@
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
-  <script src="tasting.js?v=20261229t"></script>
-  <script src="tasting-reports.js?v=20261229t"></script>
+  <script src="tasting.js?v=20261229u"></script>
+  <script src="tasting-reports.js?v=20261229u"></script>
   <script>
     // Test managers: results per batch, score tracker, spider diagram, attendance. Read-only.
     // Views are in the hash: #batches, #scores, #spider, #attendance.
@@ -44,7 +44,7 @@
     const $ = (id) => document.getElementById(id);
     const today = tastingToday();
     // Without the column profile: only the spider diagram needs it.
-    const RESULT_COLUMNS = 'id, test_id, test_name, program_id, opens_on, test_type, recipe_group_id, beer_name, brewery, image_path, batch_number, tank_code, package_format, sample_code, tasters, left_out, aspects';
+    const RESULT_COLUMNS = 'id, test_id, test_name, program_id, opens_on, test_type, recipe_group_id, beer_name, brewery, image_path, batch_number, tank_code, package_format, filled_on, sample_code, tasters, left_out, aspects';
     const PERIODS = [['30', 'Last 30 days'], ['90', 'Last 3 months'], ['365', 'Last 12 months'], ['all', 'All tests'], ['own', 'Choose dates']];
     const TYPE_COLORS = { true_to_brand: '#257de0', hedonic: '#f47230' };
     const day = (iso) => `${tastingDay(iso)} ${iso.slice(0, 4)}`;
@@ -149,7 +149,7 @@
       return `<div class="ta-scroll"><table class="ta-table"><thead><tr><th class="wide">Sample</th><th>Tasters</th>${b.rows.some((r) => r.test_type === 'true_to_brand') ? TASTING_ASPECTS.map((a) => `<th>${a.name}</th>`).join('') : '<th colspan="5">Result</th>'}</tr></thead><tbody>
         ${trueToBrand && b.rows.filter((r) => r.test_type === 'true_to_brand' && r.tasters).length > 1 ? line('<b>All together</b>', 'True to Brand', trueToBrand.tasters, trueToBrand.aspects, 'true_to_brand') : ''}
         ${b.rows.map((r) => line(`<b>${esc(r.batch_number ? tastingBatchCode(r) : `Sample ${r.sample_code}`)}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}${r.batch_number && r.sample_code ? ` · ${esc(r.sample_code)}` : ''}`,
-    `<a href="tasting-admin.html#test-${r.test_id}">${esc(r.test_name)}</a> · ${day(r.opens_on)}${r.left_out ? ` · ${r.left_out} left out` : ''}`, r.tasters, combineAspects([r]), r.test_type)).join('')}</tbody></table></div>`;
+    `<a href="tasting-admin.html#test-${r.test_id}">${esc(r.test_name)}</a> · ${day(r.opens_on)}${r.filled_on ? ` · filled ${tastingDay(r.filled_on)}` : ''}${r.left_out ? ` · ${r.left_out} left out` : ''}`, r.tasters, combineAspects([r]), r.test_type)).join('')}</tbody></table></div>`;
     }
     function drawBatches() {
       const list = reportByBatch(chosenRows(filters.batches));
@@ -289,7 +289,7 @@
         !total.scoredSamples ? ' These tastings have no intensity scores: they are from before the slider.' : scale === 'intensity' && noScore ? ` ${noScore} of the ${total.samples} chosen tastings have no intensity scores and do not count here.` : ''}`;
       $('ta-result').innerHTML = `<section class="ta-card"><div class="ta-row between wrap"><h2>${esc(f.beer)}</h2>${tastings.length > 1 ? `<span class="ta-row"><button type="button" class="ta-link" data-act="tick-all">All</button><button type="button" class="ta-link" data-act="tick-none">None</button></span>` : ''}</div>
           <p class="ta-small">Choose the tastings for the diagram.</p>
-          <div class="ta-tastings">${tastings.map((r) => `<label class="ta-check"><input type="checkbox" data-tasting="${r.id}"${leftOut.has(r.id) ? '' : ' checked'}><span class="ta-grow"><b>${esc(r.batch_number ? `Batch ${tastingBatchCode(r)}` : `Sample ${r.sample_code}`)}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}<br><span class="ta-small">${esc(r.test_name)} · ${day(r.opens_on)} · ${plural(r.tasters, 'taster', 'tasters')}</span></span></label>`).join('')}</div>
+          <div class="ta-tastings">${tastings.map((r) => `<label class="ta-check"><input type="checkbox" data-tasting="${r.id}"${leftOut.has(r.id) ? '' : ' checked'}><span class="ta-grow"><b>${esc(r.batch_number ? `Batch ${tastingBatchCode(r)}` : `Sample ${r.sample_code}`)}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}<br><span class="ta-small">${esc(r.test_name)} · ${day(r.opens_on)}${r.filled_on ? ` · filled ${tastingDay(r.filled_on)}` : ''} · ${plural(r.tasters, 'taster', 'tasters')}</span></span></label>`).join('')}</div>
           ${groups.length > 1 ? `<div class="ta-row wrap">${press('split', [['', 'All together', !isPerBatch], ['1', 'Per batch', isPerBatch]])}${isSplit && groups.length > lines.length ? `<span class="ta-small">Shows the ${lines.length} newest. Untick a tasting to see another batch.</span>` : ''}</div>` : ''}</section>
         ${ticked.length ? `<div class="ta-two wide ta-spiders">${card('ta-aroma-card', 'Aroma', aromaSub, aromaAxes, 'Aroma', total.scoredSamples ? press('scale', [['intensity', 'Intensity', scale === 'intensity'], ['share', 'Times named', scale === 'share']]) : '')}
           ${card('ta-taste-card', 'Taste and mouthfeel', 'Average of the tasters, from the lowest level in the middle to the highest level on the outside.', tasteAxes, 'Part')}</div>` : '<div class="ta-card"><p>Tick at least one tasting.</p></div>'}`;

@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261229t" />
-  <link rel="stylesheet" href="tasting.css?v=20261229t" />
+  <link rel="stylesheet" href="batch-report.css?v=20261229u" />
+  <link rel="stylesheet" href="tasting.css?v=20261229u" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -38,8 +38,8 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="beer-color.js"></script>
-  <script src="tasting.js?v=20261229t"></script>
-  <script src="tasting-reports.js?v=20261229t"></script>
+  <script src="tasting.js?v=20261229u"></script>
+  <script src="tasting-reports.js?v=20261229u"></script>
   <script>
     // Test managers: tests (new, results), taste profiles, aroma list, programs.
     // Views are in the hash: #tests, #new, #edit-3, #test-3, #types, #profiles,
@@ -283,7 +283,7 @@
       if (!el) return;
       if (error) { el.innerHTML = errorHtml(error); return; }
       form.rows = data.sort((a, b) => a.beer_name.localeCompare(b.beer_name)
-        || tastingBatchCode(a).localeCompare(tastingBatchCode(b)) || a.package_format.localeCompare(b.package_format));
+        || tastingBatchCode(a).localeCompare(tastingBatchCode(b)) || a.package_format.localeCompare(b.package_format) || a.week_start.localeCompare(b.week_start));
       if (form.isFresh && !form.search) {
         form.isFresh = false;
         const keys = new Set(proposedSampleKeys(form.rows, form.program.test_type));
@@ -298,7 +298,6 @@
       const el = document.getElementById('ta-filled');
       if (!el) return;
       const shown = new Set(form.rows.map(filledSampleKey));
-      const inTest = new Set(form.existing.map((s) => [s.batch_number, s.tank_code || '', s.package_format].join('|')));
       const elsewhere = [...form.picked].filter(([key]) => !shown.has(key));
       const line = (r, key) => {
         const p = form.picked.get(key);
@@ -306,7 +305,7 @@
         return `<div class="ta-sample"><label class="ta-check"><input type="checkbox" data-pick="${esc(key)}"${p ? ' checked' : ''}><span class="ta-grow"><b>${esc(r.beer_name)}</b><br><span class="ta-small">${esc(sampleLine(r))}</span>${r.has_target ? '' : '<br><span class="ta-pill warn">No complete taste description</span>'}${notes.length ? `<br><span class="ta-small">${esc(notes.join(' · '))}</span>` : ''}</span></label>
           ${p ? `<select class="ta-input" data-type="${esc(key)}" aria-label="Test for ${esc(r.beer_name)}">${options(TASTING_TYPES, p.test_type)}</select>` : ''}</div>`;
       };
-      const rows = form.rows.filter((r) => !inTest.has([r.batch_number, r.tank_code || '', r.package_format].join('|')));
+      const rows = form.rows.filter((r) => !isInSession(r, form.existing));
       const all = rows.length && rows.every((r) => form.picked.has(filledSampleKey(r)));
       const without = new Set(rows.filter((r) => !r.has_target).map((r) => r.recipe_group_id)).size;
       el.innerHTML = `${without ? `<p class="ta-small">${without} ${without === 1 ? 'beer has' : 'beers have'} no complete taste description yet.</p>` : ''}${rows.length ? `<button type="button" class="ta-link" data-act="${all ? 'pick-none' : 'pick-all'}">${all ? 'Untick all' : `Tick all ${rows.length}`}</button>${rows.map((r) => line(r, filledSampleKey(r))).join('')}`
@@ -672,7 +671,7 @@
         document.getElementById('ta-codes').value = '';
         renderTrials();
       },
-      'pick-all': () => { form.rows.forEach((r) => { if (!form.picked.has(filledSampleKey(r)) && !form.existing.some((s) => [s.batch_number, s.tank_code || '', s.package_format].join('|') === [r.batch_number, r.tank_code || '', r.package_format].join('|'))) pick(r); }); renderFilled(); },
+      'pick-all': () => { form.rows.forEach((r) => { if (!form.picked.has(filledSampleKey(r)) && !isInSession(r, form.existing)) pick(r); }); renderFilled(); },
       'pick-none': () => { form.rows.forEach((r) => form.picked.delete(filledSampleKey(r))); renderFilled(); },
       exclude: async (d) => {
         const rating = results.samples.flatMap((s) => s.ratings).find((r) => r.id === Number(d.id));
