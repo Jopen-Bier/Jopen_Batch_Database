@@ -66,6 +66,8 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Micro', href: 'lab-micro.html', moduleKey: 'lab' },
       // Control charts & weekly FTR report (view lab or batches)
       { naam: 'Control charts & FTR', href: 'lab-charts.html', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
+      // Micro trends: failure rate per place, as the Dashboard of the micro workbook
+      { naam: 'Micro trends', href: 'lab-charts.html#micro', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
   ]},
   { naam: 'Sensory', items: [
       { naam: 'Tasting', href: 'tasting.html', moduleKey: 'tasting' },

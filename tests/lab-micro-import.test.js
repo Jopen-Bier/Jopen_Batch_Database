@@ -87,6 +87,12 @@ const lost = imp.microToSamples([rows[0], header, base({
   [MIC.wlnYeast]: null, [MIC.wlnYeastCount]: null, [MIC.volume]: 50, [MIC.filterPart]: 2,
 })], ctx).samples[0];
 assert.deepStrictEqual(lost.results.map(r => [r.parameter_id, r.value_number]), [[30, 0], [32, 12], [31, 100]]);
+// cfu is a whole number: a recomputed value and a value with a fraction from Excel are rounded
+const whole = imp.microToSamples([rows[0], header, base({
+  [MIC.nbbA]: null, [MIC.nbbACount]: null, [MIC.wln]: null, [MIC.wlnCount]: 7, [MIC.nbbAYeast]: 2.8, [MIC.wlnYeast]: null, [MIC.wlnYeastCount]: null,
+  [MIC.volume]: 50, [MIC.filterPart]: 3,
+})], ctx).samples[0];
+assert.deepStrictEqual(whole.results.map(r => [r.parameter_id, r.value_number]), [[32, 42], [31, 3]]);
 // a value typed over the formula wins over the count
 const typed = imp.microToSamples([rows[0], header, base({ [MIC.wln]: 25, [MIC.wlnCount]: 0, [MIC.volume]: 50, [MIC.filterPart]: 2 })], ctx).samples[0];
 assert.strictEqual(typed.results.find(r => r.parameter_id === 32).value_number, 25);

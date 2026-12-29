@@ -519,7 +519,7 @@
             if (!rs.length) return '<td class="mi-np">not plated</td>';
             if (state !== 'complete' && !rs.some(M.hasReading)) return '<td class="lab-muted">…</td>';
             return '<td>' + rs.map(x => {
-              const v = x.param.value_type === 'presence' ? (x.value_bool === null ? '–' : x.value_bool ? 'detected' : 'not detected') : (x.value_number ?? '–');
+              const v = x.param.value_type === 'presence' ? (x.value_bool === null ? '–' : x.value_bool ? 'detected' : 'not detected') : formatValue(x.value_number, x.param.decimals ?? 0);
               const who = rs.length > 1 ? `${(M.ORGANISM_LABELS[x.param.organism] || '').toLowerCase()} ` : '';
               return `<span class="mi-val">${escapeHtml(who)}<b>${escapeHtml(String(v))}</b>${x.verdict === 'out_of_spec' ? chip('out_of_spec', 'out') : ''}</span>${x.comment ? `<span class="mi-note">${escapeHtml(x.comment)}</span>` : ''}`;
             }).join('') + '</td>';

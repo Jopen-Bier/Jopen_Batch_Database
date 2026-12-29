@@ -279,13 +279,14 @@ function microValues(row) {
   };
   // The cfu cells are formulas: count / volume × 100 × filter part, at most 100.
   // ExcelJS drops a formula result of 0, so a cfu cell without a value but
-  // with a plate count is worked out again the same way.
+  // with a plate count is worked out again the same way. cfu is a whole
+  // number, rounded as JERP rounds a count (lab-micro.js cfuPer100ml).
   const cfu = (col, countCol) => {
     const v = num(row[col]);
-    if (v !== null) return v;
+    if (v !== null) return Math.round(v);
     const count = num(row[countCol]), volume = num(row[MIC.volume]), part = num(row[MIC.filterPart]);
     if (count === null || !volume || part === null) return null;
-    return Math.min(100, (count / volume) * 100 * part);
+    return Math.min(100, Math.round((count / volume) * 100 * part));
   };
   const mould = num(row[MIC.mould]);
   add('nbb_a_bacteria', cfu(MIC.nbbA, MIC.nbbACount), row[MIC.nbbANote], sed(row[MIC.nbbASed], row[MIC.nbbASedNote]),
