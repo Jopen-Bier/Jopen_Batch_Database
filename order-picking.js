@@ -24,18 +24,31 @@ const PICKING_GROUPS = [
   { key: 'dry_hop', title: 'Dry hops', types: ['dry_hop'] },
 ];
 
-// Book-out reasons (stock_movements.reason): exactly one per booking.
+// Book-out reasons (stock_movements.reason): exactly one per booking, in two
+// groups (29-12-2026). A batch addition needs a beer batch; an administrative
+// booking does not (the database enforces this too).
+const BOOK_OUT_REASON_GROUPS = [
+  { key: 'batch', title: 'Batch addition' },
+  { key: 'admin', title: 'Administrative' },
+];
 const BOOK_OUT_REASONS = [
-  { code: 'normal', label: 'Normal addition', hint: 'On the recipe / batch, added as planned (e.g. a cellar addition or yeast)' },
-  { code: 'off_recipe', label: 'Off-recipe', hint: 'Not on the recipe at all' },
-  { code: 'spoilage', label: 'Spoilage', hint: 'Lost, damaged or thrown away' },
-  { code: 'correction', label: 'Correction', hint: 'Fixes an earlier booking or a count difference' },
+  { code: 'normal', group: 'batch', label: 'Normal addition', hint: 'On the recipe / batch, added as planned (e.g. a cellar addition or yeast)' },
+  { code: 'off_recipe', group: 'batch', label: 'Off-recipe addition', hint: 'Added to a batch, but not on the recipe' },
+  { code: 'spoilage', group: 'admin', label: 'Spoilage', hint: 'Lost, damaged or thrown away' },
+  { code: 'correction', group: 'admin', label: 'Correction', hint: 'Fixes an earlier booking or a count difference' },
+  { code: 'on_loan', group: 'admin', label: 'On loan', hint: 'Lent to another brewery or party' },
 ];
 
 const PICK_EPS = 1e-6;
 
 function reasonLabel(code) {
   return (BOOK_OUT_REASONS.find((r) => r.code === code) || {}).label || code || '—';
+}
+
+/** Whether a book-out with this reason must be linked to a beer batch. */
+function reasonNeedsBatch(code) {
+  const r = BOOK_OUT_REASONS.find((x) => x.code === code);
+  return !!r && r.group === 'batch';
 }
 
 /**
@@ -183,7 +196,7 @@ function pickDelta(current, target) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    PICKING_TYPES, PICKING_GROUPS, BOOK_OUT_REASONS, reasonLabel, needsSignOff, returnedAdditionIds, pickReason,
+    PICKING_TYPES, PICKING_GROUPS, BOOK_OUT_REASON_GROUPS, BOOK_OUT_REASONS, reasonLabel, reasonNeedsBatch, needsSignOff, returnedAdditionIds, pickReason,
     isPickingLine, isAsNeededLine, picksByLot, pickedTotal, lineState, openLines, lotChoices, suggestedPick, pickDelta,
   };
 }
