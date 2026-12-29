@@ -108,17 +108,20 @@
     let shownTests = 20;         // closed tests
     async function renderTests(no) {
       const [{ data, error }, beers] = await Promise.all([loadTests(),
-        fetchAllRows(db.from('sample_results').select('id, test_id, beer_name, batch_number, tank_code').order('id'))]);
+        fetchAllRows(db.from('sample_results').select('id, test_id, beer_name, batch_number, tank_code, tasters').order('id'))]);
       if (no !== renderNo) return;
       if (error || beers.error) { draw(errorHtml(error || beers.error)); return; }
       const byTest = new Map();
-      beers.data.forEach((b) => byTest.set(b.test_id, [...(byTest.get(b.test_id) || []), { name: b.beer_name, code: tastingBatchCode(b) }]));
-      testList = data.reverse().map((t) => ({ ...t, beers: byTest.get(t.id) || [] }));
+      beers.data.forEach((b) => byTest.set(b.test_id, [...(byTest.get(b.test_id) || []), { name: b.beer_name, code: tastingBatchCode(b), tasters: b.tasters }]));
+      // Newest tasting first; imported tests were added later than they were tasted.
+      testList = data.map((t) => ({ ...t, beers: byTest.get(t.id) || [] })).sort((a, b) => b.opens_on.localeCompare(a.opens_on) || b.id - a.id);
       draw(`<div class="ta-row between"><div class="grow"><h1>Tests</h1><p class="ta-sub">Everyone can fill in an open test.</p></div>${user.isAdmin ? '<label class="ta-btn alt" id="ta-import">Import results<input type="file" id="ta-import-file" accept=".json,application/json" hidden></label>' : ''}<a class="ta-btn" href="#new">New test</a></div>
         <div class="ta-two"><label class="ta-field">Program<select class="ta-input" id="ta-test-program"><option value="">All programs</option>${programs.map((p) => `<option value="${p.id}"${String(p.id) === testProgram ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
         <label class="ta-field">Search<input class="ta-input" type="search" id="ta-test-search" placeholder="Beer, batch or test name" value="${esc(testSearch)}"></label></div><div class="ta-result" id="ta-tests"></div>`);
       drawTests();
     }
+    const deleteButton = (test, hasRatings, size = '') => (hasRatings && !canDeleteTests ? ''
+      : `<button type="button" class="ta-btn danger ${size}" data-act="ask-delete-test" data-id="${test.id}" data-name="${esc(test.name)}">${size ? 'Delete' : 'Delete test'}</button>`);
     function drawTests() {
       const isFiltered = !!(testProgram || testSearch.trim());
       const beersLine = (t) => {
@@ -135,7 +138,8 @@
           <p class="ta-small">${esc(t.programs.name)} · ${esc(types)} · ${t.samples.length} ${t.samples.length === 1 ? 'sample' : 'samples'} · ${tastingDay(t.opens_on)} to ${tastingDay(t.closes_on)} ${t.closes_on.slice(0, 4)}${t.is_blind ? ' · blind' : ''}</p>
           <p class="ta-small">${beersLine(t)}</p>
           <div class="ta-row wrap"><a class="ta-btn small" href="#test-${t.id}">Results</a><a class="ta-btn alt small" href="#edit-${t.id}">Edit</a>
-          ${state === 'closed' && t.closes_on < today ? '' : `<button type="button" class="ta-btn alt small" data-act="toggle-test" data-id="${t.id}" data-close-it="${state === 'closed' ? '' : 1}">${state === 'closed' ? 'Reopen' : 'Close test'}</button>`}</div></div>`;
+          ${state === 'closed' && t.closes_on < today ? '' : `<button type="button" class="ta-btn alt small" data-act="toggle-test" data-id="${t.id}" data-close-it="${state === 'closed' ? '' : 1}">${state === 'closed' ? 'Reopen' : 'Close test'}</button>`}
+          ${deleteButton(t, t.beers.some((b) => b.tasters), 'small')}</div></div>`;
       };
       const rows = testList.filter((t) => (!testProgram || String(t.program_id) === testProgram) && matchesSearch(testSearch, [t.name, ...t.beers.flatMap((b) => [b.name, b.code])]));
       const current = rows.filter((t) => tastingTestState(t, today) !== 'closed');
@@ -230,7 +234,8 @@
           : `<div class="ta-card"><label class="ta-field">Recipe<select class="ta-input" id="ta-recipe"><option value="">Loading recipes…</option></select></label>
             <div class="ta-two"><label class="ta-field">Sample numbers, with commas<input class="ta-input" type="text" id="ta-codes" placeholder="1, 2, 3"></label>
             <label class="ta-field">Test<select class="ta-input" id="ta-trial-type">${options(TASTING_TYPES, form.program.test_type)}</select></label></div>
-            <button type="button" class="ta-btn alt" data-act="add-trial">Add to test</button><div id="ta-trials"></div></div>`}`,
+            <button type="button" class="ta-btn alt" data-act="add-trial">Add to test</button><div id="ta-trials"></div></div>`}
+        ${form.id ? deleteButton(form, form.existing.some((s) => s.ratings.length || s.drafts)) : ''}`,
       { hasFoot: `<a class="ta-btn alt" href="#tests">Cancel</a><button type="button" class="ta-btn grow" data-act="save-test">${form.id ? 'Save' : 'Create test'}</button>` });
       if (form.source === 'trial') { fillRecipes(); renderTrials(); }
       showCount();
@@ -378,7 +383,7 @@
         ${samples.map((s) => `<section class="ta-card"><div class="ta-row">${picture(s)}<div class="grow"><h2>${esc(s.beer_name)}</h2><p class="ta-small">${esc(sampleLine(s))} · ${TASTING_TYPES[s.test_type]}</p></div></div>${sampleResultHtml(s)}
           ${s.ratings.length ? `<details id="ta-ratings-${s.id}"${isOpen(s.id) ? ' open' : ''}><summary>Ratings and comments (${s.ratings.length})</summary><div style="display:grid; gap:8px;">${s.ratings.map((r) => ratingLine(s, r)).join('')}</div></details>` : ''}
           ${s.drafts ? `<p class="ta-small">${s.drafts} not finished yet.</p>` : ''}</section>`).join('')}
-        ${hasRatings && !canDeleteTests ? '' : `<button type="button" class="ta-btn danger" data-act="ask-delete-test" data-id="${test.id}">Delete test</button>`}`);
+        ${deleteButton(test, hasRatings)}`);
     }
 
     // --------------------------------------------------------- taste profiles
@@ -621,16 +626,23 @@
         toast(error ? tastingErrorText(error) : d.closeIt ? 'Test closed' : 'Test open again');
         route();
       },
-      'ask-delete-test': (d) => {
-        const n = results.samples.reduce((sum, s) => sum + s.ratings.length + s.drafts, 0);
-        confirmSheet('Delete test', n ? `"${results.test.name}" has ${n} ${n === 1 ? 'rating' : 'ratings'}. They are deleted with the test and also disappear from the reports. This cannot be undone.`
-          : `Nobody has rated a beer in "${results.test.name}" yet. Delete it?`, `delete-test" data-rated="${n || ''}" data-id="${Number(d.id)}`, n ? `Delete test and ${n} ${n === 1 ? 'rating' : 'ratings'}` : 'Delete test');
+      'ask-delete-test': async (d, b) => {
+        b.disabled = true;
+        const { data, error } = await db.rpc('test_results', { p_test_id: Number(d.id) });
+        b.disabled = false;
+        if (error) { toast(tastingErrorText(error)); return; }
+        const n = data.reduce((sum, x) => sum + x.ratings.length + x.drafts, 0);
+        if (n && !canDeleteTests) { toast('Someone has rated a beer in this test, so you cannot delete it'); return; }
+        const ratings = `${n} ${n === 1 ? 'rating' : 'ratings'}`;
+        confirmSheet('Delete test', n ? `"${d.name}" has ${ratings}. They are deleted with the test and also disappear from the reports. This cannot be undone.`
+          : `Nobody has rated a beer in "${d.name}" yet. Delete it?`, `delete-test" data-rated="${n || ''}" data-id="${Number(d.id)}`, n ? `Delete test and ${ratings}` : 'Delete test');
       },
       'delete-test': async (d, b) => {
         b.disabled = true;
         const { error } = d.rated ? await db.rpc('delete_test', { p_test_id: Number(d.id) }) : await db.from('tests').delete().eq('id', Number(d.id));
         if (error) { b.disabled = false; sheetError(error.code === '23503' ? { message: 'Someone has rated a beer in the meantime. Open the test again to see the ratings.' } : error); return; }
-        closeSheet(); toast('Test deleted'); location.hash = '#tests';
+        closeSheet(); toast('Test deleted');
+        if (location.hash === '#tests' || !location.hash) await route(); else location.hash = '#tests';
       },
       'remove-sample': async (d) => {
         if (form.existing.length === 1) { setState('A test needs at least one sample', true); return; }
