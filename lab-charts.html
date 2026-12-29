@@ -38,6 +38,11 @@
     .ch-row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
     table.lab td.out, .ch-off b { color: var(--bad); font-weight: 700; }
     .ch-off { display: block; }
+    /* Micro trends: a tile per place, the chosen one outlined */
+    .mt-tile { cursor: pointer; text-align: left; font: inherit; color: inherit; }
+    .mt-tile[aria-pressed="true"] { border-color: #191919; box-shadow: inset 0 0 0 1px #191919; }
+    .mt-tile .up { color: var(--critical); font-weight: 700; }
+    .mt-tile .down { color: #2e7d32; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -49,6 +54,7 @@
     <nav class="jopen-tabs" role="tablist" aria-label="Reports" id="ch-tabs">
       <button type="button" role="tab" data-tab="chart" aria-selected="false">Control charts</button>
       <button type="button" role="tab" data-tab="ftr" aria-selected="false">FTR report</button>
+      <button type="button" role="tab" data-tab="micro" aria-selected="false">Micro trends</button>
     </nav>
     <div id="ch-no-access" class="lab-no-access" style="display:none;">You do not have access to the lab results. Ask an admin for view rights on "Lab" or "Batches &amp; batch reports".</div>
 
@@ -99,6 +105,31 @@
       <h2 style="font-size:1.02em; margin:18px 0 8px;" id="ftr-off-title">Off-spec samples</h2>
       <div class="lab-card"><table class="lab" id="ftr-off"><tbody><tr><td class="lab-empty">Loading…</td></tr></tbody></table></div>
     </section>
+
+    <!-- Micro trends: failure rate per week or month and per place (Dashboard sheet of the micro workbook) -->
+    <section id="tab-micro" hidden>
+      <div class="lab-toolbar">
+        <label>Year <select id="mt-year"></select></label>
+        <div class="jopen-seg" role="group" aria-label="Score" id="mt-score">
+          <button type="button" data-score="spoilers" aria-pressed="true">Beer spoilers</button>
+          <button type="button" data-score="hygiene" aria-pressed="false">Hygiene</button>
+        </div>
+        <div class="jopen-seg" role="group" aria-label="Period" id="mt-period">
+          <button type="button" data-period="week" aria-pressed="true">Per week</button>
+          <button type="button" data-period="month" aria-pressed="false">Per month</button>
+        </div>
+        <span class="lab-spacer"></span>
+        <div class="jopen-seg" role="group" aria-label="View" id="mt-view">
+          <button type="button" data-view="chart" aria-pressed="true">Chart</button>
+          <button type="button" data-view="table" aria-pressed="false">Table view</button>
+        </div>
+      </div>
+      <div class="ch-tiles" id="mt-tiles"></div>
+      <div class="ch-card" id="mt-card"><div class="ch-empty">Loading…</div></div>
+      <p class="lab-muted" id="mt-note"></p>
+      <h2 style="font-size:1.02em; margin:18px 0 8px;" id="mt-off-title">Failed samples</h2>
+      <div class="lab-card"><table class="lab" id="mt-off"><tbody><tr><td class="lab-empty">Click a bar to see its failed samples.</td></tr></tbody></table></div>
+    </section>
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2"></script>
@@ -106,10 +137,13 @@
   <script src="jopen-utils.js"></script>
   <script src="lab.js"></script>
   <script src="lab-report.js"></script>
+  <script src="lab-micro-trends.js"></script>
   <script src="nav.js"></script>
   <script>
     const LR = LabReport;
-    const page = { tab: 'chart', params: [], paramById: new Map(), cc: { place: '', view: 'chart', points: [], loaded: null }, ftr: { set: 'all', view: 'chart', samples: [], year: null, week: null } };
+    const MT = LabMicroTrends;
+    const page = { tab: 'chart', params: [], paramById: new Map(), cc: { place: '', view: 'chart', points: [], loaded: null }, ftr: { set: 'all', view: 'chart', samples: [], year: null, week: null },
+      mt: { score: 'spoilers', period: 'week', view: 'chart', place: 'can', samples: [], year: null, pick: null } };
     const $ = (id) => document.getElementById(id);
     const NS = 'http://www.w3.org/2000/svg';
     const PLACE_SELECT = 'id, sampled_at, stage, package_type, sample_type, location_note, batch_id, batches(batch_number, recipes!batches_recipe_id_fkey(name)), tanks(code), batch_hbts(tanks(code))';
@@ -130,9 +164,10 @@
     function showTab(tab) {
       page.tab = tab;
       document.querySelectorAll('#ch-tabs [role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-      ['chart', 'ftr'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
+      ['chart', 'ftr', 'micro'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
       if (tab === 'chart') loadChart();
       if (tab === 'ftr') loadFtr();
+      if (tab === 'micro') loadMicro();
     }
     function bindSeg(id, attr, fn) {
       $(id).querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
@@ -398,6 +433,130 @@
       hit.addEventListener('click', (evt) => { page.ftr.week = nearest(evt).week; renderFtr(); });
     }
 
+    // ---------- Micro trends ----------------------------------------------
+    // Samples from November of the year before, so the first weeks of a year
+    // still have the 4 weeks before them for the trend tiles.
+    async function loadMicro() {
+      const year = Number($('mt-year').value);
+      if (page.mt.year !== year) {
+        $('mt-card').innerHTML = '<div class="ch-empty">Loading…</div>';
+        const { data, error } = await fetchAllRows(supabaseClient.from('lab_samples')
+          .select(`${PLACE_SELECT}, lab_results(parameter_id, value_number, verdict, tl_high, comment)`)
+          .gte('sampled_at', `${year - 1}-11-01T00:00:00`).lt('sampled_at', `${year + 1}-01-05T00:00:00`).order('id'));
+        if (error) { $('mt-card').innerHTML = `<div class="ch-empty">Could not load: ${escapeHtml(error.message)}</div>`; return; }
+        const codes = Object.values(MT.SCORES).flatMap(x => x.codes);
+        page.mt.samples = data.map(s => ({ ...s, place: MT.placeOf(s), results: (s.lab_results || []).map(r => ({ ...r, param: page.paramById.get(r.parameter_id) }))
+          .filter(r => r.param && codes.includes(r.param.code)).map(r => ({ ...r, code: r.param.code })) }))
+          .filter(s => s.results.length);
+        page.mt.year = year;
+        page.mt.pick = null;
+      }
+      renderMicro();
+    }
+
+    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    function microPeriodOf(at) {
+      if (page.mt.period === 'month') {
+        const d = new Date(at);
+        return { key: `${d.getFullYear()}-${d.getMonth() + 1}`, label: `${MONTHS[d.getMonth()]} ${d.getFullYear()}`, short: MONTHS[d.getMonth()], order: d.getMonth() + 1, year: d.getFullYear() };
+      }
+      const w = weekOf(at);
+      return { key: w.key, label: `Week ${w.week}`, short: String(w.week), order: w.week, year: w.year };
+    }
+    const placeLabel = (key) => key === 'all' ? 'All places' : (MT.PLACES.find(p => p.key === key) || { label: 'Other' }).label;
+
+    function renderMicro() {
+      const { year, score, place } = page.mt;
+      const sc = MT.SCORES[score];
+      const inYear = page.mt.samples.filter(s => microPeriodOf(s.sampled_at).year === year);
+      const ofPlace = (key, list) => key === 'all' ? list : list.filter(s => s.place === key);
+      // trend tiles: the last 4 weeks against the 4 before (up to the end of the chosen year)
+      const todayIso = LR.localDay(new Date());
+      const until = todayIso < `${year}-12-31` ? todayIso : `${year}-12-31`;
+      const arrow = (t) => t.now.rate === null || t.before.rate === null ? '' : t.now.rate > t.before.rate ? '<span class="up">▲ rising</span>'
+        : t.now.rate < t.before.rate ? '<span class="down">▼ falling</span>' : '<span>= level</span>';
+      const pctText = (v) => v === null ? '–' : `${fmt(v, 1)} %`;
+      $('mt-tiles').innerHTML = ['all', ...MT.PLACES.map(p => p.key)].map(key => {
+        const t = MT.recentTrend(ofPlace(key, page.mt.samples), score, until);
+        return `<button type="button" class="ch-tile mt-tile" data-place="${key}" aria-pressed="${key === place}">
+          <div class="k">${escapeHtml(placeLabel(key))}</div><div class="v">${pctText(t.now.rate)}</div>
+          <div class="s">last 4 weeks · n ${t.now.n}</div><div class="s">${arrow(t) ? arrow(t) + ' · ' : ''}before ${pctText(t.before.rate)}</div></button>`;
+      }).join('');
+      $('mt-tiles').querySelectorAll('.mt-tile').forEach(b => b.addEventListener('click', () => { page.mt.place = b.dataset.place; page.mt.pick = null; renderMicro(); }));
+
+      const rows = MT.periodRates(ofPlace(place, inYear), microPeriodOf, score);
+      const per = page.mt.period === 'month' ? 'month' : 'week';
+      const title = `${sc.label} failure per ${per} · ${placeLabel(place)} · ${year}`;
+      if (!rows.length) $('mt-card').innerHTML = `<div class="ch-title">${escapeHtml(title)}</div><div class="ch-empty">No judged micro samples here in ${year}.</div>`;
+      else if (page.mt.view === 'table') {
+        $('mt-card').innerHTML = `<div class="ch-title">${escapeHtml(title)}</div><div style="overflow:auto;"><table class="lab"><thead><tr><th>${per === 'month' ? 'Month' : 'Week'}</th><th class="n">Samples</th><th class="n">Failed</th><th class="n">Failure</th><th class="n">4-${per} average</th></tr></thead><tbody>` +
+          [...rows].reverse().map(r => `<tr><td>${escapeHtml(r.label)}</td><td class="n">${r.n}</td><td class="n">${r.failed}</td><td class="n">${pctText(r.rate)}</td><td class="n">${pctText(r.rolling)}</td></tr>`).join('') + '</tbody></table></div>';
+      } else {
+        $('mt-card').innerHTML = `<div class="ch-title">${escapeHtml(title)}</div>
+          <div class="ch-legend"><span><svg width="12" height="12"><rect width="12" height="12" rx="2" fill="var(--series-1)"/></svg>Failure per ${per}</span>
+            <span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(--series-2)" stroke-width="2"/></svg>Average of the last 4 ${per}s</span></div>
+          <div id="mt-plot"></div><div class="ch-tip" id="mt-tip"></div>`;
+        drawMicroChart($('mt-plot'), rows, per);
+      }
+      $('mt-note').textContent = `${sc.label}: ${sc.text}. A sample fails when one of these values is out of spec by the spec bible (the same limits as the micro workbook); the failure rate is the share of failed samples. A sample without a judged value is left out (the spec bible has no micro rules for Processing). Tiles: the last 4 weeks against the 4 weeks before. Click a ${per} in the chart to see its failed samples.`;
+
+      // failed samples of the picked period
+      const pick = rows.find(r => r.key === page.mt.pick);
+      $('mt-off-title').textContent = pick ? `Failed samples · ${pick.label} · ${placeLabel(place)}` : 'Failed samples';
+      const failed = pick ? ofPlace(place, inYear).filter(s => microPeriodOf(s.sampled_at).key === pick.key && MT.sampleFailure(s.results, score) === 1)
+        .sort((a, b) => String(a.sampled_at).localeCompare(String(b.sampled_at))) : [];
+      $('mt-off').innerHTML = failed.length ? `<thead><tr><th>Sampled</th><th>Batch</th><th>Beer</th><th>Place</th><th>Out of spec</th><th>Comment</th></tr></thead><tbody>` +
+        failed.map(s => { const out = s.results.filter(r => sc.codes.includes(r.code) && r.verdict === 'out_of_spec');
+          return `<tr><td>${escapeHtml(dayText(s.sampled_at))}</td><td><b>${escapeHtml(s.batches?.batch_number || '')}</b></td><td>${escapeHtml(s.batches?.recipes?.name || '')}</td>
+          <td>${escapeHtml(labStageLabel(s.stage))} · ${escapeHtml(placeOf(s))}</td>
+          <td>${out.map(r => `<span class="ch-off">${escapeHtml(r.param.name)} <b>${fmt(r.value_number, r.param.decimals ?? 0)}</b>${r.tl_high !== null && r.tl_high !== undefined ? ` <span class="lab-lim" style="display:inline">TL+ ${fmt(r.tl_high, r.param.decimals ?? 0)}</span>` : ''}</span>`).join('')}</td>
+          <td>${escapeHtml(out.map(r => r.comment).filter(Boolean).join(' · '))}</td></tr>`; }).join('') + '</tbody>'
+        : `<tbody><tr><td class="lab-empty">${pick ? `No failed samples in ${escapeHtml(pick.label)}.` : `Click a ${per} in the chart to see its failed samples.`}</td></tr></tbody>`;
+    }
+
+    function drawMicroChart(host, rows, per) {
+      const W = Math.max(640, host.clientWidth || 1100), H = 300, m = { l: 44, r: 16, t: 12, b: 30 };
+      const slots = per === 'month' ? 12 : Math.max(52, ...rows.map(r => r.order));
+      const band = (W - m.l - m.r) / slots;
+      const x = (order) => m.l + (order - 0.5) * band;       // centre of the slot
+      const top = Math.max(10, ...rows.map(r => Math.max(r.rate, r.rolling || 0)));
+      const hi = Math.min(100, Math.ceil(top / 10) * 10);
+      const y = (v) => m.t + (hi - v) / hi * (H - m.t - m.b);
+      const step = hi > 50 ? 20 : 10;
+      const parts = [];
+      for (let v = 0; v <= hi; v += step) parts.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${v} %</text>`);
+      const ticks = per === 'month' ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50].filter(w => w <= slots);
+      ticks.forEach(o => parts.push(`<text x="${x(o)}" y="${H - m.b + 16}" text-anchor="middle">${per === 'month' ? MONTHS[o - 1] : 'wk ' + o}</text>`));
+      const picked = rows.find(r => r.key === page.mt.pick);
+      if (picked) parts.push(`<rect x="${x(picked.order) - band / 2}" y="${m.t}" width="${band}" height="${H - m.t - m.b}" fill="#f1efe8"/>`);
+      // bars: rounded top, flat on the baseline; a 0 % week shows as a thin stub so it reads as measured
+      const bw = Math.max(3, Math.min(28, band - 4));
+      rows.forEach(r => {
+        const x0 = x(r.order) - bw / 2, y0 = y(0), h = Math.max(1.5, y0 - y(r.rate)), rad = Math.min(4, bw / 2, h);
+        parts.push(`<path d="M${x0},${y0}V${y0 - h + rad}Q${x0},${y0 - h} ${x0 + rad},${y0 - h}H${x0 + bw - rad}Q${x0 + bw},${y0 - h} ${x0 + bw},${y0 - h + rad}V${y0}Z" fill="var(--series-1)"${r.rate === 0 ? ' opacity="0.45"' : ''}/>`);
+      });
+      parts.push(`<line x1="${m.l}" x2="${W - m.r}" y1="${y(0)}" y2="${y(0)}" stroke="#bbb"/>`);
+      // rolling line, over the periods with samples
+      parts.push(`<path d="${rows.map((r, i) => `${i ? 'L' : 'M'}${x(r.order)},${y(r.rolling)}`).join('')}" fill="none" stroke="var(--series-2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+      if (rows.length === 1) parts.push(`<circle cx="${x(rows[0].order)}" cy="${y(rows[0].rolling)}" r="4" fill="var(--series-2)"/>`);
+      rows.forEach(r => parts.push(`<rect class="mt-hit" data-key="${escapeHtml(r.key)}" x="${x(r.order) - band / 2}" y="${m.t}" width="${band}" height="${H - m.t - m.b}" fill="transparent" style="cursor:pointer"/>`));
+      host.innerHTML = `<svg class="ch-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Failure rate per ${per}">${parts.join('')}</svg>`;
+      const svg = host.querySelector('svg'), tip = $('mt-tip');
+      svg.querySelectorAll('.mt-hit').forEach(el => {
+        const r = rows.find(q => q.key === el.dataset.key);
+        el.addEventListener('mousemove', () => {
+          tip.innerHTML = `<b>${escapeHtml(r.label)}</b><br>${r.failed} of ${r.n} failed · ${fmt(r.rate, 1)} %<br>4-${per} average ${fmt(r.rolling, 1)} %`;
+          const sr = svg.getBoundingClientRect(), card = $('mt-card').getBoundingClientRect();
+          const px = sr.left - card.left + x(r.order) * sr.width / W;
+          tip.style.display = 'block';
+          tip.style.left = (px + tip.offsetWidth + 16 > card.width ? px - tip.offsetWidth - 10 : px + 10) + 'px';
+          tip.style.top = (sr.top - card.top + 20) + 'px';
+        });
+        el.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+        el.addEventListener('click', () => { page.mt.pick = r.key; renderMicro(); });
+      });
+    }
+
     // ---------- init ----------------------------------------------------
     async function initChartsPage() {
       const user = await getCurrentUser();
@@ -412,6 +571,7 @@
       $('cc-param').innerHTML = chartable.map(p => `<option value="${p.id}">${escapeHtml(p.name)}${p.unit ? ' (' + escapeHtml(p.unit) + ')' : ''}</option>`).join('');
       const year = new Date().getFullYear();
       $('ftr-year').innerHTML = [year, year - 1].map(y => `<option value="${y}">${y}</option>`).join('');
+      $('mt-year').innerHTML = $('ftr-year').innerHTML;
       // A link from the batch report: ?beer=…&param=code&stage=…
       const q = new URLSearchParams(location.search);
       const wanted = chartable.find(p => p.code === q.get('param'));
@@ -427,9 +587,15 @@
       $('ftr-week').addEventListener('change', () => { page.ftr.week = Number($('ftr-week').value); renderFtr(); });
       bindSeg('ftr-set', 'set', (v) => { page.ftr.set = v; renderFtr(); });
       bindSeg('ftr-view', 'view', (v) => { page.ftr.view = v; renderFtr(); });
+      $('mt-year').addEventListener('change', loadMicro);
+      bindSeg('mt-score', 'score', (v) => { page.mt.score = v; page.mt.pick = null; renderMicro(); });
+      bindSeg('mt-period', 'period', (v) => { page.mt.period = v; page.mt.pick = null; renderMicro(); });
+      bindSeg('mt-view', 'view', (v) => { page.mt.view = v; renderMicro(); });
       document.querySelectorAll('#ch-tabs [role=tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
-      window.addEventListener('resize', () => { if (page.tab === 'chart') renderChart(); else renderFtr(); });
-      showTab(location.hash === '#ftr' ? 'ftr' : 'chart');
+      window.addEventListener('resize', () => { if (page.tab === 'chart') renderChart(); else if (page.tab === 'micro') renderMicro(); else renderFtr(); });
+      const tabOfHash = () => location.hash === '#ftr' ? 'ftr' : location.hash === '#micro' ? 'micro' : 'chart';
+      window.addEventListener('hashchange', () => showTab(tabOfHash()));   // the menu links to #micro
+      showTab(tabOfHash());
     }
     document.addEventListener('DOMContentLoaded', initChartsPage);
   </script>
