@@ -6,7 +6,7 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jopen Brouwerij — Control charts &amp; FTR</title>
+  <title>Jopen Brouwerij — Reports QC</title>
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
@@ -50,7 +50,7 @@
   <div id="jopen-nav"></div>
 
   <main class="jopen-pagina lab-main viz-root">
-    <h1>Control charts &amp; FTR</h1>
+    <h1>Reports QC</h1>
     <nav class="jopen-tabs" role="tablist" aria-label="Reports" id="ch-tabs">
       <button type="button" role="tab" data-tab="chart" aria-selected="false">Control charts</button>
       <button type="button" role="tab" data-tab="ftr" aria-selected="false">FTR report</button>
@@ -594,7 +594,7 @@
       document.querySelectorAll('#ch-tabs [role=tab]').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
       window.addEventListener('resize', () => { if (page.tab === 'chart') renderChart(); else if (page.tab === 'micro') renderMicro(); else renderFtr(); });
       const tabOfHash = () => location.hash === '#ftr' ? 'ftr' : location.hash === '#micro' ? 'micro' : 'chart';
-      window.addEventListener('hashchange', () => showTab(tabOfHash()));   // the menu links to #micro
+      window.addEventListener('hashchange', () => showTab(tabOfHash()));   // #ftr / #micro open a tab directly
       showTab(tabOfHash());
     }
     document.addEventListener('DOMContentLoaded', initChartsPage);

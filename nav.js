@@ -66,10 +66,8 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Lab results', href: 'lab.html', description: 'Add samples, enter results against the spec, status by tank and physical results.', moduleKey: 'lab' },
       // Micro: plating rounds, day sheet, plate counts and micro results (module lab)
       { naam: 'Micro', href: 'lab-micro.html', description: 'Plating rounds, the day sheet, plate counts and micro results.', moduleKey: 'lab' },
-      // Control charts & weekly FTR report (view lab or batches)
-      { naam: 'Control charts & FTR', href: 'lab-charts.html', description: 'Control chart per beer and parameter, and the weekly First Time Right report.', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
-      // Micro trends: failure rate per place, as the Dashboard of the micro workbook
-      { naam: 'Micro trends', href: 'lab-charts.html#micro', description: 'Failure rate of the micro samples per place.', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
+      // Reports QC: control charts, weekly FTR report and micro trends (tabs; view lab or batches)
+      { naam: 'Reports QC', href: 'lab-charts.html', description: 'Control charts per beer and parameter, the weekly First Time Right report and the micro trends.', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
   ]},
   { naam: 'Sensory', items: [
       { naam: 'Tasting', href: 'tasting.html', description: 'The open tests: rate the beers on your phone.', moduleKey: 'tasting' },
