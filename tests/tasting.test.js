@@ -68,7 +68,16 @@ const attributes = [{ code: 'color', category: 'visual', name: 'Color', levels: 
 const d = (haze, names) => ({ aspects: {}, attributes: { color: 9, haze, sweet: 3, salty: 1 }, aromas: names.map((name) => ({ name })) });
 const s = t.descriptionSummary([d(3, ['Orange', 'Citrus']), d(3, ['Orange']), d(1, ['Rose'])], attributes, COLOR_STOPS);
 assert.deepStrictEqual(s.profile, { visual: 'Amber color, moderate haze.', aroma: 'Orange.', taste: 'Medium sweet.', mouthfeel: '' });
-assert.deepStrictEqual(s.aromas[0], { name: 'Orange', count: 2 });
+assert.deepStrictEqual(s.aromas[0], { name: 'Orange', count: 2, intensity: null });
+const strong = (list) => ({ aspects: {}, attributes: {}, aromas: list.map(([name, intensity]) => ({ name, intensity })) });
+assert.deepStrictEqual(t.descriptionSummary([strong([['Mango', 8], ['Rose', 2]]), strong([['Mango', 5]])], attributes, COLOR_STOPS).aromas,
+  [{ name: 'Mango', count: 2, intensity: 6.5 }, { name: 'Rose', count: 1, intensity: 2 }]);
+assert.strictEqual(t.aromaText([{ name: 'Rose', intensity: 2 }, { name: 'Mango', intensity: 8 }, { name: 'Old' }]), 'Mango 8, Rose 2, Old');
+// an aroma needs an intensity before the rating is ready
+assert.ok(t.ratingMissing('description', strong([['Mango', 8], ['Rose', null]])).endsWith(': Rose'));
+assert.strictEqual(t.ratingMissing('description', strong([['Mango', 8]])), '');
+// every kind of test has an explanation
+assert.deepStrictEqual(t.TASTING_TYPE_INFO.map((x) => x.code), Object.keys(t.TASTING_TYPES));
 
 assert.ok(/exposed schemas/.test(t.tastingErrorText({ code: 'PGRST106' })));
 console.log('tasting: ok');

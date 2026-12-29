@@ -117,6 +117,8 @@ textarea.ta-input { min-height: 92px; resize: vertical; }
 .ta-swatch { height: 88px; border-radius: 8px; border: 1px solid var(--br-line); margin: 8px 0; }
 .ta-dot { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--br-line); flex: none; }
 
+.ta-remove { width: 44px; min-height: 44px; margin: -8px -10px -8px 0; border: 0; background: none; color: var(--br-muted); font: inherit; font-size: 22px; cursor: pointer; }
+
 /* Aromas */
 .ta-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .ta-chip { background: var(--br-ok-bg); border: 1px solid var(--br-ok-line); color: inherit; border-radius: 22px; min-height: 44px; padding: 0 14px; font: inherit; font-size: 15px; cursor: pointer; }
@@ -186,6 +188,8 @@ details[open] > .ta-batch::after { transform: rotate(90deg); }
 .ta-svg text { font-size: 12px; fill: var(--br-muted); }
 .ta-svg .value { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; font-size: 13px; font-weight: 700; fill: var(--br-ink); }
 .ta-svg .grid { stroke: var(--br-line-soft); }
+.ta-svg .axis { fill: var(--br-ink); }
+.ta-svg .ring { font-size: 11px; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
 .ta-svg [data-point] { cursor: pointer; }
 .ta-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; }
 .ta-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
@@ -193,3 +197,12 @@ details[open] > .ta-batch::after { transform: rotate(90deg); }
 .ta-people { display: grid; grid-template-columns: minmax(90px, auto) minmax(0, 1fr) auto; gap: 10px 12px; align-items: center; font-size: 15px; }
 .ta-people .ta-bar { height: 14px; }
 .ta-people small { font-weight: 400; color: var(--br-muted); }
+.ta-spider { width: 100%; max-width: 520px; margin: 0 auto; }
+.ta-spiders { align-items: start; }
+.ta-tastings { display: grid; }
+.ta-tastings .ta-check { border-top: 1px solid var(--br-line-soft); padding: 6px 0; }
+.ta-tastings .ta-check:first-child { border-top: 0; }
+.ta-info { display: grid; grid-template-columns: minmax(110px, 150px) minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 15px; }
+.ta-info dt { color: var(--br-muted); }
+.ta-info dd { margin: 0; }
+@media (max-width: 520px) { .ta-info { grid-template-columns: minmax(0, 1fr); gap: 2px; } .ta-info dd { margin-bottom: 8px; } }

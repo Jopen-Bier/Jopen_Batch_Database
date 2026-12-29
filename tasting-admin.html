@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261229r" />
-  <link rel="stylesheet" href="tasting.css?v=20261229r" />
+  <link rel="stylesheet" href="batch-report.css?v=20261229t" />
+  <link rel="stylesheet" href="tasting.css?v=20261229t" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -22,7 +22,8 @@
     <p class="ta-sub">Set up the tastings and see the results. Also the taste profiles of the recipes and the aroma list.</p>
   </header>
   <nav class="jopen-tabs ta-tabs" id="ta-tabs" role="tablist" hidden>
-    <a role="tab" href="#tests" data-tab="tests">Tests</a>
+    <a role="tab" href="#tests" data-tab="tests">Test sessions</a>
+    <a role="tab" href="#types" data-tab="types">Tests</a>
     <a role="tab" href="#profiles" data-tab="profiles">Taste profiles</a>
     <a role="tab" href="#aromas" data-tab="aromas">Aromas</a>
     <a role="tab" href="#programs" data-tab="programs">Programs</a>
@@ -37,11 +38,11 @@
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
   <script src="beer-color.js"></script>
-  <script src="tasting.js?v=20261229r"></script>
-  <script src="tasting-reports.js?v=20261229r"></script>
+  <script src="tasting.js?v=20261229t"></script>
+  <script src="tasting-reports.js?v=20261229t"></script>
   <script>
     // Test managers: tests (new, results), taste profiles, aroma list, programs.
-    // Views are in the hash: #tests, #new, #edit-3, #test-3, #profiles,
+    // Views are in the hash: #tests, #new, #edit-3, #test-3, #types, #profiles,
     // #profile-12 (recipe id), #aromas, #aroma-5, #programs.
     const db = supabaseClient.schema('sensory');
     const esc = escapeHtml;
@@ -115,13 +116,13 @@
       beers.data.forEach((b) => byTest.set(b.test_id, [...(byTest.get(b.test_id) || []), { name: b.beer_name, code: tastingBatchCode(b), tasters: b.tasters }]));
       // Newest tasting first; imported tests were added later than they were tasted.
       testList = data.map((t) => ({ ...t, beers: byTest.get(t.id) || [] })).sort((a, b) => b.opens_on.localeCompare(a.opens_on) || b.id - a.id);
-      draw(`<div class="ta-row between"><div class="grow"><h1>Tests</h1><p class="ta-sub">Everyone can fill in an open test.</p></div>${user.isAdmin ? '<label class="ta-btn alt" id="ta-import">Import results<input type="file" id="ta-import-file" accept=".json,application/json" hidden></label>' : ''}<a class="ta-btn" href="#new">New test</a></div>
+      draw(`<div class="ta-row between wrap"><div class="grow" style="flex-basis:240px"><h1>Test sessions</h1><p class="ta-sub">A session is a set of beers to taste. Everyone can fill in an open session.</p></div>${user.isAdmin ? '<label class="ta-btn alt" id="ta-import">Import results<input type="file" id="ta-import-file" accept=".json,application/json" hidden></label>' : ''}<a class="ta-btn" href="#new">New session</a></div>
         <div class="ta-two"><label class="ta-field">Program<select class="ta-input" id="ta-test-program"><option value="">All programs</option>${programs.map((p) => `<option value="${p.id}"${String(p.id) === testProgram ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-        <label class="ta-field">Search<input class="ta-input" type="search" id="ta-test-search" placeholder="Beer, batch or test name" value="${esc(testSearch)}"></label></div><div class="ta-result" id="ta-tests"></div>`);
+        <label class="ta-field">Search<input class="ta-input" type="search" id="ta-test-search" placeholder="Beer, batch or session name" value="${esc(testSearch)}"></label></div><div class="ta-result" id="ta-tests"></div>`);
       drawTests();
     }
     const deleteButton = (test, hasRatings, size = '') => (hasRatings && !canDeleteTests ? ''
-      : `<button type="button" class="ta-btn danger ${size}" data-act="ask-delete-test" data-id="${test.id}" data-name="${esc(test.name)}">${size ? 'Delete' : 'Delete test'}</button>`);
+      : `<button type="button" class="ta-btn danger ${size}" data-act="ask-delete-test" data-id="${test.id}" data-name="${esc(test.name)}">${size ? 'Delete' : 'Delete session'}</button>`);
     function drawTests() {
       const isFiltered = !!(testProgram || testSearch.trim());
       const beersLine = (t) => {
@@ -138,13 +139,13 @@
           <p class="ta-small">${esc(t.programs.name)} · ${esc(types)} · ${t.samples.length} ${t.samples.length === 1 ? 'sample' : 'samples'} · ${tastingDay(t.opens_on)} to ${tastingDay(t.closes_on)} ${t.closes_on.slice(0, 4)}${t.is_blind ? ' · blind' : ''}</p>
           <p class="ta-small">${beersLine(t)}</p>
           <div class="ta-row wrap"><a class="ta-btn small" href="#test-${t.id}">Results</a><a class="ta-btn alt small" href="#edit-${t.id}">Edit</a>
-          ${state === 'closed' && t.closes_on < today ? '' : `<button type="button" class="ta-btn alt small" data-act="toggle-test" data-id="${t.id}" data-close-it="${state === 'closed' ? '' : 1}">${state === 'closed' ? 'Reopen' : 'Close test'}</button>`}
+          ${state === 'closed' && t.closes_on < today ? '' : `<button type="button" class="ta-btn alt small" data-act="toggle-test" data-id="${t.id}" data-close-it="${state === 'closed' ? '' : 1}">${state === 'closed' ? 'Reopen' : 'Close session'}</button>`}
           ${deleteButton(t, t.beers.some((b) => b.tasters), 'small')}</div></div>`;
       };
       const rows = testList.filter((t) => (!testProgram || String(t.program_id) === testProgram) && matchesSearch(testSearch, [t.name, ...t.beers.flatMap((b) => [b.name, b.code])]));
       const current = rows.filter((t) => tastingTestState(t, today) !== 'closed');
       const closed = rows.filter((t) => tastingTestState(t, today) === 'closed');
-      const empty = isFiltered ? (closed.length ? '' : '<div class="ta-card"><p>No test found.</p></div>') : '<div class="ta-card"><p>No open or planned tests.</p></div>';
+      const empty = isFiltered ? (closed.length ? '' : '<div class="ta-card"><p>No session found.</p></div>') : '<div class="ta-card"><p>No open or planned sessions.</p></div>';
       document.getElementById('ta-tests').innerHTML = `${current.map(card).join('') || empty}
         ${closed.length ? `<h2>Closed (${closed.length})</h2>${closed.slice(0, shownTests).map(card).join('')}` : ''}
         ${closed.length > shownTests ? `<button type="button" class="ta-btn alt" data-act="more-tests">Show more (${closed.length - shownTests})</button>` : ''}`;
@@ -189,7 +190,7 @@
         const { data, error } = await db.from('tests').select('id, program_id, name, opens_on, closes_on, is_blind').eq('id', testId).maybeSingle();
         const samples = await db.rpc('test_results', { p_test_id: testId });
         if (no !== renderNo) return;
-        if (error || samples.error || !data) { draw(errorHtml(error || samples.error || { message: 'This test no longer exists.' })); return; }
+        if (error || samples.error || !data) { draw(errorHtml(error || samples.error || { message: 'This session no longer exists.' })); return; }
         form = { ...data, existing: samples.data, picked: new Map(), nameTouched: true };
       } else {
         form = { id: null, opens_on: today, closes_on: tastingAddDays(tastingWeekStart(today), 4) < today ? tastingAddDays(today, 7) : tastingAddDays(tastingWeekStart(today), 4), existing: [], picked: new Map(), nameTouched: false };
@@ -214,14 +215,14 @@
     }
     function renderForm() {
       const weeks = Array.from({ length: 105 }, (_, i) => tastingAddDays(tastingWeekStart(today), -7 * i));
-      draw(`<div><a class="ta-link" href="#tests">‹ Tests</a><h1>${form.id ? 'Edit test' : 'New test'}</h1></div>
+      draw(`<div><a class="ta-link" href="#tests">‹ Test sessions</a><h1>${form.id ? 'Edit session' : 'New session'}</h1></div>
         ${form.id ? '' : `<h2>Program</h2><div class="ta-choices">${programs.filter((p) => p.is_active).map((p) => `<button type="button" class="ta-card" data-program="${p.id}" aria-pressed="${p.id === form.program_id}"><h3>${esc(p.name)}</h3><p class="ta-small">${TASTING_TYPES[p.test_type]}</p></button>`).join('')}</div>`}
         <h2>Details</h2><div class="ta-card">
           <label class="ta-field">Name<input class="ta-input" type="text" id="ta-name" maxlength="120" value="${esc(form.name)}"></label>
           <div class="ta-two"><label class="ta-field">Open from<input class="ta-input" type="date" id="ta-opens" value="${form.opens_on}"></label>
           <label class="ta-field">Until<input class="ta-input" type="date" id="ta-closes" value="${form.closes_on}"></label></div>
           <label class="ta-check"><input type="checkbox" id="ta-blind"${form.is_blind ? ' checked' : ''}><span><b>Blind</b><br><span class="ta-small">Tasters see a sample number, not the beer. Not possible with True to Brand.</span></span></label></div>
-        ${form.existing.length ? `<h2>In this test</h2><div class="ta-card">${form.existing.map((s) => `<div class="ta-row between"><div class="grow"><b>${esc(sampleTitle(s))}</b><p class="ta-small">${esc(sampleLine(s))} · ${TASTING_TYPES[s.test_type]}</p></div>
+        ${form.existing.length ? `<h2>In this session</h2><div class="ta-card">${form.existing.map((s) => `<div class="ta-row between"><div class="grow"><b>${esc(sampleTitle(s))}</b><p class="ta-small">${esc(sampleLine(s))} · ${TASTING_TYPES[s.test_type]}</p></div>
           ${s.ratings.length || s.drafts ? `<span class="ta-pill">${s.ratings.length + s.drafts} rated</span>` : `<button type="button" class="ta-btn alt small" data-act="remove-sample" data-id="${s.id}">Remove</button>`}</div>`).join('')}</div>` : ''}
         <h2>${form.id ? 'Add samples' : 'Samples'}</h2>
         <div class="jopen-seg" role="group" aria-label="Kind of sample" style="justify-self:start">
@@ -234,9 +235,9 @@
           : `<div class="ta-card"><label class="ta-field">Recipe<select class="ta-input" id="ta-recipe"><option value="">Loading recipes…</option></select></label>
             <div class="ta-two"><label class="ta-field">Sample numbers, with commas<input class="ta-input" type="text" id="ta-codes" placeholder="1, 2, 3"></label>
             <label class="ta-field">Test<select class="ta-input" id="ta-trial-type">${options(TASTING_TYPES, form.program.test_type)}</select></label></div>
-            <button type="button" class="ta-btn alt" data-act="add-trial">Add to test</button><div id="ta-trials"></div></div>`}
+            <button type="button" class="ta-btn alt" data-act="add-trial">Add to session</button><div id="ta-trials"></div></div>`}
         ${form.id ? deleteButton(form, form.existing.some((s) => s.ratings.length || s.drafts)) : ''}`,
-      { hasFoot: `<a class="ta-btn alt" href="#tests">Cancel</a><button type="button" class="ta-btn grow" data-act="save-test">${form.id ? 'Save' : 'Create test'}</button>` });
+      { hasFoot: `<a class="ta-btn alt" href="#tests">Cancel</a><button type="button" class="ta-btn grow" data-act="save-test">${form.id ? 'Save' : 'Create session'}</button>` });
       if (form.source === 'trial') { fillRecipes(); renderTrials(); }
       showCount();
     }
@@ -320,7 +321,7 @@
       const samples = [...form.picked.values()].map((s) => (s.batch_id
         ? { test_type: s.test_type, batch_id: s.batch_id, tank_id: s.tank_id, package_format: s.package_format, filled_on: s.filled_on }
         : { test_type: s.test_type, recipe_id: s.recipe_id, sample_code: s.sample_code }));
-      if (!value('ta-name').trim()) return setState('Give the test a name', true);
+      if (!value('ta-name').trim()) return setState('Give the session a name', true);
       if (!value('ta-opens') || !value('ta-closes') || value('ta-closes') < value('ta-opens')) return setState('Check the dates: "Until" is before "Open from"', true);
       if (!samples.length && !form.existing.length) return setState('Choose at least one sample', true);
       const isBlind = document.getElementById('ta-blind').checked;
@@ -330,7 +331,7 @@
       const { error } = await db.rpc('save_test', { p_test: { id: form.id, program_id: form.program_id, name: value('ta-name'), opens_on: value('ta-opens'), closes_on: value('ta-closes'), is_blind: isBlind }, p_samples: samples });
       button.disabled = false;
       if (error) return setState(tastingErrorText(error), true);
-      toast(form.id ? 'Test saved' : 'Test created');
+      toast(form.id ? 'Session saved' : 'Session created');
       form = null;
       location.hash = '#tests';
       return undefined;
@@ -352,8 +353,8 @@
       }
       const d = descriptionSummary(s.ratings, attributes, COLOR_STOPS);
       const group = (code, name) => { const v = d.values.filter((x) => x.category === code); return v.length ? `<div><h3>${name}</h3>${v.map((x) => `<div class="ta-row between"><span>${esc(x.name)}</span><b>${esc(x.label)}</b></div>`).join('')}</div>` : ''; };
-      return `<p class="ta-small">The middle value (median) of ${d.n} ${d.n === 1 ? 'rating' : 'ratings'}.</p><div class="ta-values">${group('visual', 'Visual')}
-        ${d.aromas.length ? `<div><h3>Aroma</h3>${d.aromas.map((a) => `<div class="ta-row between"><span>${esc(a.name)}</span><b>${a.count}×</b></div>`).join('')}</div>` : ''}${group('taste', 'Taste')}${group('mouthfeel', 'Mouthfeel')}</div>
+      return `<p class="ta-small">The middle value (median) of ${d.n} ${d.n === 1 ? 'rating' : 'ratings'}.${d.aromas.some((a) => a.intensity) ? ' Aroma: how often it was named, and the average intensity (1 to 10).' : ''}</p><div class="ta-values">${group('visual', 'Visual')}
+        ${d.aromas.length ? `<div><h3>Aroma</h3>${d.aromas.map((a) => `<div class="ta-row between"><span>${esc(a.name)}</span><b>${a.count}×${a.intensity ? ` · ${a.intensity.toFixed(1)}` : ''}</b></div>`).join('')}</div>` : ''}${group('taste', 'Taste')}${group('mouthfeel', 'Mouthfeel')}</div>
         <button type="button" class="ta-btn alt" data-act="to-profile" data-id="${s.id}">Use for the taste profile</button>`;
     }
     function ratingLine(s, r) {
@@ -363,14 +364,14 @@
         text = TASTING_ASPECTS.map((a) => ({ a, x: r.aspects[a.code] || {} })).map(({ a, x }) => `${a.name}: ${x.is_true_to_brand === false ? '<b>No</b>' : 'Yes'}${x.score ? ` (${x.score})` : ''}${x.comment ? `, ${esc(x.comment)}` : ''}`).join('<br>');
       } else if (s.test_type === 'hedonic') text = `${o.score} · ${HEDONIC_LABELS[o.score - 1]}${o.comment ? `<br>${esc(o.comment)}` : ''}`;
       else {
-        text = [r.aromas.map((a) => esc(a.name)).join(', '), attributes.filter((a) => r.attributes[a.code] !== undefined).map((a) => `${esc(a.name)}: ${esc(attributeLabel(a, r.attributes[a.code], COLOR_STOPS))}`).join(' · '), o.comment ? esc(o.comment) : ''].filter(Boolean).join('<br>');
+        text = [esc(aromaText(r.aromas)), attributes.filter((a) => r.attributes[a.code] !== undefined).map((a) => `${esc(a.name)}: ${esc(attributeLabel(a, r.attributes[a.code], COLOR_STOPS))}`).join(' · '), o.comment ? esc(o.comment) : ''].filter(Boolean).join('<br>');
       }
       return `<div class="ta-quote${r.is_excluded ? ' excluded' : ''}"><div class="ta-row between"><b>${esc(r.user_name)}</b><button type="button" class="ta-link" data-act="exclude" data-id="${r.id}">${r.is_excluded ? 'Count again' : 'Leave out'}</button></div>${text}</div>`;
     }
     async function renderResults(testId, no) {
       const [test, rows] = await Promise.all([db.from('tests').select('id, name, opens_on, closes_on, closed_at, programs(name)').eq('id', testId).maybeSingle(), db.rpc('test_results', { p_test_id: testId })]);
       if (no !== renderNo) return;
-      if (test.error || rows.error || !test.data) { draw(errorHtml(test.error || rows.error || { message: 'This test no longer exists.' })); return; }
+      if (test.error || rows.error || !test.data) { draw(errorHtml(test.error || rows.error || { message: 'This session no longer exists.' })); return; }
       results = { test: test.data, samples: rows.data };
       await addImages(results.samples);
       if (no === renderNo) drawResults();
@@ -379,11 +380,22 @@
       const { test, samples } = results;
       const isOpen = (id) => { const el = document.getElementById(`ta-ratings-${id}`); return !!(el && el.open); };
       const hasRatings = samples.some((s) => s.ratings.length || s.drafts);
-      draw(`<div><a class="ta-link" href="#tests">‹ Tests</a><h1>${esc(test.name)}</h1><p class="ta-sub">${esc(test.programs.name)} · ${tastingDay(test.opens_on)} to ${tastingDay(test.closes_on)}</p></div>
+      draw(`<div><a class="ta-link" href="#tests">‹ Test sessions</a><h1>${esc(test.name)}</h1><p class="ta-sub">${esc(test.programs.name)} · ${tastingDay(test.opens_on)} to ${tastingDay(test.closes_on)}</p></div>
         ${samples.map((s) => `<section class="ta-card"><div class="ta-row">${picture(s)}<div class="grow"><h2>${esc(s.beer_name)}</h2><p class="ta-small">${esc(sampleLine(s))} · ${TASTING_TYPES[s.test_type]}</p></div></div>${sampleResultHtml(s)}
           ${s.ratings.length ? `<details id="ta-ratings-${s.id}"${isOpen(s.id) ? ' open' : ''}><summary>Ratings and comments (${s.ratings.length})</summary><div style="display:grid; gap:8px;">${s.ratings.map((r) => ratingLine(s, r)).join('')}</div></details>` : ''}
           ${s.drafts ? `<p class="ta-small">${s.drafts} not finished yet.</p>` : ''}</section>`).join('')}
         ${deleteButton(test, hasRatings)}`);
+    }
+
+    // ------------------------------------------------------- the kinds of test
+    function renderTypes() {
+      draw(`<div><h1>Tests</h1><p class="ta-sub">The tests you can choose from. You choose a test for each beer in a session, so one session can have different tests.</p></div>
+        ${TASTING_TYPE_INFO.map((t) => {
+          const names = programs.filter((p) => p.test_type === t.code && p.is_active).map((p) => p.name);
+          return `<section class="ta-card"><div><h2>${TASTING_TYPES[t.code]}</h2><p class="ta-sub">${t.question}</p></div>
+            <dl class="ta-info"><dt>When to use</dt><dd>${t.use}</dd><dt>What tasters do</dt><dd>${t.tasters}</dd><dt>What you get</dt><dd>${t.result}</dd><dt>Good to know</dt><dd>${t.note}</dd>
+            ${names.length ? `<dt>Programs</dt><dd>${esc(names.join(', '))}</dd>` : ''}</dl></section>`;
+        }).join('')}`);
     }
 
     // --------------------------------------------------------- taste profiles
@@ -403,7 +415,7 @@
       recipeList.forEach((r) => { if (r.brewery) counts.set(r.brewery, (counts.get(r.brewery) || 0) + 1); });
       const breweries = [...counts].sort((a, b) => a[0].localeCompare(b[0]));
       if (!counts.has(profileBrewery)) profileBrewery = '';
-      draw(`<div><h1>Taste profiles</h1><p class="ta-sub">All active recipes. The texts are what tasters compare the beer with in a True to Brand test. A beer without all four texts is flagged when you make a test.</p></div>
+      draw(`<div><h1>Taste profiles</h1><p class="ta-sub">All active recipes. The texts are what tasters compare the beer with in a True to Brand test. A beer without all four texts is flagged when you make a session.</p></div>
         <div class="ta-two"><label class="ta-field">Brewery<select class="ta-input" id="ta-profile-brewery"><option value="">All breweries (${recipeList.length})</option>${breweries.map(([name, n]) => `<option value="${esc(name)}"${name === profileBrewery ? ' selected' : ''}>${esc(name)} (${n})</option>`).join('')}</select></label>
         <label class="ta-field">Description<select class="ta-input" id="ta-profile-texts">${Object.entries({ '': 'All', missing: `Missing (${recipeList.filter((r) => targetCount(r) < 4).length})`, complete: `Complete (${recipeList.filter((r) => targetCount(r) === 4).length})` }).map(([k, l]) => `<option value="${k}"${k === profileTexts ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="ta-field">Search<input class="ta-input" type="search" id="ta-profile-search" placeholder="Recipe or style" value="${esc(profileSearch)}"></label></div><div class="ta-list" id="ta-profiles"></div>`);
@@ -588,7 +600,7 @@
       return error;
     }
     function renderPrograms() {
-      draw(`<div class="ta-row between"><div class="grow"><h1>Programs</h1><p class="ta-sub">Why you taste. A program sets the defaults of a new test.</p></div><button type="button" class="ta-btn" data-act="edit-program">Add program</button></div>
+      draw(`<div class="ta-row between"><div class="grow"><h1>Programs</h1><p class="ta-sub">Why you taste. A program sets the defaults of a new session.</p></div><button type="button" class="ta-btn" data-act="edit-program">Add program</button></div>
         <div class="ta-list">${programs.map((p) => `<button type="button" class="${p.is_active ? '' : 'off'}" data-act="edit-program" data-id="${p.id}"><span class="ta-grow"><b>${esc(p.name)}</b><br><span class="ta-small">${TASTING_TYPES[p.test_type]} · ${p.sample_source === 'trial' ? 'trial samples' : p.weeks_back === 0 ? 'filled this week' : p.weeks_back === 1 ? 'filled last week' : `filled ${p.weeks_back} weeks ago`}${p.is_blind ? ' · blind' : ''}${p.is_active ? '' : ' · hidden'}</span></span><span class="ta-small">Edit</span></button>`).join('')}</div>`);
     }
     let programForm = null;
@@ -600,7 +612,7 @@
         <label class="ta-field">Samples<select class="ta-input" id="ta-g-source">${options({ filling: 'Filled beer (bottles and cans)', trial: 'Trial samples' }, p.sample_source)}</select></label>
         <label class="ta-field">Proposed filling week: weeks ago<input class="ta-input" type="number" id="ta-g-weeks" min="0" max="104" value="${p.weeks_back}"></label>
         <label class="ta-check"><input type="checkbox" id="ta-g-blind"${p.is_blind ? ' checked' : ''}><b>Blind by default</b></label>
-        <label class="ta-check"><input type="checkbox" id="ta-g-active"${p.is_active ? ' checked' : ''}><b>Offer for new tests</b></label>`,
+        <label class="ta-check"><input type="checkbox" id="ta-g-active"${p.is_active ? ' checked' : ''}><b>Offer for new sessions</b></label>`,
       '<button type="submit" class="ta-btn" data-act="save-program">Save</button>');
     }
     async function saveProgram() {
@@ -623,7 +635,7 @@
       'more-tests': () => { shownTests += 20; drawTests(); },
       'toggle-test': async (d) => {
         const { error } = await db.from('tests').update({ closed_at: d.closeIt ? new Date().toISOString() : null }).eq('id', Number(d.id));
-        toast(error ? tastingErrorText(error) : d.closeIt ? 'Test closed' : 'Test open again');
+        toast(error ? tastingErrorText(error) : d.closeIt ? 'Session closed' : 'Session open again');
         route();
       },
       'ask-delete-test': async (d, b) => {
@@ -632,20 +644,20 @@
         b.disabled = false;
         if (error) { toast(tastingErrorText(error)); return; }
         const n = data.reduce((sum, x) => sum + x.ratings.length + x.drafts, 0);
-        if (n && !canDeleteTests) { toast('Someone has rated a beer in this test, so you cannot delete it'); return; }
+        if (n && !canDeleteTests) { toast('Someone has rated a beer in this session, so you cannot delete it'); return; }
         const ratings = `${n} ${n === 1 ? 'rating' : 'ratings'}`;
-        confirmSheet('Delete test', n ? `"${d.name}" has ${ratings}. They are deleted with the test and also disappear from the reports. This cannot be undone.`
-          : `Nobody has rated a beer in "${d.name}" yet. Delete it?`, `delete-test" data-rated="${n || ''}" data-id="${Number(d.id)}`, n ? `Delete test and ${ratings}` : 'Delete test');
+        confirmSheet('Delete session', n ? `"${d.name}" has ${ratings}. They are deleted with the session and also disappear from the reports. This cannot be undone.`
+          : `Nobody has rated a beer in "${d.name}" yet. Delete it?`, `delete-test" data-rated="${n || ''}" data-id="${Number(d.id)}`, n ? `Delete session and ${ratings}` : 'Delete session');
       },
       'delete-test': async (d, b) => {
         b.disabled = true;
         const { error } = d.rated ? await db.rpc('delete_test', { p_test_id: Number(d.id) }) : await db.from('tests').delete().eq('id', Number(d.id));
-        if (error) { b.disabled = false; sheetError(error.code === '23503' ? { message: 'Someone has rated a beer in the meantime. Open the test again to see the ratings.' } : error); return; }
-        closeSheet(); toast('Test deleted');
+        if (error) { b.disabled = false; sheetError(error.code === '23503' ? { message: 'Someone has rated a beer in the meantime. Open the session again to see the ratings.' } : error); return; }
+        closeSheet(); toast('Session deleted');
         if (location.hash === '#tests' || !location.hash) await route(); else location.hash = '#tests';
       },
       'remove-sample': async (d) => {
-        if (form.existing.length === 1) { setState('A test needs at least one sample', true); return; }
+        if (form.existing.length === 1) { setState('A session needs at least one sample', true); return; }
         const { error } = await db.from('samples').delete().eq('id', Number(d.id));
         if (error) { setState(error.code === '23503' ? 'This sample has been rated in the meantime' : tastingErrorText(error), true); return; }
         form.existing = form.existing.filter((s) => s.id !== Number(d.id));
@@ -752,7 +764,7 @@
       closeSheet();
       const [, name, idText] = location.hash.match(/^#([a-z]+)(?:-(\d+))?$/) || [null, 'tests', ''];
       const id = Number(idText) || null;
-      const tab = { profile: 'profiles', profiles: 'profiles', aroma: 'aromas', aromas: 'aromas', programs: 'programs' }[name] || 'tests';
+      const tab = { types: 'types', profile: 'profiles', profiles: 'profiles', aroma: 'aromas', aromas: 'aromas', programs: 'programs' }[name] || 'tests';
       document.querySelectorAll('#ta-tabs [data-tab]').forEach((a) => a.setAttribute('aria-selected', String(a.dataset.tab === tab)));
       window.scrollTo(0, 0);
       if (name === 'new' || (name === 'edit' && id)) return startForm(name === 'edit' ? id : null, no);
@@ -760,6 +772,7 @@
       if (name === 'profile' && id) return renderProfile(id, no);
       if (name === 'profiles') return renderProfiles(no);
       if (tab === 'aromas') { if (name === 'aroma') aromaSearch = ''; return renderAromas(id, no); }
+      if (name === 'types') return renderTypes();
       if (name === 'programs') return renderPrograms();
       return renderTests(no);
     }

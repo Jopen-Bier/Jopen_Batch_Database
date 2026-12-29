@@ -87,6 +87,49 @@ function scoresPerBeer(points) {
     .sort((a, b) => a.beer_name.localeCompare(b.beer_name));
 }
 
+/**
+ * Description tests together, for the spider diagram.
+ * aromas: [{ name, named, tasters, share (0-10: named by all = 10), intensity }], most named first.
+ *   intensity = average of all tasters, 1-10; who does not name an aroma counts as 0.
+ *   null when none of the samples has scores (tasted before the slider existed).
+ * attributes: [{ code, name, category, levels, count, value }], value 0 (lowest level) to 1 (highest), in the given order.
+ */
+function tasteProfile(rows, attributes) {
+  const valid = rows.filter((r) => r.profile && r.tasters);
+  const tasters = valid.reduce((n, r) => n + r.tasters, 0);
+  const isScored = (r) => r.profile.aromas.some((a) => a.scored);
+  const scoredTasters = valid.filter(isScored).reduce((n, r) => n + r.tasters, 0);
+  const aromas = new Map();
+  const totals = {};
+  valid.forEach((r) => {
+    r.profile.aromas.forEach((a) => {
+      const key = a.name.trim().toLowerCase();
+      const x = aromas.get(key) || { name: a.name, named: 0, sum: 0 };
+      x.named += a.named; x.sum += a.sum;
+      aromas.set(key, x);
+    });
+    Object.entries(r.profile.attributes).forEach(([code, a]) => { const t = totals[code] = totals[code] || { count: 0, sum: 0 }; t.count += a.count; t.sum += a.sum; });
+  });
+  return {
+    tasters, scoredTasters, samples: valid.length, scoredSamples: valid.filter(isScored).length,
+    aromas: [...aromas.values()].map((a) => ({ name: a.name, named: a.named, tasters, share: (a.named / tasters) * 10, intensity: scoredTasters ? a.sum / scoredTasters : null }))
+      .sort((a, b) => b.named - a.named || a.name.localeCompare(b.name)),
+    attributes: attributes.filter((a) => totals[a.code] && a.levels)
+      .map((a) => ({ code: a.code, name: a.name, category: a.category, levels: a.levels, is_extra: a.is_extra, count: totals[a.code].count, value: (totals[a.code].sum / totals[a.code].count - 1) / (a.levels.length - 1) })),
+  };
+}
+
+/** Description samples per batch (a trial sample on its own), last tasted first: [{ key, label, rows }] */
+function profileGroups(rows) {
+  const groups = new Map();
+  [...rows].sort((a, b) => b.opens_on.localeCompare(a.opens_on) || b.id - a.id).forEach((r) => {
+    const key = r.batch_number ? `batch-${r.batch_number}` : `sample-${r.id}`;
+    if (!groups.has(key)) groups.set(key, { key, label: r.batch_number ? `Batch ${r.batch_number}` : `Sample ${r.sample_code}, ${r.test_name}`, rows: [] });
+    groups.get(key).rows.push(r);
+  });
+  return [...groups.values()];
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { matchesSearch, beersPerBrewery, combineAspects, reportByBatch, scorePoints, scoresPerBeer };
+  module.exports = { matchesSearch, beersPerBrewery, combineAspects, reportByBatch, scorePoints, scoresPerBeer, tasteProfile, profileGroups };
 }

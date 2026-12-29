@@ -33,4 +33,15 @@ const points = t.scorePoints(rows);
 assert.deepStrictEqual(points.map((p) => [p.date, p.test_type, p.score, p.tasters]), [['2026-12-01', 'true_to_brand', 5, 3], ['2026-12-20', 'hedonic', 5.5, 2]]);
 assert.deepStrictEqual(t.scoresPerBeer(points), [{ beer_name: 'Jopen // Adriaan', last: '2026-12-20', true_to_brand: 5, hedonic: 5.5 }]);
 assert.deepStrictEqual(t.scorePoints([row(9, { aspects: { overall: aspect(2, 2, []) } })]), []);   // yes/no without a score
+// Spider diagram: who does not name an aroma counts as 0; samples without scores do not count for the intensity
+const attrs = [{ code: 'color', name: 'Color', category: 'visual', levels: null }, { code: 'sweet', name: 'Sweet', category: 'taste', levels: ['None', 'Low', 'Medium', 'High'] }, { code: 'body', name: 'Body', category: 'mouthfeel', levels: ['Thin', 'Medium', 'Thick'] }];
+const desc = (id, batch, tasters, aromas, attributes, date = '2026-05-01') => ({ id, batch_number: batch, sample_code: 'A', test_name: 'T', opens_on: date, tasters, profile: { aromas: aromas.map(([name, named, scored, sum]) => ({ name, named, scored, sum })), attributes } });
+const spiderRows = [desc(1, '1', 4, [['Mango', 2, 2, 14], ['Rose', 1, 1, 2]], { sweet: { count: 4, sum: 10 }, color: { count: 1, sum: 9 } }), desc(2, '1', 2, [['mango', 2, 0, 0]], { body: { count: 2, sum: 6 } }, '2026-06-01'), desc(3, null, 0, [], {})];
+const spider = t.tasteProfile(spiderRows, attrs);
+assert.deepStrictEqual([spider.tasters, spider.scoredTasters, spider.samples, spider.scoredSamples], [6, 4, 2, 1]);
+assert.deepStrictEqual(spider.aromas.map((a) => [a.name, a.named, a.intensity]), [['Mango', 4, 3.5], ['Rose', 1, 0.5]]);
+assert.deepStrictEqual(spider.attributes.map((a) => [a.code, a.value]), [['sweet', 0.5], ['body', 1]]);
+assert.strictEqual(t.tasteProfile([spiderRows[1]], attrs).aromas[0].intensity, null);
+assert.deepStrictEqual(t.profileGroups(spiderRows).map((g) => [g.label, g.rows.length]), [['Batch 1', 2], ['Sample A, T', 1]]);
+
 console.log('tasting-reports: ok');
