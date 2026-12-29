@@ -65,6 +65,10 @@ assert.deepStrictEqual(ids(po.filterOrders(orders, { status: '' })), [1, 2, 3, 4
 assert.deepStrictEqual(ids(po.filterOrders(orders, { q: 'cascade' })), [2]);
 assert.deepStrictEqual(ids(po.filterOrders(orders, { q: '261201jl01' })), [1, 2]); // order numbers need not be unique
 assert.deepStrictEqual(ids(po.filterOrders(orders, { q: 'distributor' })), [4]);
+// search and sort by who placed the order
+const people = orders.map((x, i) => Object.assign({}, x, { ordered_by: ['Tom', 'Anna', '', 'Bram'][i] }));
+assert.deepStrictEqual(ids(po.filterOrders(people, { q: 'anna' })), [2]);
+assert.deepStrictEqual(ids(po.sortOrders(people, 'ordered_by', 1)), [3, 2, 4, 1]);
 assert.deepStrictEqual(ids(po.filterOrders(orders, { supplier: 'Weyermann' })), [1, 3]);
 assert.deepStrictEqual(ids(po.sortOrders(orders, 'order_date', -1)), [3, 2, 1, 4]);
 assert.deepStrictEqual(ids(po.sortOrders(orders, 'status', 1)), [3, 2, 1, 4]);

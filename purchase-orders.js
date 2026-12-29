@@ -151,7 +151,7 @@ function filterOrders(orders, opts) {
     if (supplier && o.supplier !== supplier) return false;
     if (status === 'open' ? !PO_OPEN_STATUSES.includes(o.status) : (status && o.status !== status)) return false;
     if (!q) return true;
-    const hay = [o.order_number, o.supplier, o.note, o.cancel_reason, ...(o.lines || []).map((l) => l.ingredient_name)]
+    const hay = [o.order_number, o.supplier, o.ordered_by, o.note, o.cancel_reason, ...(o.lines || []).map((l) => l.ingredient_name)]
       .filter(Boolean).join(' ').toLowerCase();
     return hay.includes(q);
   });
@@ -159,7 +159,7 @@ function filterOrders(orders, opts) {
 
 const PO_STATUS_ORDER = { in_order: 0, partly_delivered: 1, delivered: 2, cancelled: 3 };
 
-/** Sort by key (order_date, order_number, supplier, expected_delivery_date, status); dir 1 / -1. Newest id breaks ties. */
+/** Sort by key (order_date, order_number, supplier, ordered_by, expected_delivery_date, status); dir 1 / -1. Newest id breaks ties. */
 function sortOrders(orders, key, dir) {
   const val = (o) => (key === 'status' ? PO_STATUS_ORDER[o.status] : (o[key] == null ? '' : String(o[key]).toLowerCase()));
   return orders.slice().sort((a, b) => {
