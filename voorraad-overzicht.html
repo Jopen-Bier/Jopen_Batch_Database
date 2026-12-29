@@ -455,6 +455,10 @@
     const { kolom, oplopend } = huidigeSortering;
     const rijen = [...groepen];
     rijen.sort((a, b) => {
+      if (kolom === 'loopt_leeg') {
+        // Runs out: first week on top, later weeks below, "does not run out" last (29-12-2026).
+        return vfCompareRunsOut(a.loopLeegWeek, b.loopLeegWeek, oplopend) || a.naam.localeCompare(b.naam);
+      }
       let av, bv;
       if (kolom === 'naam') { av = a.naam.toLowerCase(); bv = b.naam.toLowerCase(); }
       else if (kolom === 'categorie') { av = a.categorie || ''; bv = b.categorie || ''; }
@@ -567,8 +571,8 @@
       </table>`;
 
     container.querySelectorAll('thead th[data-kolom]').forEach(th => {
-      // Alleen naam/categorie/voorraad/status hebben een zinnige sorteerbetekenis
-      if (['naam', 'categorie', 'voorraad', 'status'].includes(th.dataset.kolom)) {
+      // Only these columns have a meaningful sort order
+      if (['naam', 'categorie', 'voorraad', 'status', 'loopt_leeg'].includes(th.dataset.kolom)) {
         th.addEventListener('click', () => zetSortering(th.dataset.kolom));
       }
     });

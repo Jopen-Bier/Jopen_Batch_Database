@@ -292,6 +292,19 @@ function vfLoopVoorraadVooruit(huidigeVoorraad, perWeek) {
   return null;
 }
 
+/**
+ * Compare two "runs out" weeks ('YYYY-Www' or null) for sorting the Stock
+ * overview. Ascending = the week that runs out first on top. Ingredients that
+ * do not run out (null) always go to the bottom, in either direction.
+ */
+function vfCompareRunsOut(a, b, ascending = true) {
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  if (a === b) return 0;
+  return (a < b ? -1 : 1) * (ascending ? 1 : -1);
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { vfBerekenVerbruik, vfNewestVersionPerGroup, vfResolveRecipeId };
+  module.exports = { vfBerekenVerbruik, vfNewestVersionPerGroup, vfResolveRecipeId, vfCompareRunsOut };
 }

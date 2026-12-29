@@ -105,3 +105,11 @@ db.ingredients.forEach(i => { i.naam = i.name; i.eenheid = i.unit; });
   assert.ok(malt.every(r => r.totaal === 1), 'no line counted twice');
   console.log('voorraad-forecast tests passed');
 })().catch(e => { console.error(e); process.exit(1); });
+
+// Runs-out sort (Stock overview): earliest week first, never-runs-out last in both directions
+{
+  const { vfCompareRunsOut } = require('../voorraad-forecast.js');
+  const weeks = ['2027-W03', null, '2026-W52', '2027-W01', null];
+  assert.deepStrictEqual(weeks.slice().sort((a, b) => vfCompareRunsOut(a, b, true)), ['2026-W52', '2027-W01', '2027-W03', null, null]);
+  assert.deepStrictEqual(weeks.slice().sort((a, b) => vfCompareRunsOut(a, b, false)), ['2027-W03', '2027-W01', '2026-W52', null, null]);
+}
