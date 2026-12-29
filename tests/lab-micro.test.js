@@ -77,4 +77,10 @@ assert.deepStrictEqual(rows.slice(0, 7).map(r => [r.number, !!r.plate]),
   [['FC 1', true], ['1', true], ['2', false], ['3', false], ['4', false], ['5', false], ['6', true]]);
 assert.strictEqual(rows[8].number, '7');
 
+// An imported sample (read in Excel) is never in the queue.
+assert.deepStrictEqual(m.microQueue([
+  { id: 1, sampled_at: '2026-03-02T08:00:00Z', plate: null, imported: true, micro: [{}] },
+  { id: 2, sampled_at: '2026-03-02T08:00:00Z', plate: null, imported: false, micro: [{}] },
+]).map(s => s.id), [2]);
+
 console.log('lab-micro.test.js: ok');

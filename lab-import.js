@@ -1,4 +1,5 @@
-// Lab module: import of the Excel "Metingen" sheet (Control Charts 2026).
+// Lab module: import of the Excel "Metingen" sheet (Control Charts 2026), and
+// of the micro workbook's Metingen sheet (Control Chart Micro): microToSamples().
 //
 // metingenToSamples() turns the sheet's rows into lab_samples with their
 // lab_results. Pure, so it runs in the browser (Lab › Excel import) and in
@@ -227,6 +228,125 @@ function metingenToSamples(rows, ctx) {
   return { samples, skipped, warnings };
 }
 
+// Columns of the Metingen sheet of the micro workbook (Control Chart Micro),
+// 0-based (row 2 holds the headers). Values are cfu/100 ml as Excel has them.
+const MIC = {
+  beer: 0, batch: 2, location: 3, note: 4, hbt: 5, time: 6, sampleDate: 8, platedDate: 10, readDate: 11,
+  nbbA: 12, nbbANote: 13, nbbASed: 14, nbbASedNote: 15, rr: 16, rrNote: 17, rrSed: 18, rrSedNote: 19,
+  wln: 20, wlnNote: 21, wlnSed: 22, wlnSedNote: 23, pcr: 24, wld: 25, wldNote: 26,
+  bacteriaCategory: 27, bacteriaConclusion: 28,
+  nbbAYeast: 29, nbbAYeastNote: 30, nbbAYeastSed: 31, nbbAYeastSedNote: 32, wlnYeast: 33, wlnYeastNote: 34,
+  wlnYeastSed: 35, wlnYeastSedNote: 36, yeastCategory: 38, yeastConclusion: 39, mould: 40,
+  category: 57,
+};
+
+/** True when the rows are the micro workbook's Metingen sheet ("NBBA" in the header row). */
+function isMicroSheet(rows) {
+  const head = (rows && rows[1]) || [];
+  return text(head[MIC.nbbA]) === 'NBBA' && text(head[MIC.wln]) === 'WLN';
+}
+
+/** Where a micro row was sampled: the keg filler and the filling categories on top of metingenPlace(). */
+function microPlace(location, note, hbtNumber, category) {
+  const loc = text(location);
+  const hbtTank = isNum(num(hbtNumber)) ? `HBT${Number(num(hbtNumber))}` : null;
+  if (/^vat/i.test(loc)) return { stage: 'end_product', tank: hbtTank, package_type: 'keg' };
+  const placed = metingenPlace(location, note, hbtNumber, category);
+  if (placed) return placed;
+  const byFilling = { 'blik afvul': 'can', 'fles afvul': 'bottle', 'fust afvul': 'keg' };
+  const cat = text(category).toLowerCase();
+  return byFilling[cat] ? { stage: 'end_product', tank: hbtTank, package_type: byFilling[cat] } : null;
+}
+
+/**
+ * The values of a micro row: { code, value_number, comment } per agar and
+ * organism. No limits: the database judges them against the spec bible.
+ * The sediment plates (sed) and conclusions go into the comments.
+ */
+function microValues(row) {
+  const out = [];
+  const join = (...parts) => parts.map(text).filter(Boolean).join(' · ') || null;
+  const sed = (value, note) => (isNum(num(value)) ? join(`Sediment ${num(value)}`, note) : text(note) ? join('Sediment', note) : null);
+  const add = (code, value, ...comments) => {
+    if (isNum(num(value))) out.push({ code, value_number: num(value), comment: join(...comments) });
+  };
+  const conclusion = (category, textCol) => {
+    const cat = text(category);
+    return join(cat && !/^clean$/i.test(cat) ? `Conclusion: ${cat}` : '', textCol);
+  };
+  const mould = num(row[MIC.mould]);
+  add('nbb_a_bacteria', row[MIC.nbbA], row[MIC.nbbANote], sed(row[MIC.nbbASed], row[MIC.nbbASedNote]),
+    conclusion(row[MIC.bacteriaCategory], row[MIC.bacteriaConclusion]), text(row[MIC.pcr]) ? `PCR: ${text(row[MIC.pcr])}` : '');
+  add('rr_bacteria', row[MIC.rr], row[MIC.rrNote], sed(row[MIC.rrSed], row[MIC.rrSedNote]));
+  add('wln_bacteria', row[MIC.wln], row[MIC.wlnNote], sed(row[MIC.wlnSed], row[MIC.wlnSedNote]), mould > 0 ? `Mould ${mould}` : '');
+  add('wld_bacteria', row[MIC.wld], row[MIC.wldNote]);
+  add('nbb_a_yeast', row[MIC.nbbAYeast], row[MIC.nbbAYeastNote], sed(row[MIC.nbbAYeastSed], row[MIC.nbbAYeastSedNote]),
+    conclusion(row[MIC.yeastCategory], row[MIC.yeastConclusion]));
+  add('wln_yeast', row[MIC.wlnYeast], row[MIC.wlnYeastNote], sed(row[MIC.wlnYeastSed], row[MIC.wlnYeastSedNote]));
+  return out;
+}
+
+/**
+ * The micro Metingen rows (arrays, header rows included) → samples to
+ * import, in the same shape as metingenToSamples(). sampled_at = sample date
+ * and time; measured_at = the result date (Uitslag datum) at 12:00, else
+ * the plating date, else the sample date.
+ */
+function microToSamples(rows, ctx) {
+  const samples = [], skipped = [], warnings = [];
+  const seen = new Map();
+  const currentYear = ctx.currentYear || new Date().getFullYear();
+  const dateOf = (v) => (v instanceof Date && v.getUTCFullYear() >= 2000 && v.getUTCFullYear() <= currentYear ? dayText(v) : null);
+  (rows || []).forEach((row, i) => {
+    if (i < MET_HEADER_ROWS || !row) return;
+    const rowNumber = i + 1;
+    const beer = text(row[MIC.beer]);
+    const batchText = text(row[MIC.batch]);
+    if (!beer && !batchText) return;
+    const skip = (reason) => skipped.push({ rowNumber, beer, batch: batchText, reason });
+    const batchNumber = (/^(\d{5})/.exec(batchText) || [])[1];
+    if (!batchNumber) return skip('No batch number');
+    const batchId = ctx.batchIdByNumber.get(batchNumber);
+    if (!batchId) return skip('Batch not in JERP');
+    const place = microPlace(row[MIC.location], row[MIC.note], row[MIC.hbt], row[MIC.category]);
+    if (!place) return skip(`Unknown location "${text(row[MIC.location])}"`);
+    const day = dateOf(row[MIC.sampleDate]) || dateOf(row[MIC.platedDate]);
+    if (!day) return skip('No sample date');
+    if (!dateOf(row[MIC.sampleDate])) warnings.push({ rowNumber, text: `No sample date: the plating date ${day} is used` });
+    const time = timeText(row[MIC.time]);
+    const readDay = dateOf(row[MIC.readDate]) || dateOf(row[MIC.platedDate]) || day;
+    const measuredAt = localIso(readDay, null);
+    const otherCode = (c) => (/^GLT/.test(c) ? c.slice(1) : /^LT/.test(c) ? 'G' + c : null);
+    const tankId = place.tank ? (ctx.tankIdByCode.get(place.tank) || ctx.tankIdByCode.get(otherCode(place.tank)) || null) : null;
+    if (place.tank && !tankId) warnings.push({ rowNumber, text: `Tank ${place.tank} not in JERP` });
+    const noteParts = [text(row[MIC.location]), text(row[MIC.note])].filter((v, k, a) => v && a.indexOf(v) === k);
+    if (place.tank && !tankId) noteParts.push(place.tank);
+    const values = microValues(row);
+    if (!values.length) return skip('No values');
+
+    let key = ['micro', batchNumber, text(row[MIC.location]), text(row[MIC.note]), day, time || ''].join('|');
+    const n = (seen.get(key) || 0) + 1;
+    seen.set(key, n);
+    if (n > 1) key += `#${n}`;
+    samples.push({
+      import_ref: key, rowNumber,
+      sample: {
+        sample_type: 'beer', batch_id: batchId, stage: place.stage, tank_id: tankId, package_type: place.package_type,
+        location_note: noteParts.join(' · ') || null, sampled_at: localIso(day, time), source: 'import', import_ref: key,
+      },
+      results: values.map(v => {
+        const parameterId = ctx.parameterIdByCode.get(v.code);
+        return parameterId ? {
+          parameter_id: parameterId, value_number: v.value_number, value_bool: null,
+          target: null, tl_low: null, cl_low: null, cl_high: null, tl_high: null,
+          comment: v.comment, measured_at: measuredAt,
+        } : null;
+      }).filter(Boolean),
+    });
+  });
+  return { samples, skipped, warnings };
+}
+
 /** Skipped rows counted per reason, most first: [[reason, count]]. */
 function countReasons(skipped) {
   const c = new Map();
@@ -237,7 +357,7 @@ function countReasons(skipped) {
   return [...c.entries()].sort((a, b) => b[1] - a[1]);
 }
 
-return { MET, metingenToSamples, metingenPlace, metingenLimits, timeText, localIso, countReasons };
+return { MET, MIC, metingenToSamples, metingenPlace, metingenLimits, isMicroSheet, microPlace, microValues, microToSamples, timeText, localIso, countReasons };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = LabImport;

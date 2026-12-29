@@ -98,9 +98,9 @@
 
     <!-- Excel import (Lab edit rights): the Metingen sheet of the control charts workbook -->
     <section id="tab-import" hidden>
-      <p class="lab-muted" style="margin-top:14px;">Reads the <b>Metingen</b> sheet of the control charts workbook (.xlsm or .xlsx). Only rows of batches that are in JERP are imported, with the limits they had in Excel. Rows that are already in are skipped, so the same (longer) file can be imported again until the switch to JERP.</p>
+      <p class="lab-muted" style="margin-top:14px;">Reads the <b>Metingen</b> sheet of the control charts workbook or of the micro workbook (.xlsm or .xlsx); the page sees which one it is. Only rows of batches that are in JERP are imported. Physical values keep the limits they had in Excel; micro values (cfu/100 ml, as in Excel) are judged against the spec bible. Rows that are already in are skipped, so the same (longer) file can be imported again until the switch to JERP.</p>
       <div class="lab-toolbar">
-        <input type="file" id="imp-file" accept=".xlsx,.xlsm" aria-label="Control charts workbook" />
+        <input type="file" id="imp-file" accept=".xlsx,.xlsm" aria-label="Control charts or micro workbook" />
         <span class="lab-muted" id="imp-state"></span>
       </div>
       <div id="imp-preview"></div>
@@ -810,9 +810,11 @@
         const ctx = {
           batchIdByNumber: new Map(batches.data.map(b => [String(b.batch_number), b.id])),
           tankIdByCode: new Map(tanks.data.map(t => [String(t.code).replace(/\s+/g, '').toUpperCase(), t.id])),
-          parameterIdByCode: new Map([...page.paramById.values()].map(p => [p.code, p.id])),
+          // all parameters: micro ones (and WLD, history only) are not in paramById
+          parameterIdByCode: new Map([...page.anyParamById.values()].map(p => [p.code, p.id])),
         };
-        const out = LabImport.metingenToSamples(rows, ctx);
+        page.importKind = LabImport.isMicroSheet(rows) ? 'micro' : 'physical';
+        const out = page.importKind === 'micro' ? LabImport.microToSamples(rows, ctx) : LabImport.metingenToSamples(rows, ctx);
         const have = new Set(existing.data.map(e => e.import_ref));
         page.importNew = out.samples.filter(s => !have.has(s.import_ref));
         $('imp-state').textContent = '';
@@ -831,7 +833,7 @@
       const reasons = LabImport.countReasons(out.skipped);
       const list = (items, fn) => `<ul class="lab-imp-list">${items.slice(0, 200).map(fn).join('')}${items.length > 200 ? `<li>… and ${items.length - 200} more</li>` : ''}</ul>`;
       $('imp-preview').innerHTML = `<div class="lab-card lab-imp">
-        <h3>To import: ${todo.length} sample${todo.length === 1 ? '' : 's'}, ${results} value${results === 1 ? '' : 's'}</h3>
+        <h3>${page.importKind === 'micro' ? 'Micro workbook' : 'Control charts workbook'} · to import: ${todo.length} sample${todo.length === 1 ? '' : 's'}, ${results} value${results === 1 ? '' : 's'}</h3>
         <p class="lab-muted">${LAB_STAGES.filter(([k]) => stages[k]).map(([k, l]) => `${escapeHtml(l)} ${stages[k]}`).join(' · ') || 'Nothing new.'}
           ${already ? ` · ${already} already imported (skipped)` : ''}</p>
         ${reasons.length ? `<details><summary>${out.skipped.length} rows not imported: ${reasons.map(([r, n]) => `${escapeHtml(r)} ${n}`).join(' · ')}</summary>

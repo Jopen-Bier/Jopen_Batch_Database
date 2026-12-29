@@ -78,8 +78,9 @@ const LabMicro = (() => {
    * Samples waiting to be plated: they have micro results and no plate yet.
    * samples: [{ id, sampled_at, micro: [results], plate }]. Oldest first.
    */
+  // Imported samples (Excel history) were read in Excel: never in the queue.
   function microQueue(samples) {
-    return (samples || []).filter(s => !s.plate && (s.micro || []).length)
+    return (samples || []).filter(s => !s.plate && !s.imported && (s.micro || []).length)
       .sort((a, b) => String(a.sampled_at).localeCompare(String(b.sampled_at)) || a.id - b.id);
   }
 

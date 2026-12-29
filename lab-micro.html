@@ -138,7 +138,7 @@
     const STATE_CHIP = { queue: 'no_value', incubating: 'no_value', to_read: 'warning', complete: 'in_spec' };
 
     // ---------- loading -------------------------------------------------
-    const SAMPLE_SELECT = `id, sample_type, sampled_at, stage, package_type, location_note, batch_id,
+    const SAMPLE_SELECT = `id, sample_type, sampled_at, stage, package_type, location_note, source, batch_id,
       batches(batch_number, recipes!batches_recipe_id_fkey(name)), tanks(code), batch_hbts(tanks(code)),
       lab_micro_plates(id, round_id, position, volume_ml),
       lab_results(id, parameter_id, value_number, value_bool, colony_count, tl_high, verdict, comment)`;
@@ -179,7 +179,7 @@
       return {
         id: s.id, sample_type: s.sample_type, sampled_at: s.sampled_at, stage: s.stage, package_type: s.package_type,
         location: s.location_note, batch_number: s.batches?.batch_number || '', beer: s.batches?.recipes?.name || '',
-        tank: s.batch_hbts?.tanks?.code || s.tanks?.code || null, plate, micro, control,
+        tank: s.batch_hbts?.tanks?.code || s.tanks?.code || null, plate, micro, control, imported: s.source === 'import',
       };
     }
 
@@ -199,7 +199,7 @@
     const plateResults = (roundId) => page.samples.filter(s => s.plate && s.plate.round_id === roundId).flatMap(s => s.micro);
     const roundState = (r) => M.roundState(r, plateResults(r.id), todayIso());
     function sampleState(s) {
-      if (!s.plate) return 'queue';
+      if (!s.plate) return s.imported ? 'complete' : 'queue';   // imported: read in Excel
       const r = page.roundById.get(s.plate.round_id);
       return r ? M.roundState(r, s.micro, todayIso()) : 'incubating';
     }
@@ -527,7 +527,7 @@
           const statusText = state === 'incubating' && r ? `Incubating · read ${M.shortDay(r.read_on)}` : STATE_TEXT[state];
           const worst = state === 'complete' ? worstVerdict(s.micro.map(x => x.verdict)) : null;
           return `<tr class="${s.control ? 'mi-control' : ''}"><td>${escapeHtml(M.shortDay(s.sampled_at))}</td>
-            <td>${r ? `<b>${escapeHtml(M.plateCode(r.round_no, s.plate.position))}</b><span class="lab-lim">plated ${escapeHtml(M.shortDay(r.plated_on))}</span>` : '—'}</td>
+            <td>${r ? `<b>${escapeHtml(M.plateCode(r.round_no, s.plate.position))}</b><span class="lab-lim">plated ${escapeHtml(M.shortDay(r.plated_on))}</span>` : s.imported ? '<span class="lab-muted">Excel import</span>' : '—'}</td>
             <td>${sampleCell(s)}</td>${cells}
             <td>${worst === 'out_of_spec' ? chip('out_of_spec', 'Out of spec') : chip(STATE_CHIP[state], statusText)}</td></tr>`;
         }).join('') + '</tbody>';
