@@ -59,15 +59,6 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Contracts', href: 'contracts.html', moduleKey: 'inventory' },
       { naam: 'Consumption forecast', href: 'verbruiksprognose.html', moduleKey: 'brewing_planning' },
   ]},
-  { naam: 'Analytics', items: [
-      { naam: 'Quality Assurance', href: 'analytics.html', moduleKey: 'analytics' },
-      { naam: 'Recipe analytics', href: 'recipe-analytics.html', moduleKey: 'analytics' },
-  ]},
-  { naam: 'Sensory', items: [
-      { naam: 'Tasting', href: 'tasting.html', moduleKey: 'tasting' },
-      { naam: 'Manage tests', href: 'tasting-admin.html', moduleKey: 'tasting', needsEdit: true },
-      { naam: 'Reports', href: 'tasting-reports.html', moduleKey: 'tasting', needsEdit: true },
-  ]},
   { naam: 'Lab', items: [
       // Lab: result entry, status by tank and physical results (module lab)
       { naam: 'Lab results', href: 'lab.html', moduleKey: 'lab' },
@@ -75,8 +66,15 @@ const JOPEN_MODULE_GROEPEN = [
       { naam: 'Micro', href: 'lab-micro.html', moduleKey: 'lab' },
       // Control charts & weekly FTR report (view lab or batches)
       { naam: 'Control charts & FTR', href: 'lab-charts.html', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
-      // Spec bible: lives in Settings › Quality Assurance (module settings_qa)
-      { naam: 'Spec bible', href: 'settings.html#spec-bible', moduleKey: 'settings_qa' },
+  ]},
+  { naam: 'Sensory', items: [
+      { naam: 'Tasting', href: 'tasting.html', moduleKey: 'tasting' },
+      { naam: 'Manage tests', href: 'tasting-admin.html', moduleKey: 'tasting', needsEdit: true },
+      { naam: 'Reports', href: 'tasting-reports.html', moduleKey: 'tasting', needsEdit: true },
+  ]},
+  { naam: 'Analytics', items: [
+      { naam: 'Quality Assurance', href: 'analytics.html', moduleKey: 'analytics' },
+      { naam: 'Recipe analytics', href: 'recipe-analytics.html', moduleKey: 'analytics' },
   ]},
   { naam: 'Configuration', items: [
       // Settings: each group has its own module (settings.html SETTINGS_GROUP_MODULES)
