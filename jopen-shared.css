@@ -23,9 +23,10 @@ a { color: var(--jopen-red); }
 
 /* --- Navigatiebalk --- */
 
-/* Always in view while scrolling, from tablet width up (on a phone the
-   wrapped bar would take too much of the screen). nav.js puts its height in
+/* Always in view while scrolling, from tablet width up (a phone keeps its
+   small screen for the page). nav.js puts its height in
    --jopen-nav-h for bars that stick below it. */
+#jopen-nav { position: relative; z-index: 30; }
 @media (min-width: 700px) {
   #jopen-nav { position: sticky; top: 0; z-index: 30; }
 }
@@ -168,6 +169,34 @@ a { color: var(--jopen-red); }
   border-top: 1px solid #eee;
   margin: 4px 0;
 }
+
+.jopen-nav-menu-btn { display: none; }
+/* Phone and tablet: the groups do not fit next to each other, so they are in a
+   list behind the Menu button. One row: logo, menu, user. */
+@media (max-width: 1199px) {
+  .jopen-nav { flex-wrap: nowrap; gap: 8px; padding: 6px 16px; }
+  .jopen-nav-merk { margin-right: auto; }
+  .jopen-nav-menu-btn {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 12px; cursor: pointer;
+    background: transparent; color: #ffffff; border: 1px solid rgba(255,255,255,0.5); border-radius: 4px; font: inherit; font-size: 0.9em;
+  }
+  .jopen-nav.is-open .jopen-nav-menu-btn { background: #ffffff; color: var(--jopen-red); }
+  .jopen-nav-rechts { min-width: 0; }
+  .jopen-nav-gebruiker-btn { min-height: 44px; white-space: nowrap; }
+  .jopen-nav-links { display: none; }
+  .jopen-nav.is-open .jopen-nav-links {
+    display: block; position: absolute; top: 100%; left: 0; right: 0; z-index: 100; background: #ffffff;
+    max-height: calc(100vh - 60px); max-height: calc(100dvh - 60px); overflow-y: auto; box-shadow: 0 8px 18px rgba(0,0,0,0.18);
+  }
+  .jopen-nav-categorie-wrap { border-top: 1px solid #eee; }
+  .jopen-nav-categorie-btn, .jopen-nav-categorie-btn:hover, .jopen-nav-categorie-btn.actief {
+    width: 100%; min-height: 48px; padding: 10px 16px; justify-content: space-between; border: 0; color: #1f1f1f; text-decoration: none;
+  }
+  .jopen-nav-categorie-btn.actief { font-weight: bold; color: var(--jopen-red); }
+  .jopen-nav-categorie-menu { position: static; box-shadow: none; border-radius: 0; background: #f7f7f5; padding: 0; }
+  .jopen-nav-categorie-menu .jopen-nav-dropdown-item { padding: 13px 16px 13px 28px; }
+}
+@media (max-width: 699px) { .jopen-nav-rol { display: none; } }
 
 /* --- Algemene pagina-container --- */
 
@@ -337,7 +366,18 @@ a { color: var(--jopen-red); }
 .jopen-tabs > .active:hover, .jopen-tabs > .actief:hover, .jopen-tabs > .on:hover { background: var(--jopen-hop-dark); color: #fff; }
 .jopen-tabs > [hidden] { display: none; }
 .jopen-tab-count { font-size: 0.8em; opacity: 0.75; margin-left: 4px; font-weight: 400; }
-@media (max-width: 699px) { .jopen-tabs > button, .jopen-tabs > a { padding: 8px 12px; } }
+/* Phone: every tab in view. What does not fit goes to a next row, as buttons
+   that fill the width; a row that scrolls sideways hides the last tabs. */
+@media (max-width: 699px) {
+  .jopen-tabs { flex-wrap: wrap; gap: 6px; overflow-x: visible; border-bottom: 0; }
+  .jopen-tabs > button, .jopen-tabs > a {
+    flex: 1 1 auto; min-height: 44px; padding: 8px 10px; border-bottom: 1px solid #ddd; border-radius: 8px;
+    display: inline-flex; align-items: center; justify-content: center; text-align: center;
+  }
+  .jopen-tabs > .active, .jopen-tabs > .actief, .jopen-tabs > .on,
+  .jopen-tabs > [aria-selected="true"], .jopen-tabs > [aria-pressed="true"] { border-color: var(--jopen-hop-dark); }
+  .jopen-tabs > [hidden] { display: none; }
+}
 
 /* Level 2 · view switch and filters: the same list shown another way or
    narrowed (By supplier / Overview, Active / Archived, Bottle / Can / Keg).
