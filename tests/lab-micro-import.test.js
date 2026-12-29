@@ -80,4 +80,15 @@ assert.deepStrictEqual(imp.microToSamples(rows, ctx).samples.map(s => s.import_r
 // Micro keys never meet the physical import's keys.
 assert.ok(out.samples.every(s => !s.import_ref.startsWith('metingen|')));
 
+// ExcelJS drops a formula result of 0: a cfu cell without a value is worked out
+// from its plate count (count / volume × 100 × filter part, at most 100).
+const lost = imp.microToSamples([rows[0], header, base({
+  [MIC.nbbA]: null, [MIC.nbbACount]: 0, [MIC.wln]: null, [MIC.wlnCount]: 3, [MIC.nbbAYeast]: null, [MIC.nbbAYeastCount]: 80,
+  [MIC.wlnYeast]: null, [MIC.wlnYeastCount]: null, [MIC.volume]: 50, [MIC.filterPart]: 2,
+})], ctx).samples[0];
+assert.deepStrictEqual(lost.results.map(r => [r.parameter_id, r.value_number]), [[30, 0], [32, 12], [31, 100]]);
+// a value typed over the formula wins over the count
+const typed = imp.microToSamples([rows[0], header, base({ [MIC.wln]: 25, [MIC.wlnCount]: 0, [MIC.volume]: 50, [MIC.filterPart]: 2 })], ctx).samples[0];
+assert.strictEqual(typed.results.find(r => r.parameter_id === 32).value_number, 25);
+
 console.log('lab-micro-import.test.js: ok');
