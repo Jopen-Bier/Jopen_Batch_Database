@@ -27,8 +27,21 @@ assert.deepStrictEqual(['Triple To The Tropics', 'Playground', '', '// Één Twe
 // Proposal: beers with a complete taste description, one HBT per batch and package
 const row = (batch_id, tank_id, package_format, has_target = true) => ({ batch_id, tank_id, package_format, has_target });
 const rows = [row(1, 15, 'can'), row(1, 17, 'can'), row(1, 15, 'bottle'), row(2, 11, 'can', false)];
-assert.deepStrictEqual(t.proposedSampleKeys(rows, 'true_to_brand'), ['1|15|can', '1|15|bottle']);
+assert.deepStrictEqual(t.proposedSampleKeys(rows, 'true_to_brand'), ['1|15|can|', '1|15|bottle|']);
 assert.deepStrictEqual(t.proposedSampleKeys(rows, 'hedonic'), []);
+// Filled on Friday and Monday: two samples, each with its own tick
+const filled = (week_start) => ({ batch_id: 1, batch_number: '26001', tank_id: 17, tank_code: 'HBT17', package_format: 'can', week_start });
+assert.notStrictEqual(t.filledSampleKey(filled('2026-11-23')), t.filledSampleKey(filled('2026-11-30')));
+const inSession = (filled_on) => ['2026-11-23', '2026-11-30'].map((w) => t.isInSession(filled(w), [{ ...filled(), filled_on }]));
+assert.deepStrictEqual(inSession('2026-11-27'), [true, false]);
+assert.deepStrictEqual(inSession(null), [true, true]);
+
+// A beer we did not brew
+assert.strictEqual(t.sampleLine({ beer_name: 'X // Y', is_guest: true, sample_code: null }), 'Not brewed by us');
+assert.strictEqual(t.sampleLine({ beer_name: 'X // Y', is_guest: true, sample_code: '2' }), 'Not brewed by us · sample 2');
+assert.deepStrictEqual([{ batch_number: '1', tank_code: 'HBT2' }, { sample_code: '3' }, { sample_code: null }].map(t.sampleShort), ['1/2', 'Sample 3', 'Not brewed by us']);
+assert.deepStrictEqual(t.splitBeerName({ beer_name: 'Jopen // Mooie Nel', brewery: 'Z' }), { brewery: 'Jopen', beer: 'Mooie Nel' });
+assert.deepStrictEqual(t.splitBeerName({ beer_name: 'Test 1', brewery: 'Jopen' }), { brewery: 'Jopen', beer: 'Test 1' });
 
 // Complete or not
 const r = t.emptyRating();

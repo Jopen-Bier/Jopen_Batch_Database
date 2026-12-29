@@ -315,8 +315,9 @@ Replaces DraughtLab. Must be under *Exposed schemas* (§3.1).
   twice. `ratings.taster_name` = taster without an account (then no `user_id`).
 - **Program → test → sample → rating**. The program sets the defaults; the
   test type (`true_to_brand`, `hedonic`, `description`) is per sample, so one
-  test can mix them. A sample is a filled batch + HBT + package, or a recipe
-  with a trial number. `ratings.submitted_at` empty = draft.
+  test can mix them. A sample is a filled batch + HBT + package, a recipe with a
+  trial number, or a beer we did not brew (`guest_brewery`, `guest_beer`; not for
+  True to Brand). `ratings.submitted_at` empty = draft.
 - **Taste profile** (targets, picture, name for tasters) belongs to
   the recipe *group* (`recipe_group_id`), so it holds for every version.
 - A beer without all four target texts (`filled_samples.has_target` false) is

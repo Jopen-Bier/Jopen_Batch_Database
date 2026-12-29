@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261229t" />
-  <link rel="stylesheet" href="tasting.css?v=20261229t" />
+  <link rel="stylesheet" href="batch-report.css?v=20261229v" />
+  <link rel="stylesheet" href="tasting.css?v=20261229v" />
 </head>
 <body class="ta-page">
   <div id="jopen-nav"></div>
@@ -33,8 +33,8 @@
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
-  <script src="tasting.js?v=20261229t"></script>
-  <script src="tasting-reports.js?v=20261229t"></script>
+  <script src="tasting.js?v=20261229v"></script>
+  <script src="tasting-reports.js?v=20261229v"></script>
   <script>
     // Test managers: results per batch, score tracker, spider diagram, attendance. Read-only.
     // Views are in the hash: #batches, #scores, #spider, #attendance.
@@ -44,7 +44,7 @@
     const $ = (id) => document.getElementById(id);
     const today = tastingToday();
     // Without the column profile: only the spider diagram needs it.
-    const RESULT_COLUMNS = 'id, test_id, test_name, program_id, opens_on, test_type, recipe_group_id, beer_name, brewery, image_path, batch_number, tank_code, package_format, sample_code, tasters, left_out, aspects';
+    const RESULT_COLUMNS = 'id, test_id, test_name, program_id, opens_on, test_type, recipe_group_id, beer_name, brewery, image_path, batch_number, tank_code, package_format, filled_on, sample_code, tasters, left_out, aspects, is_guest';
     const PERIODS = [['30', 'Last 30 days'], ['90', 'Last 3 months'], ['365', 'Last 12 months'], ['all', 'All tests'], ['own', 'Choose dates']];
     const TYPE_COLORS = { true_to_brand: '#257de0', hedonic: '#f47230' };
     const day = (iso) => `${tastingDay(iso)} ${iso.slice(0, 4)}`;
@@ -148,14 +148,14 @@
           : `<td colspan="5">${!tasters ? 'No ratings yet' : type === 'hedonic' ? `Hedonic <b>${oneDecimal((aspects.overall || { score: null }).score)}</b> ${aspects.overall ? esc(scoreWord(aspects.overall.score)) : ''}` : 'Description: see the results'}</td>`}</tr>`;
       return `<div class="ta-scroll"><table class="ta-table"><thead><tr><th class="wide">Sample</th><th>Tasters</th>${b.rows.some((r) => r.test_type === 'true_to_brand') ? TASTING_ASPECTS.map((a) => `<th>${a.name}</th>`).join('') : '<th colspan="5">Result</th>'}</tr></thead><tbody>
         ${trueToBrand && b.rows.filter((r) => r.test_type === 'true_to_brand' && r.tasters).length > 1 ? line('<b>All together</b>', 'True to Brand', trueToBrand.tasters, trueToBrand.aspects, 'true_to_brand') : ''}
-        ${b.rows.map((r) => line(`<b>${esc(r.batch_number ? tastingBatchCode(r) : `Sample ${r.sample_code}`)}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}${r.batch_number && r.sample_code ? ` · ${esc(r.sample_code)}` : ''}`,
-    `<a href="tasting-admin.html#test-${r.test_id}">${esc(r.test_name)}</a> · ${day(r.opens_on)}${r.left_out ? ` · ${r.left_out} left out` : ''}`, r.tasters, combineAspects([r]), r.test_type)).join('')}</tbody></table></div>`;
+        ${b.rows.map((r) => line(`<b>${esc(sampleShort(r))}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}${r.batch_number && r.sample_code ? ` · ${esc(r.sample_code)}` : ''}`,
+    `<a href="tasting-admin.html#test-${r.test_id}">${esc(r.test_name)}</a> · ${day(r.opens_on)}${r.filled_on ? ` · filled ${tastingDay(r.filled_on)}` : ''}${r.left_out ? ` · ${r.left_out} left out` : ''}`, r.tasters, combineAspects([r]), r.test_type)).join('')}</tbody></table></div>`;
     }
     function drawBatches() {
       const list = reportByBatch(chosenRows(filters.batches));
       const open = new Set([...document.querySelectorAll('#ta-result details[open]')].map((d) => d.dataset.key));
       const line = (b) => `<details class="ta-card" data-key="${esc(b.key)}"${open.has(b.key) ? ' open' : ''}><summary class="ta-row ta-batch">${images.get(b.image_path) ? `<img class="ta-beer" src="${esc(images.get(b.image_path))}" alt="">` : `<span class="ta-beer none" aria-hidden="true">${esc(beerInitials(b.beer_name))}</span>`}
-          <span class="ta-grow"><b>${esc(b.beer_name)}</b><br><span class="ta-small">${[b.batch_number ? `Batch ${esc(b.batch_number)}` : 'Trial samples', b.hbts ? plural(b.hbts, 'HBT', 'HBTs') : '', day(b.last)].filter(Boolean).join(' · ')}</span>
+          <span class="ta-grow"><b>${esc(b.beer_name)}</b><br><span class="ta-small">${[b.batch_number ? `Batch ${esc(b.batch_number)}` : b.is_guest ? 'Not brewed by us' : 'Trial samples', b.hbts ? plural(b.hbts, 'HBT', 'HBTs') : '', day(b.last)].filter(Boolean).join(' · ')}</span>
           <span class="ta-row wrap ta-pills">${b.results.map(resultPill).join('') || '<span class="ta-pill">No ratings yet</span>'}</span></span></summary>${batchDetail(b)}</details>`;
       $('ta-result').innerHTML = `<p class="ta-small">${plural(list.filter((b) => b.batch_number).length, 'batch', 'batches')}. All HBTs of a batch are counted together; open a batch to see them apart. True to Brand 5/6 · 7.2 means: 5 of 6 tasters said yes, average score 7.2.</p>
         ${list.slice(0, shownBatches).map(line).join('') || '<div class="ta-card"><p>No tasted batches found. Try a longer period or other filters.</p></div>'}
@@ -171,7 +171,7 @@
       const isOne = beers.length === 1;
       const types = Object.keys(TYPE_COLORS).filter((t) => points.some((p) => p.test_type === t));
       const table = isOne
-        ? `<thead><tr><th>Date</th><th>Score</th><th>Type</th><th class="wide">Test</th><th>Batch</th><th>Tasters</th></tr></thead><tbody>${[...points].reverse().map((p) => `<tr><td class="nowrap">${day(p.date)}</td><td><b>${oneDecimal(p.score)}</b></td><td class="nowrap">${TASTING_TYPES[p.test_type]}</td><td><a href="tasting-admin.html#test-${p.test_id}">${esc(p.test_name)}</a></td><td>${esc([...new Set(p.rows.map((r) => (r.batch_number ? tastingBatchCode(r) : `Sample ${r.sample_code}`)))].join(', '))}</td><td>${p.tasters}</td></tr>`).join('')}</tbody>`
+        ? `<thead><tr><th>Date</th><th>Score</th><th>Type</th><th class="wide">Test</th><th>Batch</th><th>Tasters</th></tr></thead><tbody>${[...points].reverse().map((p) => `<tr><td class="nowrap">${day(p.date)}</td><td><b>${oneDecimal(p.score)}</b></td><td class="nowrap">${TASTING_TYPES[p.test_type]}</td><td><a href="tasting-admin.html#test-${p.test_id}">${esc(p.test_name)}</a></td><td>${esc([...new Set(p.rows.map(sampleShort))].join(', '))}</td><td>${p.tasters}</td></tr>`).join('')}</tbody>`
         : `<thead><tr><th class="wide">Beer</th><th>True to Brand</th><th>Hedonic</th><th>Last test</th></tr></thead><tbody>${beers.map((b) => `<tr><td><button type="button" class="ta-link" data-beer="${esc(b.beer_name)}">${esc(b.beer_name)}</button></td><td>${oneDecimal(b.true_to_brand)}</td><td>${oneDecimal(b.hedonic)}</td><td class="nowrap">${day(b.last)}</td></tr>`).join('')}</tbody>`;
       $('ta-result').innerHTML = `<section class="ta-card ta-chart" id="ta-chart-card"><div class="ta-row between wrap"><h2>${isOne ? esc(beers[0].beer_name) : `${beers.length} beers`}</h2>${isOne && f.beer ? '<button type="button" class="ta-link" data-beer="">All beers</button>' : ''}</div>
           <p class="ta-small">Average overall score per test, 1 to 9. ${isOne ? '' : 'Choose one beer below to see its line over time.'}</p>
@@ -226,7 +226,7 @@
         const p = points[i];
         // tests on the same day with the same score lie on top of each other: name them all
         const here = points.filter((q) => q.date === p.date && q.test_type === p.test_type && Math.abs(q.score - p.score) < 0.05);
-        return `<b>${oneDecimal(p.score)}</b> ${esc(scoreWord(p.score))}<br>${TASTING_TYPES[p.test_type]} · ${day(p.date)}${here.slice(0, 4).map((q) => `<br>${esc(q.beer_name)}: ${esc([...new Set(q.rows.map((r) => (r.batch_number ? tastingBatchCode(r) : `sample ${r.sample_code}`)))].join(', '))} · ${plural(q.tasters, 'taster', 'tasters')}`).join('')}${here.length > 4 ? `<br>and ${here.length - 4} more` : ''}`;
+        return `<b>${oneDecimal(p.score)}</b> ${esc(scoreWord(p.score))}<br>${TASTING_TYPES[p.test_type]} · ${day(p.date)}${here.slice(0, 4).map((q) => `<br>${esc(q.beer_name)}: ${esc([...new Set(q.rows.map(sampleShort))].join(', '))} · ${plural(q.tasters, 'taster', 'tasters')}`).join('')}${here.length > 4 ? `<br>and ${here.length - 4} more` : ''}`;
       });
     }
     // Text at a point of a chart; textOf gets the number in data-point.
@@ -287,10 +287,14 @@
       const noScore = total.samples - total.scoredSamples;
       const aromaSub = `${scale === 'intensity' ? 'Average intensity of all tasters, 0 to 10. Somebody who did not name the aroma counts as 0.' : 'How many of the tasters named the aroma. The outer ring is everybody.'}${strongest.length > MAX_AROMAS ? ` The ${MAX_AROMAS} ${scale === 'intensity' ? 'strongest' : 'most named'} of ${strongest.length} aromas.` : ''}${
         !total.scoredSamples ? ' These tastings have no intensity scores: they are from before the slider.' : scale === 'intensity' && noScore ? ` ${noScore} of the ${total.samples} chosen tastings have no intensity scores and do not count here.` : ''}`;
-      $('ta-result').innerHTML = `<section class="ta-card"><div class="ta-row between wrap"><h2>${esc(f.beer)}</h2>${tastings.length > 1 ? `<span class="ta-row"><button type="button" class="ta-link" data-act="tick-all">All</button><button type="button" class="ta-link" data-act="tick-none">None</button></span>` : ''}</div>
-          <p class="ta-small">Choose the tastings for the diagram.</p>
-          <div class="ta-tastings">${tastings.map((r) => `<label class="ta-check"><input type="checkbox" data-tasting="${r.id}"${leftOut.has(r.id) ? '' : ' checked'}><span class="ta-grow"><b>${esc(r.batch_number ? `Batch ${tastingBatchCode(r)}` : `Sample ${r.sample_code}`)}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}<br><span class="ta-small">${esc(r.test_name)} · ${day(r.opens_on)} · ${plural(r.tasters, 'taster', 'tasters')}</span></span></label>`).join('')}</div>
-          ${groups.length > 1 ? `<div class="ta-row wrap">${press('split', [['', 'All together', !isPerBatch], ['1', 'Per batch', isPerBatch]])}${isSplit && groups.length > lines.length ? `<span class="ta-small">Shows the ${lines.length} newest. Untick a tasting to see another batch.</span>` : ''}</div>` : ''}</section>
+      const tastingLine = (r) => `<label class="ta-check"><input type="checkbox" data-tasting="${r.id}"${leftOut.has(r.id) ? '' : ' checked'}><span class="ta-grow"><b>${esc(r.batch_number ? `Batch ${tastingBatchCode(r)}` : sampleShort(r))}</b>${r.package_format ? ` ${esc(TASTING_PACKAGES[r.package_format] || r.package_format)}` : ''}<br><span class="ta-small">${esc(r.test_name)} · ${day(r.opens_on)}${r.filled_on ? ` · filled ${tastingDay(r.filled_on)}` : ''} · ${plural(r.tasters, 'taster', 'tasters')}</span></span></label>`;
+      const chosenText = !ticked.length ? 'Choose tastings' : ticked.length === tastings.length && tastings.length > 1 ? `All ${tastings.length} tastings`
+        : ticked.length > 2 ? `${ticked.length} of ${tastings.length} tastings` : ticked.map((r) => `${r.batch_number ? `Batch ${tastingBatchCode(r)}` : sampleShort(r)} (${day(r.opens_on)})`).join(', ');
+      $('ta-result').innerHTML = `<section class="ta-card"><h2>${esc(f.beer)}</h2>
+          <div class="ta-row wrap"><details class="ta-drop" id="ta-drop"><summary class="ta-input" aria-label="Tastings in the diagram: ${esc(chosenText)}"><span>${esc(chosenText)}</span></summary>
+            <div class="ta-drop-panel">${tastings.length > 1 ? '<div class="ta-row"><button type="button" class="ta-link" data-act="tick-all">All</button><button type="button" class="ta-link" data-act="tick-none">None</button></div>' : ''}<div class="ta-tastings">${tastings.map(tastingLine).join('')}</div></div></details>
+          ${groups.length > 1 ? press('split', [['', 'All together', !isPerBatch], ['1', 'Per batch', isPerBatch]]) : ''}</div>
+          ${isSplit && groups.length > lines.length ? `<p class="ta-small">Shows the ${lines.length} newest of ${groups.length}. Untick a tasting to see another batch.</p>` : ''}</section>
         ${ticked.length ? `<div class="ta-two wide ta-spiders">${card('ta-aroma-card', 'Aroma', aromaSub, aromaAxes, 'Aroma', total.scoredSamples ? press('scale', [['intensity', 'Intensity', scale === 'intensity'], ['share', 'Times named', scale === 'share']]) : '')}
           ${card('ta-taste-card', 'Taste and mouthfeel', 'Average of the tasters, from the lowest level in the middle to the highest level on the outside.', tasteAxes, 'Part')}</div>` : '<div class="ta-card"><p>Tick at least one tasting.</p></div>'}`;
       if (!ticked.length) return;
@@ -385,7 +389,10 @@
       const id = document.activeElement && document.activeElement.dataset.tasting;
       const open = ['ta-aroma-card', 'ta-taste-card'].filter((c) => $(c) && $(c).querySelector('details[open]'));
       const y = window.scrollY;
+      const isDropOpen = !!($('ta-drop') && $('ta-drop').open);
+      const dropScroll = isDropOpen ? $('ta-drop').querySelector('.ta-tastings').scrollTop : 0;
       drawSpider();
+      if (isDropOpen && $('ta-drop')) { $('ta-drop').open = true; $('ta-drop').querySelector('.ta-tastings').scrollTop = dropScroll; }
       open.forEach((c) => { const d = $(c) && $(c).querySelector('details'); if (d) d.open = true; });
       const el = main.querySelector(id ? `[data-tasting="${id}"]` : selector || '#none');
       if (el) el.focus({ preventScroll: true });
@@ -408,6 +415,10 @@
         $('ta-chart-card').scrollIntoView({ block: 'nearest' });
       }
     });
+    // The list of tastings closes like any other dropdown
+    const closeDrop = () => { if ($('ta-drop')) $('ta-drop').open = false; };
+    document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ta-drop')) closeDrop(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('ta-drop') && $('ta-drop').open) { closeDrop(); $('ta-drop').querySelector('summary').focus(); } });
     let resizeTimer = null;
     let lastWidth = window.innerWidth;
     window.addEventListener('resize', () => {
