@@ -22,6 +22,9 @@ same level nested.
 - Mark the active item with `.active`, `aria-selected="true"` (role `tab`) or
   `aria-pressed="true"` (buttons in a group). The old Dutch `.actief` still
   works while a page is untranslated.
+- On a phone the page tabs wrap to a next row as buttons, so every tab stays in
+  view. The menu bar (`nav.js`) has its groups behind a **Menu** button on
+  screens narrower than 1200 px.
 - A count goes in `<span class="jopen-tab-count">(12)</span>` after the label.
 - Keep the open tab in the URL hash (`packaging.html#products`) so a link or
   a reload opens the same tab.

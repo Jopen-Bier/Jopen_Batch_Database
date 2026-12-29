@@ -8,13 +8,6 @@
 .ta-page :focus-visible { outline: 3px solid var(--ta-amber); outline-offset: 2px; }
 :root { --ta-amber: #b4772c; }
 .ta-page [hidden] { display: none !important; }
-/* On a phone the menu groups would fill half the screen: the logo leads to Home. */
-@media (max-width: 699px) {
-  .ta-page .jopen-nav { padding: 6px 16px; flex-wrap: nowrap; gap: 8px; }
-  .ta-page .jopen-nav-links { display: none; }
-  .ta-page .jopen-nav-rechts { margin-left: auto; }
-  .ta-page .jopen-nav-rol { display: none; }
-}
 
 .ta-head { max-width: 1000px; margin: 0 auto; padding: 24px 16px 0; }
 .ta-head h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; }

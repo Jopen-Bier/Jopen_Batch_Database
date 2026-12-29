@@ -255,13 +255,23 @@ async function renderNav(huidigeGebruiker) {
         <span class="jopen-nav-logo-wrap"><img src="jopen-logo.png" alt="Jopen" class="jopen-nav-logo" /></span>
         Jopen
       </a>
-      <div class="jopen-nav-links">${categorieenHtml}</div>
+      ${zichtbareGroepen.length ? '<button type="button" id="jopen-menu-btn" class="jopen-nav-menu-btn" aria-expanded="false" aria-controls="jopen-nav-links"><span aria-hidden="true">&#9776;</span> Menu</button>' : ''}
+      <div class="jopen-nav-links" id="jopen-nav-links">${categorieenHtml}</div>
       <div class="jopen-nav-rechts">${rechterkant}</div>
     </nav>
   `;
 
   const uitlogBtn = document.getElementById('jopen-uitloggen-btn');
   if (uitlogBtn) uitlogBtn.addEventListener('click', uitloggen);
+
+  // Narrow screens: the groups are behind the Menu button (jopen-shared.css)
+  const navEl = container.querySelector('.jopen-nav');
+  const menuBtn = document.getElementById('jopen-menu-btn');
+  function setMenuOpen(isOpen) {
+    if (!menuBtn) return;
+    navEl.classList.toggle('is-open', isOpen);
+    menuBtn.setAttribute('aria-expanded', String(isOpen));
+  }
 
   // Alle open dropdowns (categorieën + gebruikersmenu) sluiten, op een
   // eventuele uitzondering na -- gebruikt bij het openen van een nieuwe.
@@ -271,6 +281,18 @@ async function renderNav(huidigeGebruiker) {
     });
     const gebruikerMenu = document.getElementById('jopen-gebruiker-menu');
     if (gebruikerMenu && gebruikerMenu !== exceptEl) gebruikerMenu.style.display = 'none';
+  }
+
+  if (menuBtn) {
+    menuBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isOpen = !navEl.classList.contains('is-open');
+      sluitAlleMenus();
+      setMenuOpen(isOpen);
+      // Start with the group of this page unfolded
+      const current = container.querySelector('.jopen-nav-categorie-btn.actief');
+      if (isOpen && current) current.nextElementSibling.style.display = 'block';
+    });
   }
 
   container.querySelectorAll('.jopen-nav-categorie-btn').forEach(btn => {
@@ -291,13 +313,17 @@ async function renderNav(huidigeGebruiker) {
       e.stopPropagation();
       const wasOpen = gebruikerMenu.style.display !== 'none';
       sluitAlleMenus();
+      setMenuOpen(false);
       gebruikerMenu.style.display = wasOpen ? 'none' : 'block';
     });
   }
 
-  document.addEventListener('click', () => sluitAlleMenus());
+  document.addEventListener('click', () => { sluitAlleMenus(); setMenuOpen(false); });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') sluitAlleMenus();
+    if (e.key !== 'Escape') return;
+    if (navEl.classList.contains('is-open')) menuBtn.focus();
+    sluitAlleMenus();
+    setMenuOpen(false);
   });
 }
 
