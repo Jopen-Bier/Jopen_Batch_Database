@@ -644,7 +644,7 @@
     }
     function renderPrograms() {
       draw(`<div class="ta-row between"><div class="grow"><h1>Programs</h1><p class="ta-sub">Why you taste. A program sets the defaults of a new session.</p></div><button type="button" class="ta-btn" data-act="edit-program">Add program</button></div>
-        <div class="ta-list">${programs.map((p) => `<button type="button" class="${p.is_active ? '' : 'off'}" data-act="edit-program" data-id="${p.id}"><span class="ta-grow"><b>${esc(p.name)}</b><br><span class="ta-small">${TASTING_TYPES[p.test_type]} · ${p.sample_source === 'trial' ? 'trial samples' : p.weeks_back === 0 ? 'filled this week' : p.weeks_back === 1 ? 'filled last week' : `filled ${p.weeks_back} weeks ago`}${p.is_blind ? ' · blind' : ''}${p.is_active ? '' : ' · hidden'}</span></span><span class="ta-small">Edit</span></button>`).join('')}</div>`);
+        <div class="ta-list">${programs.map((p) => `<button type="button" class="${p.is_active ? '' : 'off'}" data-act="edit-program" data-id="${p.id}"><span class="ta-grow"><b>${esc(p.name)}</b><br><span class="ta-small">${TASTING_TYPES[p.test_type]} · ${p.sample_source === 'trial' ? 'trial samples' : p.sample_source === 'guest' ? 'other beer, not brewed by us' : p.weeks_back === 0 ? 'filled this week' : p.weeks_back === 1 ? 'filled last week' : `filled ${p.weeks_back} weeks ago`}${p.is_blind ? ' · blind' : ''}${p.is_active ? '' : ' · hidden'}</span></span><span class="ta-small">Edit</span></button>`).join('')}</div>`);
     }
     let programForm = null;
     function editProgram(id) {
@@ -652,11 +652,19 @@
       const p = programForm;
       openSheet(id ? 'Edit program' : 'New program', `<label class="ta-field">Name<input class="ta-input" type="text" id="ta-g-name" maxlength="80" value="${esc(p.name)}"></label>
         <label class="ta-field">Test<select class="ta-input" id="ta-g-type">${options(TASTING_TYPES, p.test_type)}</select></label>
-        <label class="ta-field">Samples<select class="ta-input" id="ta-g-source">${options({ filling: 'Filled beer (bottles and cans)', trial: 'Trial samples' }, p.sample_source)}</select></label>
-        <label class="ta-field">Proposed filling week: weeks ago<input class="ta-input" type="number" id="ta-g-weeks" min="0" max="104" value="${p.weeks_back}"></label>
+        <label class="ta-field">Samples<select class="ta-input" id="ta-g-source">${options({ filling: 'Filled beer (bottles and cans)', trial: 'Trial samples', guest: 'Other beer (not brewed by us)' }, p.sample_source)}</select></label>
+        <label class="ta-field" id="ta-g-weeks-field">Proposed filling week: weeks ago<input class="ta-input" type="number" id="ta-g-weeks" min="0" max="104" value="${p.weeks_back}"></label>
         <label class="ta-check"><input type="checkbox" id="ta-g-blind"${p.is_blind ? ' checked' : ''}><b>Blind by default</b></label>
         <label class="ta-check"><input type="checkbox" id="ta-g-active"${p.is_active ? ' checked' : ''}><b>Offer for new sessions</b></label>`,
       '<button type="submit" class="ta-btn" data-act="save-program">Save</button>');
+      syncProgramForm();
+    }
+    // The filling week is only for filled beer; other beers have no taste profile for True to Brand
+    function syncProgramForm() {
+      const source = document.getElementById('ta-g-source').value;
+      const type = document.getElementById('ta-g-type');
+      document.getElementById('ta-g-weeks-field').hidden = source !== 'filling';
+      type.innerHTML = options(source === 'guest' ? GUEST_TYPES : TASTING_TYPES, source === 'guest' && type.value === 'true_to_brand' ? 'hedonic' : type.value);
     }
     async function saveProgram() {
       const v = (id) => document.getElementById(id);
@@ -813,6 +821,7 @@
         el.value = '';
       }
     });
+    sheet.addEventListener('change', (e) => { if (e.target.id === 'ta-g-source') syncProgramForm(); });
     sheet.addEventListener('change', (e) => { if (e.target.id === 'ta-a-link' && e.target.value) { aromaForm.links.add(Number(e.target.value)); drawLinks(); } });
 
     // ---------------------------------------------------------------- routing
