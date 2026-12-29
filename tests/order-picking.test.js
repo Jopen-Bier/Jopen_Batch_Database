@@ -4,7 +4,11 @@ const p = require('../order-picking.js');
 const { convertStockQuantity } = require('../stock-units.js');
 
 // reasons and sign-off
-assert.deepStrictEqual(p.BOOK_OUT_REASONS.map((r) => r.code), ['normal', 'off_recipe', 'spoilage', 'correction']);
+assert.deepStrictEqual(p.BOOK_OUT_REASONS.map((r) => r.code), ['normal', 'off_recipe', 'spoilage', 'correction', 'on_loan']);
+assert.ok(p.BOOK_OUT_REASONS.every((r) => p.BOOK_OUT_REASON_GROUPS.some((g) => g.key === r.group)));
+assert.deepStrictEqual(p.BOOK_OUT_REASONS.filter((r) => p.reasonNeedsBatch(r.code)).map((r) => r.code), ['normal', 'off_recipe']);
+assert.strictEqual(p.reasonNeedsBatch(null), false);
+assert.strictEqual(p.reasonLabel('on_loan'), 'On loan');
 assert.strictEqual(p.reasonLabel('spoilage'), 'Spoilage');
 assert.strictEqual(p.needsSignOff({ source: 'order_picking', reason: 'normal' }), false);
 assert.strictEqual(p.needsSignOff({ source: 'order_picking', reason: 'correction' }), true);

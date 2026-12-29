@@ -58,6 +58,9 @@
     text-transform: none; letter-spacing: 0; font-family: inherit; color: inherit; }
   .vr-reason input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
   .vr-reason small { display: block; color: #6b6355; font-size: 12px; }
+  .vr-reason-group { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #6b6355; margin: 6px 0 2px; }
+  .vr-reason-group:first-child { margin-top: 0; }
+  .vr-batch-hint { font-size: 12px; color: #6b6355; margin-top: 4px; }
   #vr-manu-resultaten {
     position: absolute; z-index: 5; top: 100%; left: 0; right: 0;
     background: white; border: 1px solid var(--line); border-top: none; border-radius: 0 0 4px 4px;
@@ -160,7 +163,7 @@
       <section class="vr-block">
         <h2>Manual booking</h2>
         <p class="vr-meta">
-          Use this for Cellar additions / Yeast (always booked out later, once actually added), and for anything used off-recipe. Malt, hops and brewing additions are picked on the batch Overview ("Pick lots"). Every booking here goes to accounting for sign-off.
+          Use this for a batch addition that is not ticked on the batch itself (normal or off-recipe), and for administrative bookings: spoilage, corrections and material on loan. Malt, hops and brewing additions are picked on the batch Overview ("Pick lots"). Every booking here goes to accounting for sign-off.
         </p>
         <div id="vr-manu-geen-rechten" class="vr-geen-rechten" style="display:none;">
           You need editor access to book out stock.
@@ -184,12 +187,13 @@
           <div id="vr-manu-conversie-info" style="font-size:0.8em; color:#6b6355; margin:-8px 0 14px;"></div>
           <div class="vr-grid2">
             <div class="vr-field">
-              <label for="vr-manu-batch">Beer batch</label>
-              <select id="vr-manu-batch"><option value="">Loading…</option></select>
-            </div>
-            <div class="vr-field">
               <label id="vr-manu-reasons-label">Reason *</label>
               <div class="vr-reasons missing" id="vr-manu-reasons" role="group" aria-labelledby="vr-manu-reasons-label"></div>
+            </div>
+            <div class="vr-field">
+              <label for="vr-manu-batch" id="vr-manu-batch-label">Beer batch</label>
+              <select id="vr-manu-batch"><option value="">Loading…</option></select>
+              <div class="vr-batch-hint" id="vr-manu-batch-hint">Choose a reason first.</div>
             </div>
           </div>
           <div class="vr-field"><label for="vr-manu-notitie">Notes</label><textarea id="vr-manu-notitie" rows="2" placeholder="e.g. which recipe line this covers, or why it's off-recipe"></textarea></div>
@@ -443,22 +447,36 @@
     document.getElementById('vr-manu-eenheid').addEventListener('change', vrManuConversieInfoBijwerken);
     document.getElementById('vr-manu-hoeveelheid').addEventListener('input', vrManuConversieInfoBijwerken);
 
-    // Reason (14-12-2026): exactly one of the four boxes; ticking one clears the others.
-    document.getElementById('vr-manu-reasons').innerHTML = BOOK_OUT_REASONS.map(r => `
-      <label class="vr-reason"><input type="checkbox" data-reason="${r.code}"><span><b>${escapeHtml(r.label)}</b><small>${escapeHtml(r.hint)}</small></span></label>`).join('');
+    // Reason (14-12-2026, groups 29-12-2026): exactly one box; ticking one clears
+    // the others. A batch addition needs a beer batch, an administrative booking
+    // (spoilage, correction, on loan) does not.
+    document.getElementById('vr-manu-reasons').innerHTML = BOOK_OUT_REASON_GROUPS.map(g =>
+      `<div class="vr-reason-group">${escapeHtml(g.title)}</div>` +
+      BOOK_OUT_REASONS.filter(r => r.group === g.key).map(r => `
+      <label class="vr-reason"><input type="checkbox" data-reason="${r.code}"><span><b>${escapeHtml(r.label)}</b><small>${escapeHtml(r.hint)}</small></span></label>`).join('')).join('');
     const vrManuReden = () => (document.querySelector('#vr-manu-reasons input:checked') || {}).dataset?.reason || null;
     document.getElementById('vr-manu-reasons').addEventListener('change', (e) => {
       document.querySelectorAll('#vr-manu-reasons input').forEach(x => { if (x !== e.target) x.checked = false; });
       document.getElementById('vr-manu-reasons').classList.toggle('missing', !vrManuReden());
+      werkBatchVeldBij();
       werkManuKnopBij();
     });
+
+    function werkBatchVeldBij() {
+      const reden = vrManuReden();
+      const nodig = reasonNeedsBatch(reden);
+      document.getElementById('vr-manu-batch-label').textContent = nodig ? 'Beer batch *' : reden ? 'Beer batch (optional)' : 'Beer batch';
+      document.getElementById('vr-manu-batch-hint').textContent = !reden ? 'Choose a reason first.'
+        : nodig ? 'Required for a batch addition.' : 'Not needed for an administrative booking; pick one only if it relates to a batch.';
+    }
 
     function werkManuKnopBij() {
       const lot = document.getElementById('vr-manu-lot').value;
       const hoeveelheid = document.getElementById('vr-manu-hoeveelheid').value.trim();
       const eenheid = document.getElementById('vr-manu-eenheid').value;
       const batch = document.getElementById('vr-manu-batch').value;
-      document.getElementById('vr-manu-btn').disabled = !(magBewerken && geselecteerdIngredientManu && lot && hoeveelheid !== '' && eenheid && batch && vrManuReden());
+      const reden = vrManuReden();
+      document.getElementById('vr-manu-btn').disabled = !(magBewerken && geselecteerdIngredientManu && lot && hoeveelheid !== '' && eenheid && reden && (batch || !reasonNeedsBatch(reden)));
     }
     ['vr-manu-lot','vr-manu-hoeveelheid','vr-manu-eenheid','vr-manu-batch'].forEach(id => {
       document.getElementById(id).addEventListener('input', werkManuKnopBij);
@@ -470,6 +488,8 @@
       const { data: { session } } = await supabaseClient.auth.getSession();
       const reden = vrManuReden();
       if (!reden) { melding.textContent = 'Choose a reason first.'; melding.className = 'vr-melding fout'; return; }
+      const batchWaarde = document.getElementById('vr-manu-batch').value;
+      if (reasonNeedsBatch(reden) && !batchWaarde) { melding.textContent = 'Choose the beer batch for a batch addition.'; melding.className = 'vr-melding fout'; return; }
 
       const lotId = document.getElementById('vr-manu-lot').value;
       const lot = vrManuLots.find(l => String(l.id) === String(lotId));
@@ -494,7 +514,7 @@
         hoeveelheid: hoeveelheidInLotEenheid,
         ingevoerde_hoeveelheid: isConversie ? ingevoerdeHoeveelheid : null,
         ingevoerde_eenheid: isConversie ? ingevoerdeEenheid : null,
-        batch_id: Number(document.getElementById('vr-manu-batch').value),
+        batch_id: batchWaarde ? Number(batchWaarde) : null,
         notitie: document.getElementById('vr-manu-notitie').value.trim() || null,
         reason: reden,
         source: 'manual',
@@ -518,6 +538,7 @@
       document.querySelectorAll('#vr-manu-reasons input').forEach(x => { x.checked = false; });
       document.getElementById('vr-manu-reasons').classList.add('missing');
       document.getElementById('vr-manu-conversie-info').textContent = '';
+      werkBatchVeldBij();
       werkManuKnopBij();
     });
 
