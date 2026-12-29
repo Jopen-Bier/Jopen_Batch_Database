@@ -64,9 +64,9 @@ const JOPEN_MODULE_GROEPEN = [
   ]},
   { naam: 'Lab', items: [
       // Lab: result entry, status by tank and physical results (module lab)
-      { naam: 'Lab results', href: 'lab.html', description: 'Add samples, enter results against the spec, status by tank and physical results.', moduleKey: 'lab' },
+      { naam: 'Chemical / Physical', href: 'lab.html', description: 'Add samples, enter results against the spec, status by tank and physical results.', moduleKey: 'lab' },
       // Micro: plating rounds, day sheet, plate counts and micro results (module lab)
-      { naam: 'Micro', href: 'lab-micro.html', description: 'Plating rounds, the day sheet, plate counts and micro results.', moduleKey: 'lab' },
+      { naam: 'Microbiology', href: 'lab-micro.html', description: 'Plating rounds, the day sheet, plate counts and micro results.', moduleKey: 'lab' },
       // Reports QC: control charts, weekly FTR report and micro trends (tabs; view lab or batches)
       { naam: 'Reports QC', href: 'lab-charts.html', description: 'Control charts per beer and parameter, the weekly First Time Right report and the micro trends.', moduleKey: 'lab', moduleKeys: ['lab', 'batches'] },
   ]},
