@@ -93,7 +93,8 @@ jobs:
           bash .github/backup/herstel.sh \
             "backup-repo/dumps/jopen_backup_${DATUM}.dump" \
             "backup-repo/dumps/jopen_auth_${DATUM}.dump" \
-            "$TEST_DB"
+            "$TEST_DB" \
+            "backup-repo/dumps/jopen_project_${DATUM}.sql"
 
       - name: Vergelijk met manifest
         env:

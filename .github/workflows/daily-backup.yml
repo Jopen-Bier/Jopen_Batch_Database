@@ -14,6 +14,8 @@ name: Daily Supabase backup
 #                                        gebruikersaccounts; zonder deze
 #                                        falen de 9 foreign keys naar
 #                                        auth.users bij een restore)
+#     dumps/jopen_project_<datum>.sql    buckets, Storage-policies en de lijst
+#                                        met uitgevoerde migraties
 #     manifests/jopen_backup_<datum>.json  rij-aantallen per tabel
 #     Elke nacht wordt de dump ook meteen proef-teruggezet in een
 #     wegwerp-Postgres en geteld: een backup die niet terug te zetten is,
@@ -118,6 +120,15 @@ jobs:
           "$PG_BIN/pg_dump" "$SUPABASE_DB_URL" --table=auth.users --table=auth.identities -Fc -f "dump/jopen_auth_${STAMP}.dump"
           ls -l dump
 
+      - name: Buckets, Storage-policies en lijst met migraties
+        id: extras
+        continue-on-error: true   # de dumps hierboven worden hoe dan ook bewaard; de run wordt onderaan alsnog rood
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          "$PG_BIN/psql" "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -q -tA -f .github/backup/project_extras.sql > werk/project.sql
+          mv werk/project.sql "dump/jopen_project_${STAMP}.sql"
+
       - name: Tel productie (ná dump)
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -130,7 +141,7 @@ jobs:
         env:
           PROEF_DB: postgresql://postgres:proef@localhost:5432/postgres
         run: |
-          bash .github/backup/herstel.sh "dump/jopen_backup_${STAMP}.dump" "dump/jopen_auth_${STAMP}.dump" "$PROEF_DB"
+          bash .github/backup/herstel.sh "dump/jopen_backup_${STAMP}.dump" "dump/jopen_auth_${STAMP}.dump" "$PROEF_DB" "dump/jopen_project_${STAMP}.sql"
           "$PG_BIN/psql" "$PROEF_DB" -v ON_ERROR_STOP=1 -v eigen="$EIGEN" -tA -f .github/backup/tel_rijen.sql > werk/hersteld.json
           python3 .github/backup/vergelijk_tellingen.py nacht \
             --voor werk/voor.json --na werk/na.json --hersteld werk/hersteld.json \
@@ -147,6 +158,9 @@ jobs:
           git clone --depth 1 "https://x-access-token:${BACKUP_REPO_PAT}@github.com/${BACKUP_REPO}.git" backup-repo
           mkdir -p backup-repo/dumps backup-repo/manifests
           cp dump/*.dump backup-repo/dumps/
+          if [ -f "dump/jopen_project_${STAMP}.sql" ]; then
+            cp "dump/jopen_project_${STAMP}.sql" backup-repo/dumps/
+          fi
           if [ -f "dump/jopen_backup_${STAMP}.json" ]; then
             cp "dump/jopen_backup_${STAMP}.json" backup-repo/manifests/
           fi
@@ -158,7 +172,7 @@ jobs:
           # Sorteren op NAAM (de datum zit in de naam), niet op bestandsdatum:
           # na een git clone hebben alle bestanden vrijwel dezelfde mtime.
           # Oudere backups blijven terug te halen via de git-historie.
-          for patroon in "dumps/jopen_backup_*.dump" "dumps/jopen_auth_*.dump" "manifests/jopen_backup_*.json"; do
+          for patroon in "dumps/jopen_backup_*.dump" "dumps/jopen_auth_*.dump" "dumps/jopen_project_*.sql" "manifests/jopen_backup_*.json"; do
             ls -1 $patroon 2>/dev/null | sort -r | tail -n +$((BEWAAR_DAGEN + 1)) | xargs -r git rm -q --
           done
 
@@ -171,6 +185,10 @@ jobs:
         run: |
           if [ "${{ steps.controle.outcome }}" != "success" ]; then
             echo "::error::De backup van ${STAMP} is opgeslagen, maar de proef-restore of de controle is MISLUKT. Zie de stap 'Proef-restore en controle'."
+            exit 1
+          fi
+          if [ "${{ steps.extras.outcome }}" != "success" ]; then
+            echo "::error::De backup van ${STAMP} is in orde, maar het bestand met buckets, Storage-policies en migraties kon niet worden gemaakt."
             exit 1
           fi
           echo "Backup ${STAMP} gemaakt, opgeslagen en succesvol proef-teruggezet."

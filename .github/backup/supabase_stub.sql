@@ -25,23 +25,24 @@ begin
   create role service_role nologin;
 exception when duplicate_object then null;
 end $$;
--- Claude Reader connector (security phase 4): policies in claude_connector
--- name claude_reader_login, so the restore needs these roles to exist. In
--- this throwaway container they never log in.
-do $$
-begin
-  create role claude_reader nologin;
-exception when duplicate_object then null;
-end $$;
-do $$
-begin
-  create role claude_reader_login nologin;
-exception when duplicate_object then null;
-end $$;
-
 create schema if not exists auth;
 create schema if not exists extensions;
 create schema if not exists storage;
+
+-- What Supabase gives by default on new objects in public. Here on purpose, so
+-- the test shows that prepare_project.sql takes it away again.
+alter default privileges for role postgres in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant all on sequences to anon, authenticated, service_role;
+alter default privileges for role postgres in schema public grant all on functions to anon, authenticated, service_role;
+
+-- Storage as far as jopen_project_<date>.sql uses it
+create table if not exists storage.buckets (
+  id text primary key, name text not null, public boolean, file_size_limit bigint, allowed_mime_types text[]
+);
+create table if not exists storage.objects (
+  id uuid primary key default gen_random_uuid(), bucket_id text references storage.buckets (id), name text
+);
+alter table storage.objects enable row level security;
 
 create or replace function auth.uid() returns uuid language sql stable as
 $f$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $f$;
