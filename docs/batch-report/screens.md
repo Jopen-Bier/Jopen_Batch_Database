@@ -224,13 +224,14 @@ window).
   DO, HS vol., pressure, temp, CO2; keg: CO2, O2).
 - Quality · process capability (n, average, std, Cpk, est. in spec).
 - To fine-tune with the filling department (Jaap, 20-10, after the phase 6
-  test): "a good basis". The fill tube detection checks are only needed for
-  bottles, not for kegs and cans (not changed yet).
+  test): "a good basis".
+- Operator checks per package type as on the filling forms (Jaap, 30-12):
+  `filling-checks.js`. Sessions before 30-12-2026 keep the earlier four checks.
 - Built (phase 6): the package choice offers every format (bottle, can,
   keg, tank), the HBT's intended formats marked "(planned)" (wishlist,
   26-11: last-minute changes happen);
   bottle / can sessions show the TPO … CO2 table, keg sessions CO2 / O2;
-  "Burst bottles under control" only for bottle; delete a session with its
+  delete a session with its
   measurements, Undo restores both.
 - Active batches: Filling tiles "Bottle + Keg" / "1/2 HBT finished" (with a
   progress bar); Filled tiles "76.8 hl packaged" / "Filling report open".

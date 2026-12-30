@@ -31,14 +31,6 @@ const OVERVIEW_FORMATS = [
   { code: 'tank', label: 'Tank' },
 ];
 
-// Checks of the Filling tab; burst bottles only for bottle sessions.
-const FILLING_CHECKS = [
-  { field: 'is_first_package_checked', label: 'First package check' },
-  { field: 'is_fill_tube_checked_first', label: 'Fill tube detection · first package' },
-  { field: 'is_fill_tube_checked_end', label: 'Fill tube detection · end of batch' },
-  { field: 'are_burst_bottles_controlled', label: 'Burst bottles under control', format: 'bottle' },
-];
-
 function columnKey(article) {
   return `${article.package_format}_${Number(article.liters_per_unit)}`;
 }
@@ -66,13 +58,9 @@ function articleVariant(article) {
 if (typeof module !== 'undefined' && module.exports && typeof isoWeek === 'undefined') {
   var { isoWeek } = require('./jopen-utils.js');   // eslint-disable-line no-var
 }
-
-// Checks not done for a session (labels). Empty list = all done.
-function missingChecks(session, format) {
-  return FILLING_CHECKS
-    .filter((c) => !c.format || c.format === format)
-    .filter((c) => session[c.field] !== true)
-    .map((c) => c.label);
+// missingChecks() comes from filling-checks.js.
+if (typeof module !== 'undefined' && module.exports && typeof missingChecks === 'undefined') {
+  var { missingChecks } = require('./filling-checks.js');   // eslint-disable-line no-var
 }
 
 // One overview row per filling session.
@@ -214,7 +202,7 @@ function usedColumns(rows) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    OVERVIEW_COLUMNS, OVERVIEW_FORMATS, FILLING_CHECKS,
+    OVERVIEW_COLUMNS, OVERVIEW_FORMATS,
     columnFor, articleVariant, isoWeek, missingChecks, buildSessionRows, summarise, usedColumns,
   };
 }

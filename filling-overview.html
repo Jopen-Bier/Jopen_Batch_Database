@@ -129,6 +129,7 @@
   <script src="config.js"></script>
   <script src="jopen-utils.js"></script>
   <script src="nav.js"></script>
+  <script src="filling-checks.js"></script>
   <script src="filling-overview.js"></script>
   <script>
     const FORMAT_COLORS = { bottle: 'var(--fo-bottle)', can: 'var(--fo-can)', keg: 'var(--fo-keg)', tank: 'var(--fo-tank)' };
@@ -161,7 +162,7 @@
     async function loadRows() {
       const q = (table, cols) => fetchAllRows(supabaseClient.from(table).select(cols).order('id'));
       const res = await Promise.all([
-        q('filling_sessions', 'id, batch_id, filling_date, batch_hbt_id, package_format, is_first_package_checked, is_fill_tube_checked_first, is_fill_tube_checked_end, are_burst_bottles_controlled, product_id, brewery_id, best_before_date, reported_by, comment'),
+        q('filling_sessions', '*'),
         q('filling_session_articles', 'id, filling_session_id, article_id, quantity, comment, created_by'),
         q('batches', 'id, batch_number, name, recipe_id, mdrank_processed_at'),
         q('recipes', 'id, name, brewery_id, recipe_group_id'),

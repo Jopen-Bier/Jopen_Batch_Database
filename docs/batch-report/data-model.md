@@ -447,6 +447,13 @@ value; `hbt_codes` then lists the tank twice.
 | is_fill_tube_checked_first | boolean | Fill tube detection · first package |
 | is_fill_tube_checked_end | boolean | Fill tube detection · end of batch |
 | are_burst_bottles_controlled | boolean | bottle only |
+| first_package_checked_by / _by_2, fill_tube_checked_first_by / _end_by, burst_bottles_controlled_by | uuid → users | initials of the checks above |
+| cleaning_start_by / cleaning_end_by | uuid → users | Manual cleaning routine: can start and end, bottle end |
+| is_cleaning_start_na / is_cleaning_end_na | boolean not null default false | N.A. instead of initials |
+| seamer_checked_by, air_blower_checked_by | uuid → users | can, 1st packaging |
+| can_pallets_checked / can_pallets_checked_by | integer / uuid → users | can: empty pallets with the 1st layer checked |
+| cork_width_checked_by, rinser_checked_by | uuid → users | bottle: oPRP 4 and visual check rinser |
+| line_clean_checked_by | uuid → users | keg, start production |
 | is_hbt_finished | boolean not null default false | HBT finished? |
 
 Built (migration `batch_report_filling`): unique (batch_id, session_number)

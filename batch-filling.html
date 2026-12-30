@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261228f" />
+  <link rel="stylesheet" href="batch-report.css?v=20261230a" />
 </head>
 <body class="br-page">
 
@@ -39,6 +39,7 @@
   <script src="batch-stages.js?v=20261228f"></script>
   <script src="processing.js?v=20261215b"></script>
   <script src="filling.js"></script>
+  <script src="filling-checks.js"></script>
   <script src="pallet-labels.js"></script>
   <script src="batch-report-shell.js?v=20261228f"></script>
   <script src="batch-report-cards.js?v=20261228f"></script>
@@ -51,14 +52,6 @@
       ['pressure_bar', 'Pressure'], ['temp_c', 'Temp. (°C)'], ['co2_gl', 'CO2 g/l (20\u00a0°C)'],
     ];
     const KEG_FIELDS = [['keg_co2_gl', 'CO2 keg g/l'], ['keg_o2_ppb', 'Oxygen keg ppb']];
-    // Each check is signed off by the operator(s), chosen from a list (wishlist #28);
-    // the check counts as done (the boolean) once every signature is filled in.
-    const CHECKS = [
-      ['is_first_package_checked', 'First package check (two operators)', null, ['first_package_checked_by', 'first_package_checked_by_2']],
-      ['is_fill_tube_checked_first', 'Fill tube detection check · first package', null, ['fill_tube_checked_first_by']],
-      ['is_fill_tube_checked_end', 'Fill tube detection check · end of batch', null, ['fill_tube_checked_end_by']],
-      ['are_burst_bottles_controlled', 'Burst bottles under control', 'bottle', ['burst_bottles_controlled_by']],
-    ];
 
     const page = {
       user: null, canEdit: false, canDelete: false, ctx: null, save: null,
@@ -367,6 +360,26 @@
         </div>`;
     }
 
+    // Operator checks per package type (filling-checks.js), signed with a name from the list
+    function checksBlock(s) {
+      if (!s.package_format) return '<div class="br-note">Choose the package to see the operator checks.</div>';
+      const checks = fillingChecks(s, s.package_format);
+      const others = otherFilledChecks(s, s.package_format);
+      const done = checks.filter((c) => isCheckDone(s, c)).length;
+      const card = (c) => {
+        const isDone = isCheckDone(s, c);
+        const unsigned = isDone && !c.signs.every((g) => isSigned(s, g));   // ticked before the signatures existed
+        const sign = (g) => `<label class="fi-sign"><span>${g.moment}${g.who ? ` · ${g.who}` : ''}</span>
+          <select class="br-in" data-session="${s.id}" data-sign="${g.field}" aria-label="${escapeHtml([c.title, g.moment, g.who].filter(Boolean).join(' · '))}"${dis()}>${userOptions(s[g.field])}${g.na ? `<option value="na"${s[g.na] ? ' selected' : ''}>N.A.</option>` : ''}</select></label>`;
+        return `<div class="fi-check${isDone ? ' done' : ''}"><div><b>${isDone ? '✓ ' : ''}${escapeHtml(c.title)}</b>${c.note ? `<div class="br-note">${escapeHtml(c.note)}</div>` : ''}${unsigned ? '<div class="br-note">Checked, no initials</div>' : ''}</div>
+          <div class="fi-signs">${c.amount ? `<label class="fi-sign"><span>${c.amount.label}</span><input class="br-in" inputmode="numeric" data-session="${s.id}" data-field="${c.amount.field}" value="${val(s[c.amount.field])}"${dis()}></label>` : ''}${c.signs.map(sign).join('')}</div></div>`;
+      };
+      if (!checks.length && !others.length) return '';
+      return `<div class="fi-checks-head"><span class="br-label">Operator checks</span>${checks.length ? `<span class="br-note">${done} of ${checks.length} done</span>` : ''}</div>
+        <div class="fi-check-grid">${checks.map(card).join('')}</div>
+        ${others.length ? `<div class="br-note">Also filled in, not on this form:</div><div class="fi-check-grid">${others.map(card).join('')}</div>` : ''}`;
+    }
+
     function renderSessions() {
       const blocks = page.sessions.map((s) => {
         const hbt = hbtById(s.batch_hbt_id);
@@ -376,11 +389,6 @@
         // filled in by default on a new session.
         const planned = (hbt && hbt.intended_formats) || [];
         const field = (id, label, inner) => `<div class="br-field pr-field"><label class="br-label" for="${id}">${label}</label>${inner}</div>`;
-        const checks = CHECKS.filter(([, , only]) => !only || s.package_format === only).map(([f, label, , by]) => {
-          const unsigned = s[f] && by.every((b) => !s[b]);   // ticked before the signatures existed
-          return `<div class="pr-check fi-sign${s[f] ? ' done' : ''}"><span class="fi-sign-label">${s[f] ? '✓ ' : ''}${label}${unsigned ? ' <span class="br-note">· checked, no initials</span>' : ''}</span>
-            <span class="fi-sign-by">${by.map((b, i) => `<select class="br-in" data-session="${s.id}" data-sign="${f}" data-field="${b}" aria-label="${escapeHtml(label)} · operator${by.length > 1 ? ' ' + (i + 1) : ''}"${dis()}>${userOptions(s[b])}</select>`).join('')}</span></div>`;
-        }).join('');
         return `<div class="pr-hbt fi-session${s.is_hbt_finished ? ' finished' : ''}">
           <div class="pr-hbt-head">
             <b class="fi-title">Session ${s.session_number}${hbt ? ' · ' + escapeHtml(hbtName(hbt)) : ''}${s.package_format ? ' · ' + formatLabel(s.package_format) : ''}</b>
@@ -398,7 +406,8 @@
             <div class="br-field pr-field"><span class="br-label">Filled by</span><div class="br-calc-box">${escapeHtml(page.initialsOf(s.created_by) || '—')}</div></div>
             ${field(`fi-sampled-${s.id}`, 'Sampled by', `<select class="br-input" id="fi-sampled-${s.id}" data-session="${s.id}" data-field="sampled_by"${dis()}>${userOptions(s.sampled_by)}</select>`)}
           </div>
-          <div class="fi-checks">${checks}
+          ${checksBlock(s)}
+          <div class="fi-checks">
             <label class="br-check pr-check fi-finished"><input type="checkbox" data-session="${s.id}" data-field="is_hbt_finished"${s.is_hbt_finished ? ' checked' : ''}${hbt ? dis() : ' disabled title="Choose the HBT first"'}>
               <span><b>${hbt ? `${escapeHtml(hbtName(hbt))} finished?` : 'HBT finished?'}</b> <span class="br-note">tick in the last session of a tank</span></span></label>
           </div>
@@ -447,10 +456,9 @@
         if (el.dataset.session) {
           const s = page.sessions.find((x) => x.id === Number(el.dataset.session));
           if (el.dataset.sign) {
-            const check = CHECKS.find((c) => c[0] === el.dataset.sign);
-            const patch = { [f]: el.value || null };
-            patch[check[0]] = check[3].every((b) => (b === f ? el.value : s[b]));
-            return saveRow('filling_sessions', s, patch);
+            const field = el.dataset.sign;
+            const check = fillingChecks(s, s.package_format).concat(otherFilledChecks(s, s.package_format)).find((c) => c.signs.some((g) => g.field === field));
+            return saveRow('filling_sessions', s, signPatch(s, check, field, el.value));
           }
           if (el.type === 'checkbox') return saveRow('filling_sessions', s, { [f]: el.checked });
           if (f === 'batch_hbt_id') {
@@ -459,6 +467,13 @@
             if (!hbt) patch.is_hbt_finished = false;
             if (hbt && hbt.intended_formats.length === 1 && !s.package_format) patch.package_format = hbt.intended_formats[0];
             return saveRow('filling_sessions', s, patch);
+          }
+          if (f === 'can_pallets_checked') {
+            const v = parseNumberInput(el.value);
+            const isWrong = v === undefined || (v !== null && (!Number.isInteger(v) || v < 0));
+            el.classList.toggle('bad', isWrong);
+            el.title = isWrong ? 'Enter a whole number' : '';
+            return isWrong ? undefined : saveRow('filling_sessions', s, { can_pallets_checked: v });
           }
           if (f === 'volume_hl') {
             const v = parseNumberInput(el.value);
