@@ -131,9 +131,9 @@ assert.strictEqual(bySec.get('hbt').overdue, 0);
 
 // Rule condition text
 const pname = (id) => ({ 1: 'alcohol' })[id];
-assert.strictEqual(lab.ruleCondition({ band_parameter_id: 1, band_from: 1.2, band_to: 5.59 }, pname), 'alcohol 1.2 – 5.59');
+assert.strictEqual(lab.ruleCondition({ band_parameter_id: 1, band_from: 1.2, band_to: 5.6 }, pname), 'alcohol 1.2 – < 5.6');
 assert.strictEqual(lab.ruleCondition({ band_parameter_id: 1, band_from: 5.6, band_to: null }, pname), 'alcohol ≥ 5.6');
-assert.strictEqual(lab.ruleCondition({ band_parameter_id: 1, band_from: null, band_to: 29.99 }, pname), 'alcohol ≤ 29.99');
+assert.strictEqual(lab.ruleCondition({ band_parameter_id: 1, band_from: null, band_to: 30 }, pname), 'alcohol < 30');
 assert.strictEqual(lab.ruleCondition({ beer_group: 1, package_type: 'can' }, pname), 'group 1 · can');
 assert.strictEqual(lab.ruleCondition({}, pname), '');
 
