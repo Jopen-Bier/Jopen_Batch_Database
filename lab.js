@@ -246,7 +246,8 @@ function ruleCondition(rule, parameterName) {
     const name = parameterName ? parameterName(rule.band_parameter_id) : 'band';
     const from = isNum(rule.band_from) ? Number(rule.band_from) : null;
     const to = isNum(rule.band_to) ? Number(rule.band_to) : null;
-    parts.push(from === null ? `${name} ≤ ${to}` : to === null ? `${name} ≥ ${from}` : `${name} ${from} – ${to}`);
+    // A band includes band_from and ends before band_to (lab_spec_limits: target < band_to).
+    parts.push(from === null ? `${name} < ${to}` : to === null ? `${name} ≥ ${from}` : `${name} ${from} – < ${to}`);
   }
   if (rule.beer_group) parts.push(`group ${rule.beer_group}`);
   if (rule.package_type) parts.push((LAB_PACKAGES.find(p => p[0] === rule.package_type) || [0, rule.package_type])[1].toLowerCase());
