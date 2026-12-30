@@ -433,8 +433,9 @@ a.pr-release { display: inline-flex; align-items: center; text-decoration: none;
   .fi-signs { grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); }
   .fi-signs .br-in { width: 130px; min-height: 36px; }
 }
-.fi-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); column-gap: 18px; }
-.fi-finished { background: #eef0e6; border-radius: 6px; padding: 6px 8px; border-bottom: 0; }
+/* In the grid of the session, after "Sampled by" */
+.fi-finished { grid-column: span 2; align-items: center; min-height: 38px; background: #eef0e6; border-radius: 6px; padding: 6px 8px; border-bottom: 0; }
+@media (max-width: 480px) { .fi-finished { grid-column: auto; } }
 /* Measurements: equal, narrow value columns; the comment takes the rest of the width */
 .fi-measurements { table-layout: fixed; }
 .fi-measurements th { vertical-align: bottom; }

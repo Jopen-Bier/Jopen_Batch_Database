@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261230b" />
+  <link rel="stylesheet" href="batch-report.css?v=20261230c" />
 </head>
 <body class="br-page">
 
@@ -404,12 +404,10 @@
             ${field(`fi-end-${s.id}`, 'End filling', `<input class="br-input" id="fi-end-${s.id}" ${TIME_INPUT_ATTRS} data-session="${s.id}" data-field="end_time" value="${val((s.end_time || '').slice(0, 5))}"${dis()}>`)}
             <div class="br-field pr-field"><span class="br-label">Filled by</span><div class="br-calc-box">${escapeHtml(page.initialsOf(s.created_by) || '—')}</div></div>
             ${field(`fi-sampled-${s.id}`, 'Sampled by', `<select class="br-input" id="fi-sampled-${s.id}" data-session="${s.id}" data-field="sampled_by"${dis()}>${userOptions(s.sampled_by)}</select>`)}
-          </div>
-          ${checksBlock(s)}
-          <div class="fi-checks">
             <label class="br-check pr-check fi-finished"><input type="checkbox" data-session="${s.id}" data-field="is_hbt_finished"${s.is_hbt_finished ? ' checked' : ''}${hbt ? dis() : ' disabled title="Choose the HBT first"'}>
               <span><b>${hbt ? `${escapeHtml(hbtName(hbt))} finished?` : 'HBT finished?'}</b> <span class="br-note">tick in the last session of a tank</span></span></label>
           </div>
+          ${checksBlock(s)}
           ${measurementTable(s)}
         </div>`;
       }).join('');
