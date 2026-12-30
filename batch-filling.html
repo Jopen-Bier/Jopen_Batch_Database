@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="batch-report.css?v=20261230a" />
+  <link rel="stylesheet" href="batch-report.css?v=20261230b" />
 </head>
 <body class="br-page">
 
@@ -364,20 +364,19 @@
     function checksBlock(s) {
       if (!s.package_format) return '<div class="br-note">Choose the package to see the operator checks.</div>';
       const checks = fillingChecks(s, s.package_format);
-      const others = otherFilledChecks(s, s.package_format);
       const done = checks.filter((c) => isCheckDone(s, c)).length;
-      const card = (c) => {
+      if (!checks.length) return '';
+      const row = (c) => {
         const isDone = isCheckDone(s, c);
         const unsigned = isDone && !c.signs.every((g) => isSigned(s, g));   // ticked before the signatures existed
-        const sign = (g) => `<label class="fi-sign"><span>${g.moment}${g.who ? ` · ${g.who}` : ''}</span>
-          <select class="br-in" data-session="${s.id}" data-sign="${g.field}" aria-label="${escapeHtml([c.title, g.moment, g.who].filter(Boolean).join(' · '))}"${dis()}>${userOptions(s[g.field])}${g.na ? `<option value="na"${s[g.na] ? ' selected' : ''}>N.A.</option>` : ''}</select></label>`;
-        return `<div class="fi-check${isDone ? ' done' : ''}"><div><b>${isDone ? '✓ ' : ''}${escapeHtml(c.title)}</b>${c.note ? `<div class="br-note">${escapeHtml(c.note)}</div>` : ''}${unsigned ? '<div class="br-note">Checked, no initials</div>' : ''}</div>
-          <div class="fi-signs">${c.amount ? `<label class="fi-sign"><span>${c.amount.label}</span><input class="br-in" inputmode="numeric" data-session="${s.id}" data-field="${c.amount.field}" value="${val(s[c.amount.field])}"${dis()}></label>` : ''}${c.signs.map(sign).join('')}</div></div>`;
+        const sign = (g) => `<label><span>${[g.moment, g.who].filter(Boolean).join(' · ')}</span><select class="br-in" data-session="${s.id}" data-sign="${g.field}" aria-label="${escapeHtml([c.title, g.moment, g.who].filter(Boolean).join(' · '))}"${dis()}>${userOptions(s[g.field])}${g.na ? `<option value="na"${s[g.na] ? ' selected' : ''}>N.A.</option>` : ''}</select></label>`;
+        const amount = c.amount ? `<label><span>${c.amount.label}</span><input class="br-in" inputmode="numeric" data-session="${s.id}" data-field="${c.amount.field}" value="${val(s[c.amount.field])}" aria-label="${escapeHtml(c.title)} · ${c.amount.label}"${dis()}></label>` : '';
+        return `<tr class="${isDone ? 'done' : ''}"><td><b>${isDone ? '✓ ' : ''}${escapeHtml(c.title)}</b></td>
+          <td class="br-note">${escapeHtml([c.note, unsigned ? 'Checked, no initials' : ''].filter(Boolean).join(' · '))}</td>
+          <td><div class="fi-signs">${amount}${c.signs.map(sign).join('')}</div></td></tr>`;
       };
-      if (!checks.length && !others.length) return '';
-      return `<div class="fi-checks-head"><span class="br-label">Operator checks</span>${checks.length ? `<span class="br-note">${done} of ${checks.length} done</span>` : ''}</div>
-        <div class="fi-check-grid">${checks.map(card).join('')}</div>
-        ${others.length ? `<div class="br-note">Also filled in, not on this form:</div><div class="fi-check-grid">${others.map(card).join('')}</div>` : ''}`;
+      return `<table class="br-ing fi-checklist"><thead><tr><th>Operator check <span class="br-note">${done} of ${checks.length} done</span></th><th>Explanation</th><th>Sign-off</th></tr></thead>
+        <tbody>${checks.map(row).join('')}</tbody></table>`;
     }
 
     function renderSessions() {
@@ -457,7 +456,7 @@
           const s = page.sessions.find((x) => x.id === Number(el.dataset.session));
           if (el.dataset.sign) {
             const field = el.dataset.sign;
-            const check = fillingChecks(s, s.package_format).concat(otherFilledChecks(s, s.package_format)).find((c) => c.signs.some((g) => g.field === field));
+            const check = fillingChecks(s, s.package_format).find((c) => c.signs.some((g) => g.field === field));
             return saveRow('filling_sessions', s, signPatch(s, check, field, el.value));
           }
           if (el.type === 'checkbox') return saveRow('filling_sessions', s, { [f]: el.checked });

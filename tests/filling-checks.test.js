@@ -45,8 +45,4 @@ const pallets = f.FILLING_CHECKS.can[4];
 assert.strictEqual(f.isCheckDone({ can_pallets_checked_by: 'u1', can_pallets_checked: null }, pallets), false);
 assert.strictEqual(f.isCheckDone({ can_pallets_checked_by: 'u1', can_pallets_checked: 0 }, pallets), true);
 
-// Earlier checks that were filled in stay visible when the form does not have them
-assert.deepStrictEqual(f.otherFilledChecks({ ...NEW, is_fill_tube_checked_end: true, is_first_package_checked: true }, 'can').map((c) => c.title), ['Fill tube detection · end of batch']);
-assert.deepStrictEqual(f.otherFilledChecks(NEW, 'bottle'), []);
-
 console.log('filling-checks: ok');
