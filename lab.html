@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="jopen-shared.css" />
-  <link rel="stylesheet" href="lab.css?v=20261229b" />
+  <link rel="stylesheet" href="lab.css?v=20261229c" />
 </head>
 <body>
 
@@ -366,14 +366,35 @@
     // Default stage from the batch status.
     const STAGE_BY_STATUS = { brewing: 'cellar', fermenting: 'cellar', processing: 'hbt', filling: 'end_product' };
 
-    // Tick boxes for the analyses of a sample type, per instrument; the micro
-    // agars last (never ticked by default: the sample then waits in the micro queue).
+    // Tick boxes for the analyses of a sample type, per instrument, with a
+    // "Select all" / "Deselect all" button per group; the micro agars last
+    // (a ticked agar puts the sample in the micro queue). Nothing is ticked
+    // at the start (Jaap, 29-12).
     function analysisChecklist(allowed, ticked) {
-      const box = (p) => `<label><input type="checkbox" value="${p.id}"${ticked.has(p.id) ? ' checked' : ''} /> ${escapeHtml(p.name)}</label>`;
       const groups = page.instruments.map(g => [g, page.params.filter(p => p.is_active && p.instrument === g && allowed.has(p.id))]);
       groups.push(['Micro · plated in a micro round', page.microParams.filter(p => allowed.has(p.id))]);
-      return groups.filter(([, ps]) => ps.length)
-        .map(([g, ps]) => `<div class="lab-params-group">${escapeHtml(g)}</div>` + ps.map(box).join('')).join('');
+      return groups.filter(([, ps]) => ps.length).map(([g, ps], i) =>
+        `<div class="lab-params-group"><span>${escapeHtml(g)}</span><button type="button" class="lab-params-all" data-group="${i}">Select all</button></div>` +
+        ps.map(p => `<label><input type="checkbox" value="${p.id}" data-group="${i}"${ticked.has(p.id) ? ' checked' : ''} /> ${escapeHtml(p.name)}</label>`).join('')).join('');
+    }
+    // The button of a group says what a click does: select all, or deselect all when all are ticked.
+    function syncGroupButtons(host) {
+      host.querySelectorAll('.lab-params-all').forEach(b => {
+        const boxes = [...host.querySelectorAll(`input[data-group="${b.dataset.group}"]`)];
+        b.textContent = boxes.length && boxes.every(x => x.checked) ? 'Deselect all' : 'Select all';
+      });
+    }
+    // Select all / Deselect all of a group, on the box that holds the checklist (bound once per dialog).
+    function bindGroupButtons(host) {
+      host.addEventListener('click', (e) => {
+        const b = e.target.closest('.lab-params-all');
+        if (!b) return;
+        const boxes = [...host.querySelectorAll(`input[data-group="${b.dataset.group}"]`)];
+        const on = !boxes.every(x => x.checked);
+        boxes.forEach(x => { x.checked = on; });
+        syncGroupButtons(host);
+      });
+      host.addEventListener('change', () => syncGroupButtons(host));
     }
 
     async function openAddSample() {
@@ -401,7 +422,7 @@
         <label class="lab-wide add-beer"><span><input type="checkbox" id="add-no-batch" /> No batch: beer from a place, e.g. a filler</span></label>
         <label class="lab-wide">Where / note <input type="text" id="add-note" placeholder="e.g. Can 33 cl, start of filling" /></label>
         <h3>Analyses</h3>
-        <p class="lab-muted" style="margin:0 0 6px;" id="add-params-hint">Ticked: the analyses with a spec rule at this stage. Micro agars: tick them and the sample waits in the micro queue.</p>
+        <p class="lab-muted" style="margin:0 0 6px;" id="add-params-hint">Tick the analyses to do, or use "Select all" per group. A ticked micro agar puts the sample in the micro queue.</p>
         <div class="lab-params" id="add-params"></div>
         <p class="lab-msg" id="add-msg"></p>
         <div class="lab-actions">
@@ -419,14 +440,14 @@
       const q = (id) => overlay.querySelector('#' + id);
       const isBeer = () => q('add-type').value === 'beer';
       const renderParams = () => {
-        // Beer: ticked are the analyses with a spec rule at the stage; other types start empty.
-        const ticked = new Set(isBeer() ? defaultParameterIds(page.rules, q('add-stage').value) : []);
+        // A new batch, stage or type keeps what is ticked (where the type still offers it).
+        const ticked = new Set([...q('add-params').querySelectorAll('input:checked')].map(x => Number(x.value)));
         const allowed = page.typeParams.get(q('add-type').value) || new Set();
         q('add-params').innerHTML = analysisChecklist(allowed, ticked) || '<p class="lab-muted">No analyses are set up for this sample type yet.</p>';
+        syncGroupButtons(q('add-params'));
       };
       const typeChanged = () => {
         overlay.querySelectorAll('.add-beer').forEach(el => { el.hidden = !isBeer(); });
-        q('add-params-hint').hidden = !isBeer();
         q('add-note').placeholder = isBeer() ? 'e.g. Can 33 cl, start of filling' : 'e.g. CIP set 2, final rinse';
         stageChanged();
       };
@@ -463,6 +484,7 @@
       q('add-stage').addEventListener('change', stageChanged);
       q('add-type').addEventListener('change', typeChanged);
       q('add-hbt').addEventListener('change', hbtChanged);
+      bindGroupButtons(q('add-params'));
       renderParams();
 
       q('add-save').addEventListener('click', async () => {
@@ -710,6 +732,7 @@
       q('rq-cancel').addEventListener('click', close);
       const allowed = page.typeParams.get('beer') || new Set();
       q('rq-params').innerHTML = analysisChecklist(allowed, new Set());
+      bindGroupButtons(q('rq-params'));
       let batch = null, hbts = [];
       const stageChanged = () => {
         const st = q('rq-stage').value;
