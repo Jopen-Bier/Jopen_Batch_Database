@@ -22,8 +22,8 @@ const FILLING_CHECKS = {
         { field: 'first_package_checked_by_2', moment: '1st packaging', who: '2nd operator' }] },
     { title: 'Seamer check', signs: [{ field: 'seamer_checked_by', moment: '1st packaging' }] },
     { title: 'Ionized air blower check', signs: [{ field: 'air_blower_checked_by', moment: '1st packaging' }] },
-    { title: 'Empty can pallets, 1st layer', note: 'Foreign materials, e.g. plastic, after the depal removed the cover',
-      amount: { field: 'can_pallets_checked', label: 'Pallets checked' },
+    { title: 'Empty can pallets', note: '1st layer checked for foreign materials, e.g. plastic, after the depal removed the cover',
+      amount: { field: 'can_pallets_checked', label: 'Pallets' },
       signs: [{ field: 'can_pallets_checked_by', moment: 'Checked by' }] },
   ],
   bottle: [
@@ -67,12 +67,6 @@ function fillingChecks(session, format) {
   return FILLING_CHECKS[format] || [];
 }
 
-/** Earlier checks that were filled in but are not on the form of this session. */
-function otherFilledChecks(session, format) {
-  const shown = new Set(fillingChecks(session, format).map((c) => c.flag));
-  return EARLIER_FILLING_CHECKS.filter((c) => !shown.has(c.flag) && (session[c.flag] || c.signs.some((s) => session[s.field])));
-}
-
 const isSigned = (session, sign) => !!session[sign.field] || !!(sign.na && session[sign.na]);
 const isAmountFilled = (session, check) => !check.amount
   || (session[check.amount.field] !== null && session[check.amount.field] !== undefined);
@@ -97,5 +91,5 @@ function signPatch(session, check, field, value) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { FILLING_CHECKS_FROM, FILLING_CHECKS, EARLIER_FILLING_CHECKS, fillingChecks, otherFilledChecks, isSigned, isCheckDone, missingChecks, signPatch };
+  module.exports = { FILLING_CHECKS_FROM, FILLING_CHECKS, EARLIER_FILLING_CHECKS, fillingChecks, isSigned, isCheckDone, missingChecks, signPatch };
 }
