@@ -55,7 +55,7 @@ Working on the digital batch report? Start at `docs/batch-report/README.md`.
 - New SECURITY DEFINER functions: `set search_path = public, pg_temp` (or
   `''` with schema-qualified names), never plain `public` (security phase 7).
 - A new database role that a policy, view or function names must also be
-  created in `.github/backup/supabase_stub.sql`, or the nightly trial restore
+  created in `.github/backup/prepare_project.sql`, or the nightly trial restore
   fails on "role … does not exist" (happened with `claude_reader_login`).
 - `supabase/migrations/` is auto-executed on production by the GitHub
   integration. A migration run by hand (SQL Editor) must be registered in

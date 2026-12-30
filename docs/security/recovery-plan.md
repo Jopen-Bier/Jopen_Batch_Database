@@ -16,7 +16,7 @@ example in the company drive), because you need them when the app is down.
 
 | Check | When | Fails when |
 |---|---|---|
-| Trial restore of the fresh dump + row counts + app smoke test | every night (Daily backup) | the dump cannot be restored, rows are missing, or the app would not work on it (rights, RLS, two-factor, views) |
+| Trial restore of the fresh dump + row counts + app smoke test | every night (Daily backup) | the dump cannot be restored, rows are missing, or the app would not work on it (rights, RLS, two-factor, views, Sensory) |
 | Restore test from the backup repo + app smoke test + Storage check | every Monday (Restore test) | as above, or a file in the Storage mirror is missing, truncated or not a real PDF/image, or a file older than 36 h is not in the mirror |
 | Full restore drill | once a year, by hand | see *Drill* |
 
@@ -61,7 +61,7 @@ and the `production` environment secrets; rotate the secrets in it.
 | Edge Function secrets | Supabase → Edge Functions → Secrets | `READER_DB_URL` (new password for `claude_reader_login`), `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MAIL_SENDER` |
 | Auth settings | Supabase → Authentication | Site URL + Redirect URLs (incl. `accept-invite.html`), **MFA → TOTP on**, Send Email hook (`auth-email`) |
 | Two-factor authenticators | `auth.mfa_factors` (deliberately not backed up: holds the authenticator secrets) | everyone sets up their authenticator again; the app asks at the first login |
-| Storage bucket limits | migration `20261124170000` (storage settings are not in the dump) | run the *Storage limits* part of that migration in the SQL Editor |
+| Exposed schemas | Supabase → Project Settings → Data API | `public` and `sensory` (without it the Sensory pages do not work) |
 | Claude Reader connector token | `claude_connector.access_tokens` (restored) | issue a new one with `claude_connector.issue_token()` and update the connector URL |
 | GitHub `production` secrets | GitHub → Settings → Environments → production | new `SUPABASE_DB_URL` (new project), new service role key |
 | App config | `config.js` | new project URL and publishable key, via a pull request |
@@ -83,8 +83,8 @@ and the `production` environment secrets; rotate the secrets in it.
 2. Follow RESTORE.md *Noodrestore* with last night's backup, including
    Storage, against that project. Note the time it took.
 3. Point a local copy of the app (`config.js`) at it, log in as admin (set
-   up the authenticator), open a batch, a batch document and an ingredient
-   document.
+   up the authenticator), open a batch, a batch document, an ingredient
+   document and a Sensory session with a picture.
 4. Delete the temporary project. Add a line below.
 
 | Date | By | Duration | Result / what to improve |
