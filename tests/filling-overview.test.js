@@ -29,11 +29,7 @@ assert.strictEqual(f.articleVariant(articles.get(2)), 'printed can');
 assert.strictEqual(f.articleVariant(articles.get(4)), 'KeyKeg');
 assert.strictEqual(f.articleVariant(articles.get(5)), 'blanco');
 
-// Checks: burst bottles only for bottles
 const allOk = { is_first_package_checked: true, is_fill_tube_checked_first: true, is_fill_tube_checked_end: true, are_burst_bottles_controlled: null };
-assert.deepStrictEqual(f.missingChecks(allOk, 'can'), []);
-assert.deepStrictEqual(f.missingChecks(allOk, 'bottle'), ['Burst bottles under control']);
-assert.strictEqual(f.missingChecks({}, 'keg').length, 3);
 
 // Rows
 const ctx = {

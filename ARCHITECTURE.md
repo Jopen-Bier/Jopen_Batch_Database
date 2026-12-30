@@ -64,6 +64,7 @@ batch-report-cards.js      shared batch-tab cards: splits / transfers (+ incomin
 splits.js                  Split / transfer popup: next batch number, log text, tank after transfer, base beer check (has a test)
 recipe-base-beer.js        Base beer block of the recipe editor (source beer by recipe group, share %)
 filling.js                 Filling tab: spec limits, Cpk / process capability, HBT filling status, day number (has a test)
+filling-checks.js          Operator checks per package type (can, bottle, keg) for the Filling tab and the Filling overview (has a test)
 dosing-checks.js           tick boxes for additions per brew / per HBT: which brews apply, tick, progress (has a test)
 filling-report.js          Filling report tab: book in / out per session (BOM expected, loss), volume balance, pie chart (has a test)
 lot-coa.js                 CoA of a book-in: upload (replaces the old one) / open; shared by Book in material and Intake control (has a test)

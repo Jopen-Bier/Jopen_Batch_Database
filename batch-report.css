@@ -414,10 +414,14 @@ a.pr-release { display: inline-flex; align-items: center; text-decoration: none;
 .fi-status.finished { background: var(--br-hop); color: #fff; }
 .fi-title { font-size: 15px; }
 .fi-session.finished { border-color: var(--br-ok-line); background: #fbfcf8; }
-.fi-sign { justify-content: space-between; align-items: center; flex-wrap: wrap; }
-.fi-sign.done .fi-sign-label { color: var(--br-hop-dark); }
-.fi-sign-by { display: flex; gap: 6px; }
-.fi-sign-by .br-in { width: 130px; }
+.fi-checks-head { display: flex; align-items: baseline; gap: 10px; margin-top: 12px; }
+.fi-check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; margin: 6px 0 10px; }
+.fi-check { display: flex; flex-direction: column; justify-content: space-between; gap: 8px; border: 1px solid var(--br-line); border-radius: 8px; padding: 10px 12px; background: #fff; font-size: 13.5px; }
+.fi-check.done { border-color: var(--br-ok-line); background: #eef0e6; }
+.fi-check.done b { color: var(--br-hop-dark); }
+.fi-signs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.fi-sign { display: grid; gap: 3px; font-size: 12px; color: var(--br-muted); }
+.fi-sign .br-in { width: 100%; min-height: 38px; text-align: left; }
 .fi-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); column-gap: 18px; }
 .fi-finished { background: #eef0e6; border-radius: 6px; padding: 6px 8px; border-bottom: 0; }
 /* Measurements: equal, narrow value columns; the comment takes the rest of the width */
