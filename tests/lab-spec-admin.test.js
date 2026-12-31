@@ -41,4 +41,21 @@ assert.match(S.specCheck({ ...ok, band_parameter_id: 1, band_from: null, band_to
 assert.match(S.specCheck({ ...ok, bible_version: ' ' }), /bible version/);
 assert.strictEqual(S.specNum('0,2'), 0.2);
 
+// fermentation sheet: a ± rule without a recipe target is "± from the set point"
+const temp = { id: 30, name: 'Fermentation temperature', recipe_target: null, category: 'physical', sort_order: 55 };
+assert.strictEqual(S.specLimitCells({ limit_mode: 'deviation', tl_low: 2, tl_high: 2, target_value: null }, temp).target, 'set point');
+// sections in the Excel order, process and yeast included
+const vol = { id: 31, name: 'Volume ex-brewhouse', category: 'process', sort_order: 1 };
+const via = { id: 32, name: 'Yeast viability', category: 'yeast', sort_order: 250 };
+const taste = { id: 33, name: 'Taste', category: 'sensory', sort_order: 200 };
+const fr = [{ id: 1, stage: 'fermentation', parameter_id: 33 }, { id: 2, stage: 'fermentation', parameter_id: 32 }, { id: 3, stage: 'fermentation', parameter_id: 30 }, { id: 4, stage: 'fermentation', parameter_id: 31 }];
+assert.deepStrictEqual(S.specSheet(fr, [temp, vol, via, taste], 'fermentation').map(s => s.label),
+  ['Process', 'Physical-chemical', 'Yeast quality (if yeast is harvested)', 'Organoleptical']);
+// a spec in words instead of limits
+assert.strictEqual(S.specCheck({ limit_mode: 'absolute', tl_low: null, cl_low: null, cl_high: null, tl_high: null, spec_text: 'Diacetyl: negative.', bible_version: 'v1' }), '');
+assert.match(S.specCheck({ limit_mode: 'absolute', tl_low: null, cl_low: null, cl_high: null, tl_high: null, spec_text: ' ', bible_version: 'v1' }), /at least one limit/);
+assert.strictEqual(S.specHasLimits({ tl_low: null, cl_low: null, cl_high: null, tl_high: 0 }), true);
+assert.strictEqual(S.specHasLimits({ tl_low: null, cl_low: null, cl_high: null, tl_high: null }), false);
+assert.strictEqual(S.specWhen({ condition_text: 'Lag phase' }), 'Lag phase');
+
 console.log('lab-spec-admin.test.js: ok');
