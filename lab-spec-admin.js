@@ -16,8 +16,13 @@
 
 const specAdmin = { stage: 'hbt', params: [], rules: [], versions: [], hist: [], canEdit: false };
 
-const SPEC_SHEETS = { cellar: 'Lager beer', processing: 'Processing', hbt: 'HBT', end_product: 'End product' };
-const SPEC_SECTIONS = [['physical', 'Physical-chemical'], ['micro', 'Microbiological'], ['sensory', 'Sensory']];
+// The spec bible has a Fermentation sheet on top of the four lab stages; lab
+// samples have no fermentation stage, so its rules are shown, not judged.
+const SPEC_STAGES = [['fermentation', 'Fermentation'], ...(typeof LAB_STAGES !== 'undefined' ? LAB_STAGES : [])];
+const specStageLabel = (code) => (SPEC_STAGES.find(s => s[0] === code) || [code, code || '—'])[1];
+const SPEC_SHEETS = { fermentation: 'Fermenting beer', cellar: 'Lager beer', processing: 'Processing', hbt: 'HBT', end_product: 'End product' };
+const SPEC_SECTIONS = [['process', 'Process'], ['physical', 'Physical-chemical'], ['yeast', 'Yeast quality (if yeast is harvested)'],
+  ['micro', 'Microbiological'], ['sensory', 'Organoleptical']];
 
 const specNum = (text) => {
   const t = String(text ?? '').trim().replace(',', '.');
@@ -38,6 +43,7 @@ function specLimitCells(rule, param) {
   let target = '';
   if (rule.target_value !== null && rule.target_value !== undefined) target = specShow(rule.target_value);
   else if (dev && param && param.recipe_target) target = 'recipe';
+  else if (dev) target = 'set point';   // e.g. fermentation temperature: ± from the tank's set point
   if (target && Number(rule.target_offset)) target += ` + ${specShow(rule.target_offset)}`;
   return { tlLow: cell(rule.tl_low, '−'), clLow: cell(rule.cl_low, '−'), target, clHigh: cell(rule.cl_high, '+'), tlHigh: cell(rule.tl_high, '+') };
 }
@@ -73,6 +79,13 @@ function specLatestVersion(versions, stage) {
     .sort((a, b) => String(b.issued_on).localeCompare(String(a.issued_on)) || String(b.version).localeCompare(String(a.version), undefined, { numeric: true }))[0] || null;
 }
 
+const specHasLimits = (r) => ['tl_low', 'cl_low', 'cl_high', 'tl_high'].some(f => r[f] !== null && r[f] !== undefined);
+/** The When text of a rule: the conditions the app applies, then the one in words. */
+function specWhen(r) {
+  const nameOf = (id) => (typeof specAdmin !== 'undefined' && specAdmin.params.find(p => p.id === id)?.name) || '?';
+  return [typeof ruleCondition === 'function' ? ruleCondition(r, nameOf) : '', r.condition_text || ''].filter(Boolean).join(' · ');
+}
+
 async function loadSpecBibleSection() {
   const container = document.getElementById('spec-bible-content');
   const [{ data: params, error: e1 }, { data: rules, error: e2 }, { data: versions, error: e3 }, canEdit, { data: hist }] = await Promise.all([
@@ -98,7 +111,7 @@ const specDay = (d) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB'
 function renderSpecBible() {
   const container = document.getElementById('spec-bible-content');
   const { stage, canEdit } = specAdmin;
-  const counts = Object.fromEntries(LAB_STAGES.map(([k]) => [k, specAdmin.rules.filter(r => r.stage === k).length]));
+  const counts = Object.fromEntries(SPEC_STAGES.map(([k]) => [k, specAdmin.rules.filter(r => r.stage === k).length]));
   const sheet = specSheet(specAdmin.rules, specAdmin.params, stage);
   const latest = specLatestVersion(specAdmin.versions, stage);
   const cols = canEdit ? 12 : 11;
@@ -106,13 +119,14 @@ function renderSpecBible() {
   const body = sheet.map(sec => `<tr class="spec-section"><td colspan="${cols}">${escapeHtml(sec.label)}</td></tr>` +
     sec.params.map(({ param, rules }) => rules.map((r, i) => {
       const c = specLimitCells(r, param);
-      const when = ruleCondition(r, specParamName);
+      const when = specWhen(r);
       return `<tr class="spec-row${i === rules.length - 1 ? ' spec-last' : ''}${r.is_active ? '' : ' spec-off'}" data-rule="${r.id}">
         ${i === 0 ? `<td class="spec-param" rowspan="${rules.length}">${escapeHtml(param.name)}</td><td class="spec-unitcol" rowspan="${rules.length}">${escapeHtml(param.unit || '')}</td>` : ''}
         <td class="spec-when">${when ? escapeHtml(when) : '<span class="spec-all">all beers</span>'}${r.is_active ? '' : ' <span class="spec-offchip">Not in use</span>'}</td>
-        <td class="spec-tl">${escapeHtml(c.tlLow)}</td><td class="spec-cl">${escapeHtml(c.clLow)}</td>
+        ${specHasLimits(r) ? `<td class="spec-tl">${escapeHtml(c.tlLow)}</td><td class="spec-cl">${escapeHtml(c.clLow)}</td>
         <td class="spec-target">${escapeHtml(c.target)}</td>
-        <td class="spec-cl">${escapeHtml(c.clHigh)}</td><td class="spec-tl">${escapeHtml(c.tlHigh)}</td>
+        <td class="spec-cl">${escapeHtml(c.clHigh)}</td><td class="spec-tl">${escapeHtml(c.tlHigh)}</td>`
+        : `<td class="spec-spectext" colspan="5">${escapeHtml(r.spec_text || '')}</td>`}
         <td class="spec-text">${escapeHtml(r.comment || '')}</td>
         <td class="spec-text">${escapeHtml(r.frequency || '')}</td>
         <td class="spec-text">${escapeHtml(r.recorded_in || '')}</td>
@@ -127,7 +141,7 @@ function renderSpecBible() {
 
   const histRows = specAdmin.hist.map(h => {
     const r = h.new_values || h.old_values || {};
-    const what = `${specParamName(r.parameter_id)} · ${labStageLabel(r.stage)}${ruleCondition(r, specParamName) ? ' · ' + ruleCondition(r, specParamName) : ''}`;
+    const what = `${specParamName(r.parameter_id)} · ${specStageLabel(r.stage)}${specWhen(r) ? ' · ' + specWhen(r) : ''}`;
     const lim = (v) => v ? `${specShow(v.tl_low) || '…'} / ${specShow(v.cl_low) || '…'} / ${specShow(v.cl_high) || '…'} / ${specShow(v.tl_high) || '…'}${v.is_active === false ? ' (not in use)' : ''}` : '—';
     return `<tr><td>${new Date(h.changed_at).toLocaleString('en-GB')}</td><td>${escapeHtml(h.changed_by_user?.name || '—')}</td>
       <td>${escapeHtml(what)}</td><td>${escapeHtml(lim(h.old_values))}</td><td>${escapeHtml(lim(h.new_values))}</td></tr>`;
@@ -135,10 +149,10 @@ function renderSpecBible() {
 
   container.innerHTML = `
     <div class="jopen-seg" role="group" aria-label="Stage" id="spec-stages">
-      ${LAB_STAGES.map(([k, l]) => `<button type="button" data-stage="${k}" aria-pressed="${k === stage}">${escapeHtml(l)} <span class="jopen-tab-count">(${counts[k]})</span></button>`).join('')}
+      ${SPEC_STAGES.map(([k, l]) => `<button type="button" data-stage="${k}" aria-pressed="${k === stage}">${escapeHtml(l)} <span class="jopen-tab-count">(${counts[k]})</span></button>`).join('')}
     </div>
     <div class="spec-sheethead">
-      <div><div class="spec-sheettitle">${escapeHtml(SPEC_SHEETS[stage] || labStageLabel(stage))} specifications</div>
+      <div><div class="spec-sheettitle">${escapeHtml(SPEC_SHEETS[stage] || specStageLabel(stage))} specifications</div>
         <div class="spec-sheetmeta">Laboratorium${latest ? ` · version <b>${escapeHtml(latest.version)}</b> of ${escapeHtml(specDay(latest.issued_on))}${latest.initials ? ` · ${escapeHtml(latest.initials)}` : ''}` : ' · no version yet'}</div></div>
       ${canEdit ? '<button type="button" class="spec-primary" id="spec-add-btn">+ Add rule</button>' : ''}
     </div>
@@ -147,7 +161,7 @@ function renderSpecBible() {
       <thead><tr><th>Parameter</th><th>Unit</th><th>When</th>
         <th class="spec-h-tl">TL −</th><th class="spec-h-cl">CL −</th><th class="spec-h-target">Target or range</th><th class="spec-h-cl">CL +</th><th class="spec-h-tl">TL +</th>
         <th>Comments</th><th>Minimum frequency</th><th>Recorded in</th>${canEdit ? '<th></th>' : ''}</tr></thead>
-      <tbody>${body || `<tr><td colspan="${cols}">No rules for ${escapeHtml(labStageLabel(stage))}.</td></tr>`}</tbody>
+      <tbody>${body || `<tr><td colspan="${cols}">No rules for ${escapeHtml(specStageLabel(stage))}.</td></tr>`}</tbody>
     </table></div>
     <p class="spec-legend">Target "recipe": the beer's own target from its recipe spec. "−0.2 / +0.2": the limit lies that far below / above the target. A number without a sign is the limit itself (e.g. TL + 25 cfu/100 ml). Past CL is a warning; past TL is out of spec. A band "1.2 – < 5.6" includes 1.2 and ends before 5.6. Results keep the limits they were judged against.</p>
     <h3 class="water-sub">Document history</h3>
@@ -174,7 +188,7 @@ function specMessage(text, ok, el) {
 function specCheck(row) {
   const lim = ['tl_low', 'cl_low', 'cl_high', 'tl_high'];
   if (lim.some(f => Number.isNaN(row[f]))) return 'The limits must be numbers (or empty).';
-  if (lim.every(f => row[f] === null)) return 'Give at least one limit.';
+  if (lim.every(f => row[f] === null) && !String(row.spec_text || '').trim()) return 'Give at least one limit, or the spec in words.';
   if (row.limit_mode === 'deviation' && lim.some(f => row[f] !== null && row[f] < 0)) return 'A ± limit is a distance: it cannot be negative.';
   if (row.tl_low !== null && row.cl_low !== null && (row.limit_mode === 'deviation' ? row.cl_low > row.tl_low : row.cl_low < row.tl_low)) return 'CL− must lie within TL−.';
   if (row.tl_high !== null && row.cl_high !== null && row.cl_high > row.tl_high) return 'CL+ must lie within TL+.';
@@ -205,21 +219,23 @@ function openSpecRuleDialog(rule) {
   const opt = (v, l, cur) => `<option value="${escapeHtml(String(v))}"${String(cur ?? '') === String(v) ? ' selected' : ''}>${escapeHtml(l)}</option>`;
   const num = (id, v, label, cls = '') => `<label class="${cls}">${label}<input type="text" inputmode="decimal" id="sr-${id}" value="${escapeHtml(specShow(v))}" /></label>`;
   const bandParams = specAdmin.params.filter(p => p.recipe_target && p.recipe_target !== 'co2_by_package');
-  const { q, close } = specDialog(isNew ? `Add a rule to ${labStageLabel(r.stage)}` : `${specParamName(r.parameter_id)} · ${labStageLabel(r.stage)}`, `
+  const { q, close } = specDialog(isNew ? `Add a rule to ${specStageLabel(r.stage)}` : `${specParamName(r.parameter_id)} · ${specStageLabel(r.stage)}`, `
     <div class="spec-form">
-      <label class="spec-wide">Parameter <select id="sr-param"${isNew ? '' : ' disabled'}>${specAdmin.params.filter(p => p.is_active || p.id === r.parameter_id).map(p => opt(p.id, p.name + (p.unit ? ` (${p.unit})` : ''), r.parameter_id)).join('')}</select></label>
+      <label class="spec-wide">Parameter <select id="sr-param"${isNew ? '' : ' disabled'}>${specAdmin.params.filter(p => p.is_active || r.stage === 'fermentation' || p.id === r.parameter_id).map(p => opt(p.id, p.name + (p.unit ? ` (${p.unit})` : ''), r.parameter_id)).join('')}</select></label>
       <label class="spec-wide">Limits are <select id="sr-mode">${opt('deviation', '± from the target', r.limit_mode)}${opt('absolute', 'values (the limit itself)', r.limit_mode)}</select></label>
       <fieldset class="spec-fs"><legend>When (leave empty for all beers)</legend>
         <label>Band on the recipe target of <select id="sr-band"><option value="">— no band —</option>${bandParams.map(p => opt(p.id, p.name, r.band_parameter_id)).join('')}</select></label>
         ${num('from', r.band_from, 'From (included)')}${num('to', r.band_to, 'Up to (not included)')}
         <label>Oxygen group <select id="sr-group">${opt('', 'all', r.beer_group)}${opt(1, '1', r.beer_group)}${opt(2, '2', r.beer_group)}</select></label>
         <label>Package <select id="sr-package">${opt('', 'all', r.package_type)}${LAB_PACKAGES.map(([k, l]) => opt(k, l, r.package_type)).join('')}</select></label>
+        <label class="spec-wide">Condition in words (shown only, not applied) <input type="text" id="sr-condition" value="${escapeHtml(r.condition_text || '')}" placeholder="e.g. Lag phase, Lager yeast type" /></label>
       </fieldset>
       <fieldset class="spec-fs spec-limits"><legend>Limits</legend>
         ${num('tl_low', r.tl_low, 'TL −', 'spec-f-tl')}${num('cl_low', r.cl_low, 'CL −', 'spec-f-cl')}
         <label class="spec-f-target">Target<input type="text" inputmode="decimal" id="sr-target" value="${escapeHtml(specShow(r.target_value))}" placeholder="recipe" /></label>
         ${num('cl_high', r.cl_high, 'CL +', 'spec-f-cl')}${num('tl_high', r.tl_high, 'TL +', 'spec-f-tl')}
       </fieldset>
+      <label class="spec-wide">Spec in words (when there are no limits, e.g. organoleptic) <textarea id="sr-spectext" rows="3">${escapeHtml(r.spec_text || '')}</textarea></label>
       <label class="spec-wide">Comments <textarea id="sr-comment" rows="2">${escapeHtml(r.comment || '')}</textarea></label>
       <label>Minimum frequency <input type="text" id="sr-frequency" value="${escapeHtml(r.frequency || '')}" /></label>
       <label>Recorded in <input type="text" id="sr-recorded" value="${escapeHtml(r.recorded_in || '')}" placeholder="e.g. Control charts, Batch report" /></label>
@@ -248,12 +264,14 @@ function openSpecRuleDialog(rule) {
       comment: v('comment').trim() || null,
       frequency: v('frequency').trim() || null,
       recorded_in: v('recorded').trim() || null,
+      condition_text: v('condition').trim() || null,
+      spec_text: v('spectext').trim() || null,
       bible_version: v('version').trim(),
       is_active: q('sr-active').checked,
     };
     const paramId = isNew ? Number(v('param')) : r.parameter_id;
     const p = specAdmin.params.find(x => x.id === paramId);
-    const err = specCheck(row) || (row.limit_mode === 'deviation' && row.target_value === null && !p?.recipe_target
+    const err = specCheck(row) || (row.limit_mode === 'deviation' && row.target_value === null && !p?.recipe_target && row.stage !== 'fermentation' && r.stage !== 'fermentation'
       ? `${p?.name} has no target in the recipe: give a fixed target or use values.` : '');
     if (err) return specMessage(err, false, q('sr-msg'));
     const { error } = isNew
@@ -265,7 +283,7 @@ function openSpecRuleDialog(rule) {
     loadSpecBibleSection();
   });
   q('sr-delete')?.addEventListener('click', async () => {
-    if (!confirm(`Delete the rule for ${specParamName(r.parameter_id)} (${labStageLabel(r.stage)})? Old results keep their limits; the change is logged. To stop using a rule for now, untick "In use" instead.`)) return;
+    if (!confirm(`Delete the rule for ${specParamName(r.parameter_id)} (${specStageLabel(r.stage)})? Old results keep their limits; the change is logged. To stop using a rule for now, untick "In use" instead.`)) return;
     const { error } = await supabaseClient.from('lab_spec_rules').delete().eq('id', r.id);
     if (error) return specMessage('Delete failed: ' + error.message, false, q('sr-msg'));
     close();
@@ -313,5 +331,5 @@ function openSpecVersionDialog(version) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { specCheck, specNum, specLimitCells, specSheet, specLatestVersion };
+  module.exports = { specCheck, specNum, specLimitCells, specSheet, specLatestVersion, specWhen, specHasLimits };
 }
