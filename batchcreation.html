@@ -376,9 +376,10 @@
         return;
       }
 
-      melding.textContent = 'Batch created — generating report…';
+      // No Excel on create any more (31-12-2026): the digital batch report is the
+      // report. The Download button in the list below still makes the Excel.
+      melding.textContent = 'Batch ' + batchnummerVal + ' created.';
       melding.className = 'ok';
-      const batchnummerGemaakt = Number(batchnummerVal);
       document.getElementById('bc-recept-zoek').value = '';
       document.getElementById('bc-batchnummer').value = '';
       document.getElementById('bc-brouwsels').value = '';
@@ -386,15 +387,6 @@
       geselecteerdRecipeId = null;
       werkMaakKnopBij();
       laadRecenteBatches();
-
-      try {
-        await genereerEnDownloadBatchrapport(supabaseClient, batchnummerGemaakt);
-        melding.textContent = 'Batch created and report downloaded.';
-      } catch (genErr) {
-        console.error(genErr);
-        melding.textContent = 'Batch created, but the report could not be generated: ' + genErr.message;
-        melding.className = 'fout';
-      }
     });
 
     // Alle batches worden één keer opgehaald en daarna in de browser
