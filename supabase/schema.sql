@@ -1398,12 +1398,14 @@ CREATE FUNCTION public.lab_spec_limits(p_parameter_id bigint, p_stage text, p_re
     from public.lab_spec_rules r
     left join recipe_target bt on bt.parameter_id = r.band_parameter_id
     where r.parameter_id = p_parameter_id and r.stage = p_stage and r.is_active
+      -- a rule with only a text spec (e.g. taste) is shown, not used for judging
+      and coalesce(r.tl_low, r.cl_low, r.cl_high, r.tl_high) is not null
       and (r.package_type is null or r.package_type = p_package_type)
       and (r.beer_group is null or r.beer_group = p_beer_group)
       and (r.band_parameter_id is null
            or (bt.value is not null
                and (r.band_from is null or bt.value >= r.band_from)
-               and (r.band_to is null or bt.value <= r.band_to)))
+               and (r.band_to is null or bt.value < r.band_to)))
     order by (r.package_type is not null) desc, (r.beer_group is not null) desc,
              (r.band_parameter_id is not null) desc, r.id
     limit 1
@@ -4154,7 +4156,19 @@ CREATE TABLE public.filling_sessions (
     best_before_date date,
     reported_by uuid,
     comment text,
+    cleaning_start_by uuid,
+    is_cleaning_start_na boolean DEFAULT false NOT NULL,
+    cleaning_end_by uuid,
+    is_cleaning_end_na boolean DEFAULT false NOT NULL,
+    seamer_checked_by uuid,
+    air_blower_checked_by uuid,
+    can_pallets_checked integer,
+    can_pallets_checked_by uuid,
+    cork_width_checked_by uuid,
+    rinser_checked_by uuid,
+    line_clean_checked_by uuid,
     CONSTRAINT filling_sessions_best_before_date_check CHECK (((best_before_date IS NULL) OR (filling_date IS NULL) OR (best_before_date > filling_date))),
+    CONSTRAINT filling_sessions_can_pallets_checked_check CHECK ((can_pallets_checked >= 0)),
     CONSTRAINT filling_sessions_package_format_check CHECK ((package_format = ANY (ARRAY['bottle'::text, 'can'::text, 'keg'::text, 'tank'::text]))),
     CONSTRAINT filling_sessions_session_number_check CHECK ((session_number > 0)),
     CONSTRAINT filling_sessions_volume_hl_check CHECK ((volume_hl >= (0)::numeric))
@@ -4194,6 +4208,27 @@ COMMENT ON COLUMN public.filling_sessions.reported_by IS 'Who entered the number
 --
 
 COMMENT ON COLUMN public.filling_sessions.comment IS 'Free text from the filling report, shown in the Filling overview.';
+
+
+--
+-- Name: COLUMN filling_sessions.is_cleaning_start_na; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.filling_sessions.is_cleaning_start_na IS 'Cleaning at the start: not applicable (N.A. on the form).';
+
+
+--
+-- Name: COLUMN filling_sessions.is_cleaning_end_na; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.filling_sessions.is_cleaning_end_na IS 'Cleaning at the end: not applicable (N.A. on the form).';
+
+
+--
+-- Name: COLUMN filling_sessions.can_pallets_checked; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.filling_sessions.can_pallets_checked IS 'Empty can pallets of which the 1st layer was checked for foreign materials.';
 
 
 --
@@ -5815,7 +5850,7 @@ CREATE TABLE public.lab_parameters (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by uuid,
     CONSTRAINT lab_parameters_agar_check CHECK ((agar = ANY (ARRAY['nbb_a'::text, 'nbb_b'::text, 'wln'::text, 'rr'::text, 'macconkey'::text, 'wld'::text]))),
-    CONSTRAINT lab_parameters_category_check CHECK ((category = ANY (ARRAY['physical'::text, 'micro'::text, 'sensory'::text]))),
+    CONSTRAINT lab_parameters_category_check CHECK ((category = ANY (ARRAY['process'::text, 'physical'::text, 'yeast'::text, 'micro'::text, 'sensory'::text]))),
     CONSTRAINT lab_parameters_check CHECK (((category = 'micro'::text) OR ((agar IS NULL) AND (organism IS NULL)))),
     CONSTRAINT lab_parameters_code_check CHECK ((code ~ '^[a-z0-9_]+$'::text)),
     CONSTRAINT lab_parameters_decimals_check CHECK (((decimals >= 0) AND (decimals <= 4))),
@@ -6117,15 +6152,20 @@ CREATE TABLE public.lab_spec_rules (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by uuid,
+    recorded_in text,
+    condition_text text,
+    spec_text text,
     CONSTRAINT lab_spec_rules_beer_group_check CHECK ((beer_group = ANY (ARRAY[1, 2]))),
     CONSTRAINT lab_spec_rules_bible_version_check CHECK ((btrim(bible_version) <> ''::text)),
     CONSTRAINT lab_spec_rules_check CHECK (((band_parameter_id IS NOT NULL) OR ((band_from IS NULL) AND (band_to IS NULL)))),
     CONSTRAINT lab_spec_rules_check1 CHECK (((band_from IS NULL) OR (band_to IS NULL) OR (band_from <= band_to))),
     CONSTRAINT lab_spec_rules_check2 CHECK (((limit_mode = 'absolute'::text) OR ((COALESCE(tl_low, (0)::numeric) >= (0)::numeric) AND (COALESCE(cl_low, (0)::numeric) >= (0)::numeric) AND (COALESCE(cl_high, (0)::numeric) >= (0)::numeric) AND (COALESCE(tl_high, (0)::numeric) >= (0)::numeric)))),
-    CONSTRAINT lab_spec_rules_check3 CHECK ((COALESCE(tl_low, cl_low, cl_high, tl_high) IS NOT NULL)),
+    CONSTRAINT lab_spec_rules_check3 CHECK (((COALESCE(tl_low, cl_low, cl_high, tl_high) IS NOT NULL) OR (spec_text IS NOT NULL))),
+    CONSTRAINT lab_spec_rules_condition_text_check CHECK ((btrim(condition_text) <> ''::text)),
     CONSTRAINT lab_spec_rules_limit_mode_check CHECK ((limit_mode = ANY (ARRAY['deviation'::text, 'absolute'::text]))),
     CONSTRAINT lab_spec_rules_package_type_check CHECK ((package_type = ANY (ARRAY['bottle'::text, 'can'::text, 'keg'::text]))),
-    CONSTRAINT lab_spec_rules_stage_check CHECK ((stage = ANY (ARRAY['cellar'::text, 'processing'::text, 'hbt'::text, 'end_product'::text])))
+    CONSTRAINT lab_spec_rules_spec_text_check CHECK ((btrim(spec_text) <> ''::text)),
+    CONSTRAINT lab_spec_rules_stage_check CHECK ((stage = ANY (ARRAY['fermentation'::text, 'cellar'::text, 'processing'::text, 'hbt'::text, 'end_product'::text])))
 );
 
 
@@ -6134,6 +6174,34 @@ CREATE TABLE public.lab_spec_rules (
 --
 
 COMMENT ON TABLE public.lab_spec_rules IS 'Spec bible: allowed deviation (TL-, CL-, CL+, TL+) per parameter and stage, optionally per band, beer group or package.';
+
+
+--
+-- Name: COLUMN lab_spec_rules.band_to; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lab_spec_rules.band_to IS 'The band ends before this target value (target < band_to); band_from is included.';
+
+
+--
+-- Name: COLUMN lab_spec_rules.recorded_in; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lab_spec_rules.recorded_in IS 'Where the value is recorded (the Link column of the Excel spec bible), e.g. Control charts, Batch report.';
+
+
+--
+-- Name: COLUMN lab_spec_rules.condition_text; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lab_spec_rules.condition_text IS 'A condition in words that the app does not apply itself (e.g. "Lag phase", "Lager yeast type"); shown in the When column of the spec bible.';
+
+
+--
+-- Name: COLUMN lab_spec_rules.spec_text; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.lab_spec_rules.spec_text IS 'A spec in words (e.g. the organoleptic requirements). A rule with only a spec_text is shown in the spec bible but not used for judging.';
 
 
 --
@@ -6172,6 +6240,47 @@ ALTER TABLE public.lab_spec_rules_history ALTER COLUMN id ADD GENERATED ALWAYS A
 
 ALTER TABLE public.lab_spec_rules ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME public.lab_spec_rules_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: lab_spec_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lab_spec_versions (
+    id bigint NOT NULL,
+    stage text NOT NULL,
+    version text NOT NULL,
+    issued_on date NOT NULL,
+    change text NOT NULL,
+    initials text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_by uuid,
+    CONSTRAINT lab_spec_versions_change_check CHECK ((btrim(change) <> ''::text)),
+    CONSTRAINT lab_spec_versions_stage_check CHECK ((stage = ANY (ARRAY['fermentation'::text, 'cellar'::text, 'processing'::text, 'hbt'::text, 'end_product'::text]))),
+    CONSTRAINT lab_spec_versions_version_check CHECK ((btrim(version) <> ''::text))
+);
+
+
+--
+-- Name: TABLE lab_spec_versions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.lab_spec_versions IS 'Document history of the spec bible per stage (sheet): version, what changed, date and initials, as at the bottom of each Excel sheet.';
+
+
+--
+-- Name: lab_spec_versions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_spec_versions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.lab_spec_versions_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -8697,6 +8806,22 @@ ALTER TABLE ONLY public.lab_spec_rules
 
 
 --
+-- Name: lab_spec_versions lab_spec_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_spec_versions
+    ADD CONSTRAINT lab_spec_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: lab_spec_versions lab_spec_versions_stage_version_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_spec_versions
+    ADD CONSTRAINT lab_spec_versions_stage_version_key UNIQUE (stage, version);
+
+
+--
 -- Name: lots lots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10745,6 +10870,13 @@ CREATE TRIGGER trg_lab_spec_rules_stamp BEFORE INSERT OR UPDATE ON public.lab_sp
 
 
 --
+-- Name: lab_spec_versions trg_lab_spec_versions_stamp; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_lab_spec_versions_stamp BEFORE INSERT OR UPDATE ON public.lab_spec_versions FOR EACH ROW EXECUTE FUNCTION public.lab_stamp();
+
+
+--
 -- Name: lots trg_lots_audit; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -11883,6 +12015,14 @@ ALTER TABLE ONLY public.filling_session_materials
 
 
 --
+-- Name: filling_sessions filling_sessions_air_blower_checked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_air_blower_checked_by_fkey FOREIGN KEY (air_blower_checked_by) REFERENCES public.users(id);
+
+
+--
 -- Name: filling_sessions filling_sessions_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11904,6 +12044,38 @@ ALTER TABLE ONLY public.filling_sessions
 
 ALTER TABLE ONLY public.filling_sessions
     ADD CONSTRAINT filling_sessions_burst_bottles_controlled_by_fkey FOREIGN KEY (burst_bottles_controlled_by) REFERENCES public.users(id);
+
+
+--
+-- Name: filling_sessions filling_sessions_can_pallets_checked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_can_pallets_checked_by_fkey FOREIGN KEY (can_pallets_checked_by) REFERENCES public.users(id);
+
+
+--
+-- Name: filling_sessions filling_sessions_cleaning_end_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_cleaning_end_by_fkey FOREIGN KEY (cleaning_end_by) REFERENCES public.users(id);
+
+
+--
+-- Name: filling_sessions filling_sessions_cleaning_start_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_cleaning_start_by_fkey FOREIGN KEY (cleaning_start_by) REFERENCES public.users(id);
+
+
+--
+-- Name: filling_sessions filling_sessions_cork_width_checked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_cork_width_checked_by_fkey FOREIGN KEY (cork_width_checked_by) REFERENCES public.users(id);
 
 
 --
@@ -11955,6 +12127,14 @@ ALTER TABLE ONLY public.filling_sessions
 
 
 --
+-- Name: filling_sessions filling_sessions_line_clean_checked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_line_clean_checked_by_fkey FOREIGN KEY (line_clean_checked_by) REFERENCES public.users(id);
+
+
+--
 -- Name: filling_sessions filling_sessions_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -11971,11 +12151,27 @@ ALTER TABLE ONLY public.filling_sessions
 
 
 --
+-- Name: filling_sessions filling_sessions_rinser_checked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_rinser_checked_by_fkey FOREIGN KEY (rinser_checked_by) REFERENCES public.users(id);
+
+
+--
 -- Name: filling_sessions filling_sessions_sampled_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.filling_sessions
     ADD CONSTRAINT filling_sessions_sampled_by_fkey FOREIGN KEY (sampled_by) REFERENCES public.users(id);
+
+
+--
+-- Name: filling_sessions filling_sessions_seamer_checked_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.filling_sessions
+    ADD CONSTRAINT filling_sessions_seamer_checked_by_fkey FOREIGN KEY (seamer_checked_by) REFERENCES public.users(id);
 
 
 --
@@ -12400,6 +12596,14 @@ ALTER TABLE ONLY public.lab_spec_rules
 
 ALTER TABLE ONLY public.lab_spec_rules
     ADD CONSTRAINT lab_spec_rules_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
+
+
+--
+-- Name: lab_spec_versions lab_spec_versions_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.lab_spec_versions
+    ADD CONSTRAINT lab_spec_versions_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES public.users(id);
 
 
 --
@@ -14840,6 +15044,40 @@ CREATE POLICY lab_spec_rules_select ON public.lab_spec_rules FOR SELECT TO authe
 --
 
 CREATE POLICY lab_spec_rules_update ON public.lab_spec_rules FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_spec_versions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.lab_spec_versions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: lab_spec_versions lab_spec_versions_delete; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_spec_versions_delete ON public.lab_spec_versions FOR DELETE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_spec_versions lab_spec_versions_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_spec_versions_insert ON public.lab_spec_versions FOR INSERT TO authenticated WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
+
+
+--
+-- Name: lab_spec_versions lab_spec_versions_select; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_spec_versions_select ON public.lab_spec_versions FOR SELECT TO authenticated USING (true);
+
+
+--
+-- Name: lab_spec_versions lab_spec_versions_update; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY lab_spec_versions_update ON public.lab_spec_versions FOR UPDATE TO authenticated USING (( SELECT public.can_edit('settings_qa'::text) AS can_edit)) WITH CHECK (( SELECT public.can_edit('settings_qa'::text) AS can_edit));
 
 
 --
@@ -18237,6 +18475,22 @@ GRANT ALL ON SEQUENCE public.lab_spec_rules_history_id_seq TO service_role;
 
 GRANT SELECT,USAGE ON SEQUENCE public.lab_spec_rules_id_seq TO authenticated;
 GRANT ALL ON SEQUENCE public.lab_spec_rules_id_seq TO service_role;
+
+
+--
+-- Name: TABLE lab_spec_versions; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.lab_spec_versions TO authenticated;
+GRANT ALL ON TABLE public.lab_spec_versions TO service_role;
+
+
+--
+-- Name: SEQUENCE lab_spec_versions_id_seq; Type: ACL; Schema: public; Owner: -
+--
+
+GRANT SELECT,USAGE ON SEQUENCE public.lab_spec_versions_id_seq TO authenticated;
+GRANT ALL ON SEQUENCE public.lab_spec_versions_id_seq TO service_role;
 
 
 --
